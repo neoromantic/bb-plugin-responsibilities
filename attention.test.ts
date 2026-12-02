@@ -92,17 +92,23 @@ test("REPRO: a page of tool completions without the run's request is unknown, no
 });
 
 test("REPRO: a late or overlapping snapshot cannot undo a newer result or seen mark", () => {
-  const row = (resultAt: number | null, seenAt: number | null) => ({
+  const row = (
+    resultAt: number | null,
+    seenAt: number | null,
+    recentHiddenAt: number | null = null,
+  ) => ({
     threadId: "child",
     resultAt,
     quietAttentionAt: null,
     seenAt,
+    recentHiddenAt,
   });
   const live = merge(undefined, row(20, null));
   expect(merge(live, row(null, null))).toEqual(row(20, null));
   const seen = merge(live, row(20, 20));
   expect(merge(merge(seen, row(10, null)), row(20, null))).toEqual(row(20, 20));
   expect(merge(merge(seen, row(20, null)), row(10, null))).toEqual(row(20, 20));
+  expect(merge(merge(seen, row(20, 20, 30)), row(20, 20))).toEqual(row(20, 20));
 });
 
 const child = (overrides: Partial<AttentionThread> = {}) =>
@@ -125,7 +131,14 @@ const records = (...rows: Partial<Attention>[]) =>
   new Map(
     rows.map((row) => [
       row.threadId ?? "child",
-      { threadId: "child", resultAt: null, quietAttentionAt: null, seenAt: null, ...row },
+      {
+        threadId: "child",
+        resultAt: null,
+        quietAttentionAt: null,
+        seenAt: null,
+        recentHiddenAt: null,
+        ...row,
+      },
     ]),
   );
 const state = (

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { isWorking } from "./attention";
+import type { Attention } from "./attention";
 import { FILTERS, groupsWith, needsYou, visibleThreads } from "./filter";
 
 type Thread = Parameters<typeof visibleThreads>[1][number];
@@ -45,10 +46,17 @@ test("needs you: a question, a failure, a failed queued message or an unread res
       resultAt: 20,
       quietAttentionAt: null,
       seenAt: null,
+      recentHiddenAt: null,
     }),
   ).toBe(true);
   expect(
-    needsYou(thread("a", "p"), { threadId: "a", resultAt: 20, quietAttentionAt: null, seenAt: 20 }),
+    needsYou(thread("a", "p"), {
+      threadId: "a",
+      resultAt: 20,
+      quietAttentionAt: null,
+      seenAt: 20,
+      recentHiddenAt: null,
+    }),
   ).toBe(false);
 });
 
@@ -153,4 +161,37 @@ test("REPRO: no filter hides, matches or counts a pinned thread or its descendan
   expect(
     visibleThreads("recent", threads, new Map(), new Set(), null, { ...recent, minimum: 1 }),
   ).toEqual(new Set(["t1"]));
+});
+
+const record = (threadId: string, more: Partial<Attention>) =>
+  [
+    threadId,
+    {
+      threadId,
+      resultAt: null,
+      quietAttentionAt: null,
+      seenAt: null,
+      recentHiddenAt: null,
+      ...more,
+    },
+  ] as const;
+
+test("REPRO: a thread hidden from Recent leaves it, open or not, and its place goes to the next one", () => {
+  const threads = aged([1, 2, 70, 80]);
+  const attention = new Map([record("t0", { recentHiddenAt: recent.now })]);
+  const minimum = { ...recent, minimum: 2 };
+  expect(visibleThreads("recent", threads, attention, new Set(), "t0", minimum)).toEqual(
+    new Set(["t1", "t2"]),
+  );
+  expect(visibleThreads("working", threads, attention, new Set(), "t0", minimum)).toEqual(
+    new Set(["t0"]),
+  );
+});
+
+test("a subthread's latest result counts as activity for Recent", () => {
+  const threads = [...aged([90, 80]), thread("sub", "t0", { latestAttentionAt: 0 })];
+  const attention = new Map([record("sub", { resultAt: recent.now - HOUR })]);
+  expect(
+    visibleThreads("recent", threads, attention, new Set(), null, { ...recent, minimum: 0 }),
+  ).toEqual(new Set(["sub", "t0"]));
 });

@@ -10,7 +10,7 @@ import { MIGRATION_TABLE, importAttention, markScanned, scanCompletedTurns } fro
 const SOURCE = "model-effort-badges";
 
 const SELECT =
-  "SELECT thread_id AS threadId, result_at AS resultAt, quiet_attention_at AS quietAttentionAt, seen_at AS seenAt FROM attention";
+  "SELECT thread_id AS threadId, result_at AS resultAt, quiet_attention_at AS quietAttentionAt, seen_at AS seenAt, recent_hidden_at AS recentHiddenAt FROM attention";
 
 const managersFile = z.object({ managers: z.array(z.object({ threadId: z.string() })) });
 
@@ -51,6 +51,7 @@ export default function plugin(bb: BbPluginApi) {
   bb.storage.migrate(db, [
     "CREATE TABLE attention (thread_id TEXT PRIMARY KEY, result_at INTEGER, quiet_attention_at INTEGER, seen_at INTEGER)",
     MIGRATION_TABLE,
+    "ALTER TABLE attention ADD COLUMN recent_hidden_at INTEGER",
   ]);
   const legacy = join(bb.server.experimental_dataDir, "plugins", SOURCE, "data.db");
   const unscanned = importAttention(db, legacy, (message) => bb.log.warn(message));
@@ -61,7 +62,19 @@ export default function plugin(bb: BbPluginApi) {
     bb.rpc.experimental_invalidate(["attention"]);
   };
 
+  const backInRecent = (threadId: string) =>
+    db
+      .prepare(
+        "UPDATE attention SET recent_hidden_at = NULL WHERE thread_id = ? AND recent_hidden_at IS NOT NULL",
+      )
+      .run(threadId).changes > 0;
+  for (const event of ["thread.active", "thread.failed"] as const)
+    bb.events.on(event, ({ thread }) => {
+      if (backInRecent(thread.id)) changed([thread.id]);
+    });
+
   bb.events.on("thread.idle", async ({ thread }) => {
+    const back = backInRecent(thread.id);
     let at: number | null | undefined;
     let beforeSeq: string | undefined;
     do {
@@ -84,7 +97,7 @@ export default function plugin(bb: BbPluginApi) {
       db.prepare(
         "INSERT INTO attention (thread_id, quiet_attention_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET quiet_attention_at = max(coalesce(quiet_attention_at, 0), excluded.quiet_attention_at)",
       ).run(thread.id, thread.latestAttentionAt);
-    } else return;
+    } else if (!back) return;
     changed([thread.id]);
   });
 
@@ -103,6 +116,13 @@ export default function plugin(bb: BbPluginApi) {
       db.prepare(
         "INSERT INTO attention (thread_id, seen_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET seen_at = max(coalesce(seen_at, 0), excluded.seen_at)",
       ).run(threadId, resultAt);
+      bb.realtime.publish("attention", db.prepare(`${SELECT} WHERE thread_id = ?`).get(threadId));
+      return null;
+    },
+    hideRecent: ({ threadId }) => {
+      db.prepare(
+        "INSERT INTO attention (thread_id, recent_hidden_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET recent_hidden_at = excluded.recent_hidden_at",
+      ).run(threadId, Date.now());
       bb.realtime.publish("attention", db.prepare(`${SELECT} WHERE thread_id = ?`).get(threadId));
       return null;
     },
