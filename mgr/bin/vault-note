@@ -1,0 +1,198 @@
+#!/bin/bash
+set -euo pipefail
+
+V="${VAULT_DIR:?VAULT_DIR is not set: run vault-note through the launcher the Responsibilities plugin writes}"
+HERE="$(dirname "$(realpath "$0")")"
+LINT="$HERE/../src/lint.ts"
+GUARDED=()
+if [ -n "${MGR_HOME:-}" ] && [ -f "$MGR_HOME/guarded-folders.txt" ]; then
+  while IFS= read -r zone; do
+    case "$zone" in ''|'#'*) ;; *) GUARDED+=("${zone%/}/");; esac
+  done <"$MGR_HOME/guarded-folders.txt"
+fi
+
+die() { echo "vault-note: $*" >&2; exit 1; }
+today() { date +%F; }
+
+usage() {
+  cat <<'USAGE'
+vault-note — edit a note in the notes folder in one command, then commit only that note.
+
+  vault-note append NOTE [--section H] TEXT…      add a line at the end of section H (created if missing) or of the note
+  vault-note task NOTE [--section H] [--decision] TEXT…
+                                                 add "- [ ] TEXT" ("- [?] TEXT #decision" with --decision)
+  vault-note set NOTE LABEL VALUE [--section H]  replace the first line "LABEL: …" (also "- LABEL: …", "**LABEL:** …")
+                                                 or append it; with --section only inside section H (nested subsections included)
+  vault-note done NOTE PATTERN [--cancel]        close the first open task containing PATTERN (✅ date, or [-] ❌ date)
+  vault-note commit [-m MSG] [--key KEY] [--no-push] NOTE…
+                                                 commit only these notes as "bb(KEY): MSG"; with an origin remote,
+                                                 merge its copy of the current branch if needed and push
+  vault-note path NOTE                           print the absolute path
+
+NOTE is relative to the notes folder (VAULT_DIR) or absolute inside it. Edits do not commit by themselves:
+batch several edits, then run one commit for the finished change.
+Refused, with the reason: text with commit hashes, thread/run/automation ids (thr_, arun_, auto_) or glued
+words, and a node's «Сейчас» longer than eight lines. Notes keep knowledge in words; the traces of work stay out.
+Folders listed in $MGR_HOME/guarded-folders.txt (one per line, relative to the notes folder) need --zone-ok.
+USAGE
+}
+
+resolve() {
+  local n="$1" abs
+  case "$n" in "$V"/*) abs="$n";; /*) die "outside the notes folder: $n";; *) abs="$V/$n";; esac
+  case "$abs" in *.md) ;; *) [ -f "$abs" ] || { [ -d "$abs" ] && abs="${abs%/}/$(basename "${abs%/}").md" || abs="$abs.md"; };; esac
+  printf '%s\n' "$abs"
+}
+
+guard() {
+  local rel="${1#"$V/"}" z
+  for z in ${GUARDED[@]+"${GUARDED[@]}"}; do
+    if [[ "$rel" == "$z"* ]] && [ "$ZONE_OK" != 1 ]; then
+      die "guarded folder $z — follow its local rules and pass --zone-ok"
+    fi
+  done
+}
+
+parse() {
+  SECTION=""; DECISION=0; ZONE_OK=0; CANCEL=0; REST=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --section) SECTION="${2:?--section needs a heading}"; shift 2;;
+      --decision) DECISION=1; shift;;
+      --zone-ok) ZONE_OK=1; shift;;
+      --cancel) CANCEL=1; shift;;
+      --) shift; REST+=("$@"); break;;
+      *) REST+=("$1"); shift;;
+    esac
+  done
+}
+
+land() {
+  local file="$1" tmp="$2" text="$3" why
+  if ! why=$(printf '%s' "$text" | bun "$LINT" "$file" "$tmp"); then rm -f "$tmp"; die "$why"; fi
+  mv "$tmp" "$file"
+}
+
+insert_line() {
+  local file="$1" section="$2" line="$3" tmp
+  tmp=$(mktemp "$file.XXXXXX")
+  SECTION="$section" LINE="$line" awk '
+    function level(s) { match(s, /^#+/); return RLENGTH }
+    BEGIN { sec = ENVIRON["SECTION"]; line = ENVIRON["LINE"]; done = 0; insec = 0; n = 0 }
+    {
+      if (!done && sec != "" && $0 ~ /^#+ / && insec && level($0) <= lvl) {
+        print line; done = 1; for (i = 0; i < n; i++) print ""; n = 0; insec = 0
+      }
+      if (!done && insec && $0 ~ /^[[:space:]]*$/) { n++; next }
+      if (!done && insec) { for (i = 0; i < n; i++) print ""; n = 0 }
+      print
+      if (!done && sec != "" && $0 ~ /^#+ / && substr($0, index($0, " ") + 1) == sec) { insec = 1; lvl = level($0) }
+    }
+    END {
+      if (!done && insec) { print line; for (i = 0; i < n; i++) print ""; done = 1 }
+      if (!done && sec != "") { if (NR > 0) print ""; print "## " sec; print ""; print line; done = 1 }
+      if (!done) print line
+    }' "$(input "$file")" >"$tmp"
+  land "$file" "$tmp" "$line"
+}
+
+input() { if [ -f "$1" ]; then printf '%s\n' "$1"; else echo /dev/null; fi; }
+
+edit_prep() {
+  FILE=$(resolve "$1"); guard "$FILE"
+  mkdir -p "$(dirname "$FILE")"
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  help|-h|--help) usage;;
+  path) resolve "${1:?NOTE}";;
+  append)
+    parse "$@"; [ ${#REST[@]} -ge 2 ] || die "usage: vault-note append NOTE [--section H] TEXT"
+    edit_prep "${REST[0]}"; insert_line "$FILE" "$SECTION" "${REST[*]:1}"; echo "appended → ${FILE#"$V/"}";;
+  task)
+    parse "$@"; [ ${#REST[@]} -ge 2 ] || die "usage: vault-note task NOTE [--section H] [--decision] TEXT"
+    edit_prep "${REST[0]}"; text="${REST[*]:1}"
+    if [ $DECISION = 1 ]; then line="- [?] $text"; [[ "$text" == *"#decision"* ]] || line="$line #decision"; else line="- [ ] $text"; fi
+    insert_line "$FILE" "$SECTION" "$line"; echo "task → ${FILE#"$V/"}";;
+  set)
+    parse "$@"; [ ${#REST[@]} -ge 3 ] || die "usage: vault-note set NOTE LABEL VALUE"
+    edit_prep "${REST[0]}"; label="${REST[1]}"; value="${REST[*]:2}"; tmp=$(mktemp "$FILE.XXXXXX")
+    if SECTION="$SECTION" LABEL="$label" VALUE="$value" awk '
+        BEGIN { sec = ENVIRON["SECTION"]; l = ENVIRON["LABEL"]; v = ENVIRON["VALUE"]; hit = 0; insec = sec == ""; ended = 0 }
+        {
+          if (sec != "" && match($0, /^#+ /)) {
+            if (insec && RLENGTH - 1 <= lvl) { insec = 0; ended = 1 }
+            if (!ended && substr($0, RLENGTH + 1) == sec) { insec = 1; lvl = RLENGTH - 1 }
+          }
+          s = $0; p = ""
+          if (match(s, /^[[:space:]]*- /)) { p = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1) }
+          if (!hit && insec && (index(s, l ":") == 1 || index(s, "**" l ":**") == 1)) {
+            if (index(s, "**") == 1) print p "**" l ":** " v; else print p l ": " v
+            hit = 1; next
+          }
+          print
+        }
+        END { exit hit ? 0 : 3 }' "$(input "$FILE")" >"$tmp"; then
+      land "$FILE" "$tmp" "$label: $value"
+    else
+      rm -f "$tmp"; insert_line "$FILE" "$SECTION" "$label: $value"
+    fi
+    echo "set $label → ${FILE#"$V/"}";;
+  done)
+    parse "$@"; [ ${#REST[@]} -ge 2 ] || die "usage: vault-note done NOTE PATTERN [--cancel]"
+    edit_prep "${REST[0]}"; tmp=$(mktemp "$FILE.XXXXXX")
+    if PAT="${REST[*]:1}" CANCEL="$CANCEL" D="$(today)" awk '
+        BEGIN { pat = ENVIRON["PAT"]; c = ENVIRON["CANCEL"] == 1; d = ENVIRON["D"]; hit = 0 }
+        {
+          if (!hit && $0 ~ /^[[:space:]]*- \[[ ?>\/]\]/ && index($0, pat)) {
+            line = $0
+            if (c) { sub(/\[[ ?>\/]\]/, "[-]", line); line = line " ❌ " d }
+            else { sub(/\[[ ?>\/]\]/, "[x]", line); line = line " ✅ " d }
+            print line; hit = 1; next
+          }
+          print
+        }
+        END { exit hit ? 0 : 3 }' "$(input "$FILE")" >"$tmp"; then
+      mv "$tmp" "$FILE"; echo "closed task in ${FILE#"$V/"}"
+    else
+      rm -f "$tmp"; die "no open task matching: ${REST[*]:1}"
+    fi;;
+  commit)
+    msg="update"; key=""; push=1; files=(); ZONE_OK=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -m) msg="${2:?}"; shift 2;;
+        --key) key="${2:?}"; shift 2;;
+        --no-push) push=0; shift;;
+        --zone-ok) ZONE_OK=1; shift;;
+        *) files+=("$(resolve "$1")"); shift;;
+      esac
+    done
+    [ ${#files[@]} -gt 0 ] || die "commit needs at least one NOTE"
+    [ -n "$key" ] || key=$("$HERE/mgr" whoami 2>/dev/null || echo agent)
+    rels=(); for f in "${files[@]}"; do guard "$f"; rels+=("${f#"$V/"}"); done
+    lockf -k -t 120 "$V/.git/vault-note.lock" /bin/bash -c '
+      set -euo pipefail
+      cd "$1"; msg="$2"; push="$3"; shift 3
+      git add -- "$@"
+      if git diff --cached --quiet -- "$@"; then echo "nothing to commit"; exit 0; fi
+      git commit -q --only -m "$msg" -- "$@"
+      echo "committed $(git rev-parse --short HEAD): $msg"
+      [ "$push" = 1 ] && git remote get-url origin >/dev/null 2>&1 || exit 0
+      branch=$(git symbolic-ref --short HEAD)
+      net() { git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 "$@"; }
+      net fetch -q origin "$branch"
+      if ! git merge-base --is-ancestor "origin/$branch" HEAD; then
+        if ! git merge -q --no-edit "origin/$branch"; then
+          git merge --abort 2>/dev/null || true
+          echo "vault-note: merge with origin/$branch failed; commit kept locally, not pushed" >&2; exit 2
+        fi
+      fi
+      if ! net push -q origin "HEAD:$branch"; then
+        net fetch -q origin "$branch" && git merge -q --no-edit "origin/$branch" && net push -q origin "HEAD:$branch" ||
+          { echo "vault-note: push failed; commit kept locally" >&2; exit 2; }
+      fi
+      echo "pushed to origin/$branch"' _ "$V" "bb($key): $msg" "$push" "${rels[@]}";;
+  *) die "unknown command: $cmd (vault-note help)";;
+esac
