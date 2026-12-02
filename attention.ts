@@ -130,7 +130,6 @@ const COLLAPSED_ACTIVITY = new Set([
   "background-agent",
   "background-command",
   "plan-mode",
-  "goal",
   "runtime",
 ]);
 

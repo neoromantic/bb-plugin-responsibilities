@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import plugin from "./server";
@@ -9,11 +9,34 @@ import plugin from "./server";
 type Page = object[];
 type Rpc = Record<string, (input: never) => unknown>;
 
+const OFF = {
+  managersFile: "",
+  nodes: false,
+  dataFolder: "",
+  notesFolder: "",
+  ownerName: "",
+  ownerId: "owner",
+  collector: false,
+  jevCli: "",
+  senderProject: "",
+};
+
 function load(
   list: (args: { beforeSeq?: string }) => Promise<Page>,
-  { dataDir = "/nonexistent", threads = [] as object[] } = {},
+  { dataDir = "/nonexistent", threads = [] as object[], settings = {} as Partial<typeof OFF> } = {},
 ) {
   const db = new Database(":memory:");
+  const values = { ...OFF, ...settings };
+  const migrations: string[] = [];
+  const setup: string[] = [];
+  const schedules: Record<string, () => Promise<void>> = {};
+  let cli!: {
+    run(
+      argv: string[],
+      ctx: object,
+    ): Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
+  };
+  let instructions!: (ctx: { threadId: string; projectId: string }) => string | null;
   const events: Record<string, (payload: { thread: object }) => Promise<void> | void> = {};
   let rpc!: Rpc;
   const services: Record<string, (signal: AbortSignal) => Promise<void>> = {};
@@ -21,12 +44,18 @@ function load(
   const invalidated: string[][] = [];
   const logged = Promise.withResolvers<void>();
   plugin({
-    settings: { define: () => ({ get: async () => ({ managersFile: "" }), onChange() {} }) },
+    settings: { define: () => ({ get: async () => values, onChange() {} }) },
     storage: {
       database: () => db,
-      migrate: (_: unknown, statements: string[]) => statements.forEach((sql) => db.run(sql)),
+      migrate: (_: unknown, statements: string[]) =>
+        statements.forEach((sql) => (migrations.push(sql), db.run(sql))),
     },
-    server: { experimental_dataDir: dataDir },
+    status: { needsConfiguration: (message: string) => setup.push(message) },
+    cli: { register: (registration: typeof cli) => (cli = registration) },
+    agents: {
+      contributeInstructions: (provider: typeof instructions) => (instructions = provider),
+    },
+    server: { experimental_dataDir: dataDir, loopbackBaseUrl: "http://127.0.0.1:1" },
     realtime: { publish() {} },
     rpc: {
       register: (_: unknown, handlers: Rpc) => (order.push("rpc"), (rpc = handlers)),
@@ -41,6 +70,7 @@ function load(
     background: {
       service: (name: string, service: { start: (signal: AbortSignal) => Promise<void> }) =>
         (services[name] = service.start),
+      schedule: (name: string, _cron: string, run: () => Promise<void>) => (schedules[name] = run),
     },
     log: { info: () => logged.resolve(), warn() {} },
     sdk: {
@@ -54,6 +84,10 @@ function load(
         list: async ({ archived }: { archived: boolean }) => (archived ? [] : threads),
         events: { list },
       },
+      projects: {
+        list: async ({ includePersonal = false } = {}) =>
+          includePersonal ? [{ id: "proj_home", kind: "personal" }] : [],
+      },
     },
   } as unknown as BbPluginApi);
   const row = () =>
@@ -63,6 +97,14 @@ function load(
       )
       .get();
   const idle = async (payload: { thread: object }) => events["thread.idle"]!(payload);
+  const start = () => {
+    const abort = new AbortController();
+    const running = services.nodes!(abort.signal);
+    return async () => {
+      abort.abort();
+      await running;
+    };
+  };
   return {
     idle,
     events,
@@ -73,6 +115,12 @@ function load(
     invalidated,
     logged: logged.promise,
     db,
+    migrations,
+    setup,
+    schedules,
+    cli: () => cli,
+    instructions: () => instructions,
+    start,
   };
 }
 
@@ -239,7 +287,7 @@ test("REPRO: the takeover imports before the RPC exists, then scans completed tu
 });
 
 test("without a previous plugin's data there is no takeover scan", () => {
-  expect(Object.keys(load(async () => []).services)).toEqual(["managers-file"]);
+  expect(Object.keys(load(async () => []).services)).toEqual(["nodes", "files-recorder"]);
 });
 
 test("REPRO: a thread hidden from Recent comes back when a run starts, ends quietly or fails", async () => {
@@ -252,16 +300,133 @@ test("REPRO: a thread hidden from Recent comes back when a run starts, ends quie
       { id: "pin", parentThreadId: "t", pinnedAt: 1 },
       { id: "pinChild", parentThreadId: "pin", pinnedAt: null },
     ];
-    const { events, rpc, db } = load(async () => [tool(3), request(1, 1)], { threads: rows });
+    const { events, rpc, db, invalidated } = load(async () => [tool(3), request(1, 1)], {
+      threads: rows,
+    });
     const hidden = () =>
       db
         .query(
           "SELECT thread_id AS id FROM attention WHERE recent_hidden_at IS NOT NULL ORDER BY id",
         )
         .all();
+    const before = invalidated.length;
     await rpc.hideRecent!({ threadId: "t" } as never);
     expect(hidden()).toEqual([{ id: "child" }, { id: "grand" }, { id: "sibling" }, { id: "t" }]);
+    expect(invalidated.slice(before)).toEqual([["attention"]]);
     await events[event]!({ thread: { ...thread(400, "child"), id: "grand" } });
     expect(hidden()).toEqual([{ id: "child" }, { id: "sibling" }, { id: "t" }]);
   }
+});
+
+test("the migration list keeps v0.4.0's statements byte for byte, then the layout, the sender slot and the Files folders", () => {
+  expect(load(async () => []).migrations).toEqual([
+    "CREATE TABLE attention (thread_id TEXT PRIMARY KEY, result_at INTEGER, quiet_attention_at INTEGER, seen_at INTEGER)",
+    "CREATE TABLE migration (source TEXT PRIMARY KEY, scanned_version REAL)",
+    "ALTER TABLE attention ADD COLUMN recent_hidden_at INTEGER",
+    "CREATE TABLE layout (key TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL)",
+    "CREATE TABLE signal_sender (slot INTEGER PRIMARY KEY CHECK (slot = 1), thread TEXT NOT NULL)",
+    "CREATE TABLE files (source TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT, enabled INTEGER NOT NULL, types TEXT NOT NULL, changes TEXT NOT NULL, jev_context TEXT NOT NULL, removed_at INTEGER)",
+  ]);
+});
+
+test("with Nodes off nothing runs: no tick, no agent rules, «Узлы» says off and bb signals refuses in one line", async () => {
+  const plugin = load(async () => []);
+  const stop = plugin.start();
+  expect(await plugin.rpc.board!({} as never)).toEqual({ state: "off" });
+  await plugin.schedules["signals-tick"]!();
+  expect(plugin.instructions()({ threadId: "thr_a", projectId: "proj_a" })).toBeNull();
+  expect(await plugin.cli().run(["list"], { threadId: "thr_a" })).toEqual({
+    exitCode: 1,
+    stderr: "Signals need Nodes: turn it on in Responsibilities settings",
+  });
+  const status = (await plugin.rpc.status!({} as never)) as {
+    rows: { id: string; text: string }[];
+  };
+  expect(Object.fromEntries(status.rows.map((row) => [row.id, row.text]))).toEqual({
+    managers: "Off",
+    nodes: "Off",
+    collector: "Off",
+    jev: "Not set",
+    sender: "Created on first delivery",
+    files: "Off",
+  });
+  expect(plugin.setup).toEqual([]);
+  await stop();
+});
+
+test("Nodes switched on without a data folder asks for configuration and says what is missing", async () => {
+  const plugin = load(async () => [], { settings: { nodes: true, collector: true } });
+  const stop = plugin.start();
+  expect(await plugin.rpc.board!({} as never)).toEqual({
+    state: "setup",
+    reason: "Set «Nodes data folder»",
+  });
+  expect(plugin.setup).toEqual(["Nodes: set the data folder"]);
+  const status = (await plugin.rpc.status!({} as never)) as {
+    rows: { id: string; text: string }[];
+  };
+  expect(status.rows.find((row) => row.id === "collector")!.text).toBe("Waiting for Nodes");
+  await stop();
+});
+
+test("Files folders are refused or saved through the settings section, and Notes follows the notes folder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-files-"));
+  for (const dir of ["notes", "reports", "data/state/signals"])
+    mkdirSync(join(root, dir), { recursive: true });
+  const events = new Database(join(root, "data/state/signals/events.sqlite"));
+  events.run("CREATE TABLE archived_sources (name TEXT PRIMARY KEY, at INTEGER, config TEXT)");
+  events.run("INSERT INTO archived_sources VALUES ('files:ledger', 1, '{}')");
+  events.close();
+  const plugin = load(async () => [], {
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  expect(
+    await plugin.rpc.addFolder!({ name: "vault", root: join(root, "reports") } as never),
+  ).toEqual({ ok: false, field: "name", message: "Reserved for Notes" });
+  expect(
+    await plugin.rpc.addFolder!({ name: "ledger", root: join(root, "reports") } as never),
+  ).toEqual({ ok: false, field: "name", message: "This name belonged to a removed source" });
+  expect(
+    await plugin.rpc.addFolder!({ name: "notes-copy", root: join(root, "notes") } as never),
+  ).toEqual({ ok: false, field: "root", message: "Overlaps with «Notes»" });
+  expect(
+    await plugin.rpc.addFolder!({ name: "reports", root: join(root, "reports") } as never),
+  ).toEqual({ ok: true });
+  expect(
+    await plugin.rpc.updateFolder!({ source: "files:reports", types: "pdf DOCX" } as never),
+  ).toEqual({ ok: true });
+  expect(
+    await plugin.rpc.updateFolder!({ source: "files:reports", changes: [] } as never),
+  ).toMatchObject({ ok: false, field: "changes" });
+  const view = (await plugin.rpc.files!({} as never)) as {
+    notice: string;
+    folders: { source: string; types: unknown; state: string }[];
+  };
+  expect(view.notice).toBe("The collector is off — folders are not watched.");
+  expect(view.folders.map(({ source, types, state }) => [source, types, state])).toEqual([
+    ["vault", ["md"], "Off"],
+    ["files:reports", ["pdf", "docx"], "Waiting"],
+  ]);
+  await stop();
+});
+
+test("REPRO: the first responsibility is filed under BB's personal project, which BB lists only on request", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-root-"));
+  mkdirSync(join(root, "notes"));
+  const plugin = load(async () => [], {
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  expect(await plugin.rpc.board!({} as never)).toMatchObject({
+    state: "ready",
+    board: { nodes: [], reviews: null },
+  });
+  expect(await plugin.rpc.createRoot!({ title: "Дом" } as never)).toMatchObject({
+    state: "ready",
+    board: { roots: { responsibilities: "root", values: "whole" } },
+  });
+  const wiring = JSON.parse(readFileSync(join(root, "data/state/wiring.json"), "utf8"));
+  expect([wiring.root.project, wiring.whole.project]).toEqual(["proj_home", "proj_home"]);
+  await stop();
 });

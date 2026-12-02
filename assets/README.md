@@ -20,3 +20,12 @@ Enable **Compact warm theme**, configure Release planning and Review the navigat
 `filter-menu.png` is the **Filter threads** menu of BB with Responsibilities from this change and default settings, cropped to the menu itself, so no thread rows appear. Dark theme at 2× scale; 524×384 PNG. Only the crop was applied: no resize or UI redraw.
 
 `hide-from-recent.png` is BB's thread actions menu for a throwaway thread while the Recent filter is on, with Responsibilities from this change, cropped to the menu itself. Dark theme at 2× scale; 320×848 PNG. Only the crop was applied.
+
+## Nodes, signals and Files
+
+`nodes-settings.png` and `nodes-values.png` are unmodified screenshots of official BB 0.50.1 with Responsibilities from this change, installed from its Git source into an isolated disposable runtime with its own home folder and no network access, captured on 2 December 2026. The data folder, the notes folder, the watched folders, the nodes, values and assessments are synthetic. The Jev command was a local test script; no provider credentials or real agent runs were used.
+
+- `nodes-settings.png` shows the plugin settings scrolled to **Status** and **Files**, with the collector on, the Notes folder and the `inbox` and `reports` folders watched, and the `reports` row open.
+- `nodes-values.png` shows **«Узлы» → Ценности → Жизнь целиком** after the first node was created from the screen, with three synthetic values, their assessments and two influences.
+
+Dark theme, 1440×900 CSS pixels at 2× scale; PNGs 2880×1800. No crop, resize or UI redraw.

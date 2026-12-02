@@ -4,7 +4,7 @@ import type { Attention } from "./attention";
 import { FILTERS, groupsWith, needsYou, visibleThreads } from "./filter";
 
 type Thread = Parameters<typeof visibleThreads>[1][number];
-const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
+const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 };
 const thread = (id: string, parentThreadId: string | null, more: Partial<Thread> = {}) =>
   ({
     id,
@@ -28,9 +28,7 @@ const thread = (id: string, parentThreadId: string | null, more: Partial<Thread>
 test("working means a running turn or live work, never a thread waiting for the user", () => {
   expect(isWorking(thread("a", null, { status: "active" }))).toBe(true);
   expect(isWorking(thread("a", null, { activity: { ...idle, backgroundAgents: 1 } }))).toBe(true);
-  expect(isWorking(thread("a", null, { activity: { ...idle, goals: 1, planMode: 1 } }))).toBe(
-    false,
-  );
+  expect(isWorking(thread("a", null, { activity: { ...idle, planMode: 1 } }))).toBe(false);
   expect(isWorking(thread("a", null, { status: "active", hasPendingInteraction: true }))).toBe(
     false,
   );

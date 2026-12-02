@@ -83,6 +83,8 @@ Use the project section's native commands for checks, offline tests and builds:
 Responsibilities is a full-trust BB plugin (stable ID `responsibilities`). It marks the threads
 that need the user (failed, waiting for an answer, unread result), filters the sidebar, highlights
 manager threads from a JSON file, adds **New child thread** and an optional compact warm theme.
+Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signals runtime
+(`signals/`, Python standard library) and the «Узлы» screen.
 
 ### Layout
 
@@ -90,6 +92,17 @@ manager threads from a JSON file, adds **New child thread** and an optional comp
   plugin's SQLite database, the managers file watch, the `list`/`seen` RPC from `contract.ts`,
   the import from older attention data in `migrate.ts`) and `app.tsx` (overlays, the sidebar
   footer filter, the row-status content script, New child thread from `child.tsx`, `theme.ts`).
+- Nodes in the plugin: `runtime.ts` (what runs from the settings, launchers, plugin root), `files.ts`
+  (Files folders in SQLite and `files.json`), `instructions.ts` (node-thread context for agents),
+  `signal-delivery.ts` (`bb signals dispatch` through the hidden sender), `board.ts` (the export
+  schema), `settings.tsx` (the Status and Files settings sections) and the «Узлы» screen in
+  `board-app.tsx`, `screen.tsx`, `values.tsx`, `monitoring.tsx`, `source-directory.tsx`, `nodes.ts`.
+  The server never imports `mgr/` or `signals/`; it runs them as processes with `MGR_HOME`,
+  `VAULT_DIR`, `NODES_OWNER`, `NODES_OWNER_NAME`, `BB_CLI` and `BB_SERVER_URL`.
+- `mgr/` documents its data folder, commands and export in `mgr/README.md`; `signals/` documents the
+  collector, delivery and Files in `signals/README.md` and `signals/files/README.md`.
+- The migration list in `server.ts` is append-only: v0.4.0's three statements, then `layout`,
+  `signal_sender`, Files folders. Never change or reorder an applied statement.
 - Tests sit beside the code as `*.test.ts`. React comes from BB at runtime, so only
   `@types/react` is listed; tests load the React that the SDK's dependencies install.
 - The plugin relies on experimental BB APIs and internal sidebar attributes; check them against
@@ -101,7 +114,9 @@ Bun 1.4.3 and Node 24, as in the README; the landmines lint rules need Node 22.1
 
 - `bun install --frozen-lockfile`
 - `bun run check`: oxfmt check, oxlint with landmines, `tsc --noEmit`, Knip.
-- `bun run test`: `bun test`, offline.
+- `bun run test`: `bun test`, offline (plugin and `mgr`; needs Bun and git).
+- `bun run test:e2e`: the signals `unittest` suites with `python3 -B`; FSEvents tests run on macOS
+  only.
 - `bun run build`: `bb plugin build` from the pinned `bb-app`, writes `dist/` (gitignored).
 - `bun run format`: oxfmt.
 
@@ -113,6 +128,10 @@ Bun 1.4.3 and Node 24, as in the README; the landmines lint rules need Node 22.1
   set them to the versions the build lists while downloading. Knip's `ignoreDependencies`
   names them for this reason.
 - The npm `files` allowlist ships `dist/` bundles; build before `bun pm pack`.
+- `@get-bb/plugin-sdk` is a runtime dependency: Git installs omit devDependencies and the server
+  imports `@get-bb/plugin-sdk/process`.
+- The `bb` CLI does not read `BB_SERVER_PORT`; the plugin passes `BB_SERVER_URL` from
+  `bb.server.loopbackBaseUrl` to its own processes so they reach this server.
 
 ### Commits and releases
 

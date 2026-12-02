@@ -2,13 +2,17 @@
 
 Find the BB threads that need your attention, including subthreads. Responsibilities marks failures, questions and unread results, and filters the sidebar so you can work through them. It also adds **New child thread** and optional highlighting for threads you list as managers.
 
+Optionally, **Nodes** keeps a tree of responsibilities and values as Markdown notes, each node with its own BB thread, and lets agent threads subscribe to signals from sources and watched folders. Nodes is off until you turn it on; the rest of the plugin works without it.
+
 ![Responsibilities in BB with synthetic example threads](assets/responsibilities.png)
 
 _Synthetic example data in BB 0.47.1 with Responsibilities and an optional manager configured. The working spinner is BB’s own._
 
 ## Install
 
-Requires BB 0.47.1 / SDK 0.6.79 or later with its standard sidebar. The plugin uses experimental BB APIs and internal sidebar attributes; a future BB update or a replacement sidebar may affect it.
+Requires BB 0.50.1 / SDK 0.6.157 or later with its standard sidebar. The plugin uses experimental BB APIs and internal sidebar attributes; a future BB update or a replacement sidebar may affect it.
+
+Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) and git; Python 3.9 or later for the signals collector; macOS with the Xcode Command Line Tools (`clang`) for Files. The plugin finds them through your login shell's `PATH` and shows what is missing under **Status** in its settings.
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
@@ -23,6 +27,8 @@ For a tracking source, use `bb plugin update responsibilities --yes`. To change 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
 The plugin's stable ID is `responsibilities`. No external account or service is needed.
+
+Updating from an earlier version changes nothing that runs: the new Nodes, collector and Files switches start off, and your Recent, theme and managers settings, hidden-from-Recent marks and seen records stay.
 
 Existing users: [migration reference](https://github.com/neoromantic/bb-plugin-subthread-columns/blob/main/MIGRATION.md).
 
@@ -96,6 +102,50 @@ The thread actions get **New child thread**. It opens BB's own composer and file
 
 _Synthetic example in BB 0.47.1: the composer opened by **New child thread**, before sending. Check the permission mode before submitting._
 
+## Nodes
+
+Nodes is a tree of responsibilities and values kept as Markdown notes in a folder you choose. Each node can have its own BB thread that looks after it; the screen **«Узлы»** in BB's navigation shows the tree, a journal of what was decided without you, and what needs you now. The screen is in Russian.
+
+![The «Узлы» screen with synthetic values and the influences between them](assets/nodes-values.png)
+
+To start:
+
+1. In the plugin settings, set **Nodes data folder** (state, the journal and your own rule overrides; created if missing) and **Nodes notes folder** (an existing folder of Markdown notes, outside the data folder), then turn on **Nodes («Узлы»)**.
+2. Open **«Узлы»** and name your first responsibility. The plugin creates it and the root of values in the notes folder, filed under BB's personal project.
+3. Grow the tree from the screen or from an agent thread with the `mgr` command.
+
+**Nodes owner name** is how agents address you; **Nodes owner ID** is recorded as the author of your own assessments. Keep the ID once you have data.
+
+While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.
+
+When the managers file is empty and Nodes is on, the node threads are your managers.
+
+Turning Nodes off stops the board, the collector and Files, and withdraws the agent rules. The launchers and all data stay.
+
+## Signals
+
+With Nodes on, an agent thread can subscribe to new items from sources:
+
+```sh
+bb signals add invoices --scope "Invoices from our suppliers" --source files:reports --tier pull
+bb signals read
+bb signals ack 12
+```
+
+The subscriber is always the thread that runs the command. **Immediate** wakes the thread with the matches, **digest** waits 30 minutes, **pull** never wakes; the thread reads matches when it returns to the task. `bb signals list`, `update`, `history` and `remove` act on the calling thread's interests; `bb signals sources` lists the sources. The runtime is documented in [signals/README.md](signals/README.md).
+
+A source is a command that `mgr watch source` registers, such as `mgr watch source --interval 600 news web.py https://example.org/news`. The built-in adapters for Telegram, WhatsApp, Gmail, a web page, GitHub and Linear are named by file and keep their sources across plugin updates; your own adapter is an absolute path. Sources are described in [signals/README.md](signals/README.md#sources).
+
+Turn on **Signals collector** to check the subscribed sources once a minute. One run happens at a time; turning the collector off lets a run in progress finish and starts no new one. **Signals Jev CLI** is the absolute path of a command that matches new items to interests; its input and output are described in [signals/README.md](signals/README.md#jev-command). Without it only items of sources an interest names with `--exact` match; file changes and all other items wait. Matches reach a thread as one message from a hidden «Сигналы» thread that the plugin creates on the first delivery, in **Signals sender project** or your personal project.
+
+## Files
+
+Files watches folders you choose, with their subfolders, on macOS. The notes folder is the built-in folder **Notes** (`vault`); add others under **Files** in the plugin settings. Each folder has its own switch, file types, kinds of change (created, modified, deleted, moved) and what may be sent to Jev: only the folder and kinds of change, file paths, or paths with the changed text of Markdown files.
+
+![Plugin settings with the Status section and three watched folders](assets/nodes-settings.png)
+
+A folder reaches only the interests that name it, `--source files:NAME` (or `--source vault` for Notes), or every added folder with `--source files:*`; Notes is never included in `files:*`. File changes are always pull: they never wake a thread. A folder's changes are published after 90 quiet seconds. Copying, moving or deleting a folder tree is one event for the whole operation, and each interest reads the paths that match its own words. Turning a folder off pauses it; turning it on resumes from where it stopped. A removed folder's name cannot be used again.
+
 ## Use with Subthread Columns
 
 Install [Subthread Columns](https://github.com/neoromantic/bb-plugin-subthread-columns) to answer waiting subthreads or inspect failed descendants in one page. Responsibilities also supplies its unread-result columns and shared seen records. Either plugin can be used on its own.
@@ -109,21 +159,26 @@ Other plugins can read the same records through BB's cross-plugin RPC with `plug
 
 ## Data and access
 
-This is a full-trust BB plugin. It reads thread metadata and thread events. It stores result and seen timestamps in its own local SQLite database. It reads the managers file you configure. If an older attention database exists, it imports records from a temporary copy and scans thread history for missed completed results; see the migration reference above. It adds no telemetry or external service calls. BB and your configured providers have their own data handling and telemetry settings. It uses BB’s SDK and SQLite driver plus Zod; React and the composer come from BB. Sending a child thread uses the provider and account you select in BB, with that provider’s normal access requirements and costs.
+This is a full-trust BB plugin. It reads thread metadata and thread events. It stores result and seen timestamps, hidden-from-Recent marks, the layout of the values scheme, the sender thread and the Files folders in its own local SQLite database. It reads the managers file you configure. If an older attention database exists, it imports records from a temporary copy and scans thread history for missed completed results; see the migration reference above. It adds no telemetry.
+
+With Nodes on, the plugin runs the bundled `mgr` (Bun) and the signals runtime (Python) on the BB server's machine. They read and write only the data folder and the notes folder you set, and talk to BB through the `bb` CLI. If the notes folder is a Git repository, `vault-note commit`, which node threads run after editing a note, commits that note and, when the repository has an `origin` remote, merges and pushes the current branch there (`--no-push` keeps the commit local). The collector runs the source adapters you register, which reach their services with your local credentials, and the Jev command you set, which receives the items' text and, for folders, the folder, kinds of change and what each folder allows to send (paths, or paths with excerpts), up to 1,800 characters per question. Apart from that push, the plugin itself calls no external service. Threads that `mgr` starts for nodes, the guide and executors use BB's **Full Access** permission mode, so their provider can run commands and edit files without asking. Delivering signals sends messages in BB from the hidden «Сигналы» thread, and starting a node's thread runs its provider like any BB thread. BB and your configured providers have their own data handling and telemetry settings. It uses BB’s SDK and SQLite driver plus Zod; React and the composer come from BB. Sending a child thread uses the provider and account you select in BB, with that provider’s normal access requirements and costs.
 
 ## Develop
 
-Use Bun 1.4.3 and Node 24. The lockfile pins BB 0.47.1, SDK 0.6.79 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
+Use Bun 1.4.3 and Node 24, and Python 3.11 or later for the signals tests (the runtime itself runs on 3.9). The lockfile pins BB 0.50.1, SDK 0.6.157 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
 
 ```sh
 bun install --frozen-lockfile
 bun run check
 bun test
+bun run test:e2e
 bun run build
 ```
 
-`bun run check` runs the format check (oxfmt), the linter (oxlint with the [landmines](https://github.com/interfere-inc/landmines) rules), the type check and [Knip](https://knip.dev) for unused files and dependencies. `bun run format` formats the repo. The landmines rules need Node 22.18 or later on `PATH`. `.oxfmtrc.jsonc` and `.oxlintrc.devkit.jsonc` are the shared [devkit](https://github.com/neoromantic/devkit) configs; this repo's lint exceptions go in `.oxlintrc.json`. CI runs the same check, build and tests on every pull request. See [AGENTS.md](AGENTS.md) for project notes and the release steps, and [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests.
+`bun test` covers the plugin and `mgr`; `bun run test:e2e` runs the signals runtime's `unittest` suites, including real FSEvents recordings on macOS.
 
-Build output is generated in `dist/`; the npm allowlist includes runtime sources and prebuilt bundles, without source maps or tests. The same build on a clean frozen-lock install must produce identical bundle bytes.
+`bun run check` runs the format check (oxfmt), the linter (oxlint with the [landmines](https://github.com/interfere-inc/landmines) rules), the type checks of the plugin and `mgr`, and [Knip](https://knip.dev) for unused files and dependencies. `bun run format` formats the repo. The landmines rules need Node 22.18 or later on `PATH`. `.oxfmtrc.jsonc` and `.oxlintrc.devkit.jsonc` are the shared [devkit](https://github.com/neoromantic/devkit) configs; this repo's lint exceptions go in `.oxlintrc.json`. CI runs the same check, build and tests on every pull request. See [AGENTS.md](AGENTS.md) for project notes and the release steps, and [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests.
+
+Build output is generated in `dist/`; the npm allowlist includes runtime sources, the bundled `mgr/` and `signals/` runtimes and prebuilt bundles, without source maps. A Git install ships the whole repository tree. The same build on a clean frozen-lock install must produce identical bundle bytes.
 
 See [demo provenance](assets/README.md). MIT licensed; see THIRD_PARTY_NOTICES for Zod attribution.
