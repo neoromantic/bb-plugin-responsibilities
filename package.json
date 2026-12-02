@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-responsibilities",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shows which threads need you, highlights manager threads, filters the BB thread list, and adds New child thread.",
   "license": "MIT",
   "repository": {
