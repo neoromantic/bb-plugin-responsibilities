@@ -12,10 +12,10 @@ Requires BB 0.47.1 / SDK 0.6.79 or later with its standard sidebar. The plugin u
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.5.0 release:
+For the published 0.5.1 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.5.0 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.5.1 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.
@@ -58,7 +58,7 @@ The filter button in the sidebar footer narrows the whole list to one kind of th
 
 ![The filter menu with Recent and its 48-hour window](assets/filter-menu.png)
 
-While the Recent filter is on, **Hide from Recent** in a thread's actions drops it from the list until its next run starts, ends or fails; the next most recent thread takes its place, and the thread stays visible under All and the other filters. If **Archive** is among a row's quick actions, choosing Recent puts Hide from Recent in its place, and leaving Recent puts Archive back. Quick actions are shared by your devices, while the filter is chosen per device.
+While the Recent filter is on, **Hide from Recent** removes the selected thread and its existing descendants from Recent, leaving pinned branches visible. Each thread returns on its next run, together with the ancestors needed to show it in the tree. Other hidden threads stay hidden, and new children can appear. Recent fills the freed slots with the next most recent threads. If **Archive** is among a row's quick actions, choosing Recent puts Hide from Recent in its place, and leaving Recent puts Archive back. Quick actions are shared by your devices, while the filter is chosen per device.
 
 ![Hide from Recent in a thread's actions](assets/hide-from-recent.png)
 

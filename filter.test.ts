@@ -188,6 +188,28 @@ test("REPRO: a thread hidden from Recent leaves it, open or not, and its place g
   );
 });
 
+test("Recent returns an active descendant and its context while keeping the rest of the hidden branch out", () => {
+  const branch = [
+    thread("root", null, { latestAttentionAt: recent.now }),
+    thread("child", "root", { latestAttentionAt: recent.now }),
+    thread("grand", "child", { latestAttentionAt: recent.now }),
+    thread("sibling", "root", { latestAttentionAt: recent.now }),
+  ];
+  const attention = new Map(branch.map(({ id }) => record(id, { recentHiddenAt: recent.now })));
+  const settings = { ...recent, minimum: 0 };
+  expect(visibleThreads("recent", branch, attention, new Set(), "grand", settings)).toEqual(
+    new Set(),
+  );
+  attention.delete("grand");
+  expect(visibleThreads("recent", branch, attention, new Set(), null, settings)).toEqual(
+    new Set(["root", "child", "grand"]),
+  );
+  branch.push(thread("new", "root", { latestAttentionAt: recent.now }));
+  expect(visibleThreads("recent", branch, attention, new Set(), null, settings)).toEqual(
+    new Set(["root", "child", "grand", "new"]),
+  );
+});
+
 test("a subthread's latest result counts as activity for Recent", () => {
   const threads = [...aged([90, 80]), thread("sub", "t0", { latestAttentionAt: 0 })];
   const attention = new Map([record("sub", { resultAt: recent.now - HOUR })]);

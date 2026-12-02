@@ -58,6 +58,7 @@ export function useAttention() {
   }, [rpc, connection]);
 
   useRealtime("attention", (payload) => receive([payload as Attention]));
+  useRealtime("attentionBatch", (payload) => receive(payload as Attention[]));
   return useSyncExternalStore(subscribe, () => state);
 }
 

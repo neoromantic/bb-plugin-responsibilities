@@ -45,6 +45,12 @@ function load(
     log: { info: () => logged.resolve(), warn() {} },
     sdk: {
       threads: {
+        experimental_listDescendants: async () => ({
+          threads: [
+            { threadId: "t", descendantIds: ["grand", "child", "sibling", "pinChild", "pin"] },
+          ],
+        }),
+        experimental_listAncestors: async () => ({ threads: [{ threadId: "t", ancestorIds: [] }] }),
         list: async ({ archived }: { archived: boolean }) => (archived ? [] : threads),
         events: { list },
       },
@@ -57,14 +63,11 @@ function load(
       )
       .get();
   const idle = async (payload: { thread: object }) => events["thread.idle"]!(payload);
-  const hiddenAt = () =>
-    (db.query("SELECT recent_hidden_at AS at FROM attention").get() as { at: number | null }).at;
   return {
     idle,
     events,
     rpc,
     row,
-    hiddenAt,
     services,
     order,
     invalidated,
@@ -241,10 +244,24 @@ test("without a previous plugin's data there is no takeover scan", () => {
 
 test("REPRO: a thread hidden from Recent comes back when a run starts, ends quietly or fails", async () => {
   for (const event of ["thread.active", "thread.idle", "thread.failed"]) {
-    const { events, rpc, hiddenAt } = load(async () => [tool(3), request(1, 1)]);
-    rpc.hideRecent!({ threadId: "t" } as never);
-    expect(hiddenAt()).toBeNumber();
-    await events[event]!({ thread: thread(400) });
-    expect(hiddenAt()).toBeNull();
+    const rows = [
+      { id: "t", parentThreadId: null, pinnedAt: null },
+      { id: "child", parentThreadId: "t", pinnedAt: null },
+      { id: "grand", parentThreadId: "child", pinnedAt: null },
+      { id: "sibling", parentThreadId: "t", pinnedAt: null },
+      { id: "pin", parentThreadId: "t", pinnedAt: 1 },
+      { id: "pinChild", parentThreadId: "pin", pinnedAt: null },
+    ];
+    const { events, rpc, db } = load(async () => [tool(3), request(1, 1)], { threads: rows });
+    const hidden = () =>
+      db
+        .query(
+          "SELECT thread_id AS id FROM attention WHERE recent_hidden_at IS NOT NULL ORDER BY id",
+        )
+        .all();
+    await rpc.hideRecent!({ threadId: "t" } as never);
+    expect(hidden()).toEqual([{ id: "child" }, { id: "grand" }, { id: "sibling" }, { id: "t" }]);
+    await events[event]!({ thread: { ...thread(400, "child"), id: "grand" } });
+    expect(hidden()).toEqual([{ id: "child" }, { id: "sibling" }, { id: "t" }]);
   }
 });

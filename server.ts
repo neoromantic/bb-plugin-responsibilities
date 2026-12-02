@@ -62,12 +62,17 @@ export default function plugin(bb: BbPluginApi) {
     bb.rpc.experimental_invalidate(["attention"]);
   };
 
-  const backInRecent = (threadId: string) =>
-    db
-      .prepare(
-        "UPDATE attention SET recent_hidden_at = NULL WHERE thread_id = ? AND recent_hidden_at IS NOT NULL",
-      )
-      .run(threadId).changes > 0;
+  const pendingHides = new Set<Set<string>>();
+  const backInRecent = (threadId: string) => {
+    for (const activity of pendingHides) activity.add(threadId);
+    return (
+      db
+        .prepare(
+          "UPDATE attention SET recent_hidden_at = NULL WHERE thread_id = ? AND recent_hidden_at IS NOT NULL",
+        )
+        .run(threadId).changes > 0
+    );
+  };
   for (const event of ["thread.active", "thread.failed"] as const)
     bb.events.on(event, ({ thread }) => {
       if (backInRecent(thread.id)) changed([thread.id]);
@@ -119,12 +124,68 @@ export default function plugin(bb: BbPluginApi) {
       bb.realtime.publish("attention", db.prepare(`${SELECT} WHERE thread_id = ?`).get(threadId));
       return null;
     },
-    hideRecent: ({ threadId }) => {
-      db.prepare(
-        "INSERT INTO attention (thread_id, recent_hidden_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET recent_hidden_at = excluded.recent_hidden_at",
-      ).run(threadId, Date.now());
-      bb.realtime.publish("attention", db.prepare(`${SELECT} WHERE thread_id = ?`).get(threadId));
-      return null;
+    hideRecent: async ({ threadId }) => {
+      const activity = new Set<string>();
+      pendingHides.add(activity);
+      try {
+        const [below, above] = await Promise.all([
+          bb.sdk.threads.experimental_listDescendants({
+            threadIds: [threadId],
+            includeHidden: true,
+            includeArchived: true,
+          }),
+          bb.sdk.threads.experimental_listAncestors({ threadIds: [threadId] }),
+        ]);
+        const branch = below.threads[0];
+        if (!branch) return null;
+        const ids = [threadId, ...branch.descendantIds, ...(above.threads[0]?.ancestorIds ?? [])];
+        const pages = [];
+        for (let i = 0; i < ids.length; i += 200) {
+          const threadIds = ids.slice(i, i + 200);
+          pages.push(
+            ...(await Promise.all(
+              [false, true].map((archived) =>
+                bb.sdk.threads.list({ threadIds, archived, includeHidden: true, limit: 200 }),
+              ),
+            )),
+          );
+        }
+        const byId = new Map(pages.flat().map((thread) => [thread.id, thread]));
+        const pinned = new Set(
+          [...byId.values()]
+            .filter((thread) => thread.pinnedAt !== null)
+            .map((thread) => thread.id),
+        );
+        const protect = (id: string) => {
+          for (let at = byId.get(id); at; at = byId.get(at.parentThreadId ?? "")) {
+            if (pinned.has(at.id)) return true;
+          }
+          return false;
+        };
+        if (
+          !byId.has(threadId) ||
+          (above.threads[0]?.ancestorIds ?? []).some((id) => pinned.has(id))
+        )
+          return null;
+        const write = db.prepare(
+          "INSERT INTO attention (thread_id, recent_hidden_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET recent_hidden_at = excluded.recent_hidden_at WHERE recent_hidden_at IS NULL",
+        );
+        const read = db.prepare(`${SELECT} WHERE thread_id = ?`);
+        const at = Date.now();
+        const rows = db.transaction(() =>
+          [threadId, ...branch.descendantIds].flatMap((id) =>
+            byId.has(id) && !activity.has(id) && !protect(id) && write.run(id, at).changes
+              ? [read.get(id)]
+              : [],
+          ),
+        )();
+        if (rows.length) {
+          bb.realtime.publish("attentionBatch", rows);
+        }
+        return null;
+      } finally {
+        pendingHides.delete(activity);
+      }
     },
     managers,
   });

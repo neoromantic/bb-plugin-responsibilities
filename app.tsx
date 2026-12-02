@@ -465,7 +465,7 @@ const hideFromRecent: PluginThreadActionRegistration<{
     data.filter === "recent" && thread.pinnedAt === null
       ? {
           label: "Hide from Recent",
-          detail: "Until new activity",
+          detail: "Hides this thread and its branch until new activity. Pinned stay.",
           icon: "EyeOff",
           run: async () => {
             await data.rpc.call("hideRecent", { threadId: thread.id });
