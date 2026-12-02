@@ -14,6 +14,7 @@
     "child.tsx",
     "contract.ts",
     "filter.ts",
+    "quick-action.ts",
     "migrate.ts",
     "server.ts",
     "theme.ts",

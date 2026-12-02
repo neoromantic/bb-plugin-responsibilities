@@ -6,6 +6,7 @@ import {
   experimental_useSidebarThreads as useSidebarThreads,
   useBbContext,
   useRpc,
+  useSdk,
   useSettings,
   type ExperimentalSidebarFooterDisclosureProps,
   type PluginComposerThreadRowStatus,
@@ -24,6 +25,7 @@ import {
   visibleThreads,
   type Filter,
 } from "./filter";
+import { swapArchiveQuickAction } from "./quick-action";
 import { COMPACT_THEME } from "./theme";
 import { useAttention, useSeenWhileShown } from "./use-attention";
 
@@ -110,6 +112,11 @@ function Responsibilities() {
   latest.current = { threads, attention, managers, current, openThreadId, recent };
   const schedule = useRef(() => {});
   useSeenWhileShown(openThreadId, attention);
+  const { plugins } = useSdk();
+
+  useEffect(() => {
+    if (currentFilter() === "recent") void swapArchiveQuickAction(plugins, true);
+  }, [plugins]);
 
   useEffect(() => {
     let alive = true;
@@ -419,6 +426,7 @@ function Responsibilities() {
 function FilterMenu({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const current = useSyncExternalStore(subscribeFilter, currentFilter);
   const { values } = useSettings();
+  const { plugins } = useSdk();
   return (
     <div data-resp-filters="" role="group" aria-label={FILTER_LABEL}>
       {FILTERS.map(({ id, label }) => (
@@ -427,6 +435,8 @@ function FilterMenu({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
           type="button"
           aria-pressed={current === id}
           onClick={() => {
+            if ((current === "recent") !== (id === "recent"))
+              void swapArchiveQuickAction(plugins, id === "recent");
             setFilter(id);
             dismiss();
           }}
