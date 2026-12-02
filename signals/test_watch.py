@@ -1,0 +1,366 @@
+from contextlib import closing, redirect_stdout
+from io import StringIO
+import json
+import os
+import shutil
+import subprocess
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+os.environ["MGR_HOME"] = "/nonexistent/signals-test"
+import adapter  # noqa: E402
+import watch  # noqa: E402
+
+
+class Update(unittest.TestCase):
+    def test_a_bundled_adapter_keeps_its_source_across_a_plugin_update(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        page = tmp / "page.html"
+        page.write_text("<p>first</p>")
+        bb = tmp / "bb"
+        bb.write_text("#!/bin/sh\necho '[{\"id\": \"thr_reader\"}]'\n")
+        bb.chmod(0o755)
+        env = {**os.environ, "MGR_HOME": str(tmp / "home"), "BB_CLI": str(bb)}
+        env.pop("JEV_CLI", None)
+        installs = []
+        for name in ("one", "two"):
+            installs.append(tmp / name / "signals")
+            shutil.copytree(Path(watch.__file__).parent, installs[-1],
+                            ignore=shutil.ignore_patterns("__pycache__"))
+
+        def run(install, *args):
+            return subprocess.run([sys.executable, "-B", str(install / "watch.py"), *args], env=env,
+                                  capture_output=True, text=True, check=True).stdout
+
+        register = ("source", "site", "web.py", page.as_uri())
+        run(installs[0], *register)
+        run(installs[0], "add", "page", "--scope", "page", "--source", "site", "--exact", "--tier", "pull",
+            "--thread", "thr_reader")
+        run(installs[0], "tick")
+        shutil.rmtree(installs[0].parent)
+        page.write_text("<p>second</p>")
+        run(installs[1], *register)
+        with closing(sqlite3.connect(tmp / "home/state/signals/events.sqlite")) as db, db:
+            db.execute("update sources set due=0")
+        run(installs[1], "tick")
+        status = json.loads(run(installs[1], "status"))["sources"][0]
+        self.assertEqual((status["name"], status["status"]), ("site", "ok"))
+        signals = json.loads(run(installs[1], "read", "--thread", "thr_reader"))
+        self.assertEqual([(s["name"], s["revision"]) for s in signals], [("page", 1)])
+        self.assertIn("second", signals[0]["brief"])
+
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        for key, value in (("STATE", Path(self.home.name)), ("HOME", Path(self.home.name))):
+            self.enterContext(patch.object(watch, key, value))
+        self.enterContext(patch.dict(os.environ, {"JEV_CLI": "/bin/false"}))
+        self.db = watch.connect()
+        self.addCleanup(self.db.close)
+        self.db.execute(
+            """insert into sources(name,argv,interval) values('site','["site"]',60)"""
+        )
+        self.db.commit()
+        self.src = self.db.execute("select * from sources").fetchone()
+        self.page = {
+            "cursor": 17,
+            "events": [{"id": "a", "text": "new item", "time": 100}],
+        }
+
+    def subscribe(self, thread, tier, exact=0):
+        self.db.execute(
+            "insert into subs(thread,name,scope,sources,tier,exact,since) values(?,'topic','topic','[]',?,?,50)",
+            (thread, tier, exact),
+        )
+
+        self.db.commit()
+
+    def ingest(self):
+        with patch.object(watch, "call", return_value=self.page):
+            watch.snapshot(self.db, self.src, 100)
+
+    def test_repeat_and_fanout(self):
+        self.subscribe("thr_a", "pull")
+        self.subscribe("thr_b", "digest", 1)
+        self.ingest()
+        self.ingest()
+        with patch.object(
+            watch, "ask_jev", return_value={"q0": {"choice": "uncertain", "confidence": 1}}
+        ) as jev:
+            self.assertTrue(watch.classify(self.db, 100))
+            self.assertFalse(watch.classify(self.db, 100))
+            self.assertEqual(jev.call_count, 1)
+        with patch.object(watch, "call", side_effect=AssertionError):
+            watch.deliver(self.db, 101)
+        self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "review")
+        self.assertEqual(watch.queue_rows(self.db, "thr_b")[0]["state"], "ready")
+
+    def test_bad_page_rolls_back(self):
+        self.page["events"].append({"id": 33})
+        with self.assertRaises(ValueError):
+            self.ingest()
+        self.assertEqual(
+            self.db.execute("select cursor from sources").fetchone()[0], "null"
+        )
+        self.assertEqual(
+            self.db.execute("select count(*) from events").fetchone()[0], 0
+        )
+
+    def test_no_model_in_silence(self):
+        self.subscribe("thr_a", "digest")
+        self.page["events"] = []
+        self.ingest()
+        with (
+            patch.object(watch, "call", side_effect=AssertionError),
+            patch.object(watch, "ask_jev", side_effect=AssertionError),
+        ):
+            self.assertFalse(watch.classify(self.db, 100))
+            watch.deliver(self.db, 2000)
+
+    def test_tg_restart_and_backfill(self):
+        file = Path(self.home.name) / "tg.db"
+        db = sqlite3.connect(file)
+        db.executescript(
+            "create table chats_cache(chat_id,title); create table messages_cache(chat_id,message_id,date,is_outgoing,is_deleted,text,message_type,reply_to_id);"
+        )
+        db.row_factory = sqlite3.Row
+
+        def fake_cli(program, verb, flag, account, query_flag, sql):
+            self.assertEqual(
+                (program, verb, flag, account, query_flag),
+                ("tg", "sql", "--account", "1", "--query"),
+            )
+            return {"data": {"rows": [dict(row) for row in db.execute(sql)]}}
+
+        mock_cli = patch.object(adapter, "cli", side_effect=fake_cli)
+        mock_cli.start()
+        self.addCleanup(mock_cli.stop)
+        self.addCleanup(db.close)
+        start = adapter.telegram("1", None, 100, 10)
+        db.executemany(
+            "insert into messages_cache values(1,?,?,0,0,'hello','text',null)",
+            [(1, 10), (2, 120)],
+        )
+        db.commit()
+        page = adapter.telegram("1", start["cursor"], 120, 10)
+        self.assertEqual([e["id"] for e in page["events"]], ["1/2"])
+        self.assertEqual(adapter.telegram("1", page["cursor"], 125, 10)["events"], [])
+
+    def test_wa_consumes_cli_and_skips_outgoing(self):
+        change = {
+            "operation": "upsert",
+            "message_time": "2026-12-01T10:00:00Z",
+            "chat_jid": "a",
+            "msg_id": "b",
+        }
+        with patch.object(
+            adapter,
+            "cli",
+            side_effect=[
+                {
+                    "data": {
+                        "changes": [change],
+                        "next_checkpoint": "c",
+                        "has_more": False,
+                    }
+                },
+                {"data": {"FromMe": True}},
+            ],
+        ):
+            page = adapter.whatsapp("unused", {"start": 10, "checkpoint": "b"}, 20, 64)
+        self.assertEqual(page["cursor"]["checkpoint"], "c")
+        self.assertFalse(page["events"])
+
+    def test_gog_pages_keep_upper_bound_and_read_the_cases_file(self):
+        cases = Path(self.home.name) / "cases.json"
+        cases.write_text(json.dumps({"account": [{"case": "Bank", "threads": [], "sent": True,
+                                                  "new_trash": False, "contacts": ["bank.example"], "terms": []}]}))
+        with patch.object(
+            adapter,
+            "cli",
+            side_effect=[{"messages": [], "nextPageToken": "two"}, {"messages": []}],
+        ) as gog:
+            first = adapter.gmail("account", {"since": 100}, 200, 64, str(cases))
+            last = adapter.gmail("account", first["cursor"], 300, 64, str(cases))
+        self.assertEqual(last["cursor"], {"since": 200})
+        self.assertIn("before:200", str(gog.call_args))
+        self.assertIn("--include-recipients", gog.call_args.args)
+
+    def test_digest_sends_once_and_pull_does_not_wake(self):
+        self.subscribe("thr_a", "digest", 1)
+        self.subscribe("thr_b", "pull", 1)
+        quote = '"Первая строка"\n' + "я" * 1700 + " — конец"
+        self.page["events"][0]["text"] = quote
+        self.ingest()
+
+        def dispatch(args, **kw):
+            self.assertEqual(args[:3], [watch.BB, "signals", "dispatch"])
+            self.assertEqual(len(args), 4)
+            self.assertNotIn("input", kw)
+            with closing(watch.connect()) as peer:
+                self.assertEqual(watch.redeem(peer, args[3]), {
+                    "thread": "thr_a", "signals": [{
+                        "id": 1, "source": "site", "ref": "a", "quote": quote, "interests": ["topic"],
+                    }],
+                })
+                with self.assertRaises(ValueError):
+                    watch.redeem(peer, args[3])
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals","originPluginId":"responsibilities","delivery":"queued","queuedMessage":{"id":"q1"}}')
+
+        with (
+            patch.object(watch, "call", return_value=[{"id": "thr_a"}]),
+            patch.object(watch.subprocess, "run", side_effect=dispatch) as send,
+        ):
+            watch.deliver(self.db, 2001)
+            watch.deliver(self.db, 4000)
+        self.assertEqual(send.call_count, 1)
+        row = watch.read_signals(self.db, "thr_a", [1])[0]
+        self.assertEqual((row["state"], row["brief"]), ("delivered", quote))
+        self.assertEqual(watch.read_signals(self.db, "thr_other", [1]), [])
+        self.assertEqual(watch.queue_rows(self.db, "thr_b")[0]["state"], "ready")
+        receipt = self.db.execute("select receipt from bb_wake_receipts").fetchone()[0]
+        self.assertEqual(json.loads(receipt), {"delivery": "queued", "queuedMessage": {"id": "q1"},
+                        "senderThreadId": "thr_signals", "originPluginId": "responsibilities"})
+
+    def test_uncertain_and_rejected_dispatch(self):
+        self.subscribe("thr_a", "immediate", 1)
+        self.ingest()
+        with patch.object(watch, "call", return_value=[{"id": "thr_a"}]):
+            nope = subprocess.CompletedProcess([], 0, '{"ok":false,"dispatched":false}')
+            with patch.object(watch.subprocess, "run", return_value=nope), self.assertRaises(RuntimeError):
+                watch.deliver(self.db, 200)
+            self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "ready")
+
+            def setup_failed(args, **kw):
+                watch.redeem(self.db, args[3])
+                return subprocess.CompletedProcess(args, 1, '{"ok":false,"dispatched":false,"redeemed":true}')
+
+            with patch.object(watch.subprocess, "run", side_effect=setup_failed), self.assertRaises(RuntimeError):
+                watch.deliver(self.db, 201)
+            self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "ready")
+
+            def lost_reply(args, **kw):
+                watch.redeem(self.db, args[3])
+                raise subprocess.TimeoutExpired(cmd="bb", timeout=30)
+
+            with patch.object(watch.subprocess, "run", side_effect=lost_reply) as send:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    watch.deliver(self.db, 201)
+                watch.deliver(self.db, 4000)
+                self.assertEqual(send.call_count, 1)
+            self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "sending")
+            self.assertEqual(self.db.execute("select count(*) from bb_wake_receipts").fetchone()[0], 0)
+
+    def test_late_receipt_preserves_ack_and_expired_ticket_fails_closed(self):
+        self.subscribe("thr_a", "immediate", 1)
+        self.ingest()
+
+        def dispatch(args, **kw):
+            with patch.object(watch, "now", return_value=watch.now()+61):
+                with self.assertRaises(ValueError):
+                    watch.redeem(self.db, args[3])
+            watch.redeem(self.db, args[3])
+            with patch.object(watch.sys, "argv", ["watch", "ack", "1", "--thread", "thr_a"]):
+                watch.main()
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals","originPluginId":"responsibilities","delivery":"sent","messageSequence":82}')
+
+        # deliver_thread is the inner operation; allow the ack to win before the send result.
+        with patch.object(watch.subprocess, "run", side_effect=dispatch):
+            watch.deliver_thread(self.db, 200, "thr_a", (110,-1600,-1600))
+        self.assertEqual(watch.read_signals(self.db, "thr_a", []), [])
+        with (
+            patch.object(watch.sys, "argv", ["watch", "read", "1", "--thread", "thr_a"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            watch.main()
+        row = json.loads(out.getvalue())[0]
+        self.assertEqual((row["brief"], row["state"]), ("new item", "read"))
+
+    def test_long_mail_template_keeps_visible_itinerary(self):
+        html = (
+            "<html><style>"
+            + ".loader{}" * 8000
+            + "</style><body>Parcel to <b>Lisbon</b></body></html>"
+        )
+        self.assertEqual(adapter.mail_excerpt(html), "Parcel to Lisbon")
+
+    def test_revision_and_pending(self):
+        from types import SimpleNamespace
+
+        cfg = SimpleNamespace(
+            action="add",
+            thread="thr_a",
+            name="storage",
+            scope="rent",
+            source=["site"],
+            all_sources=False,
+            tier="pull",
+            exact=None,
+            if_revision=None,
+        )
+        with self.db:
+            watch.save_subscription(self.db, cfg)
+        self.page["events"][0]["time"] = watch.now()
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set state='review'")
+        cfg.action = "update"
+        cfg.if_revision = 1
+        cfg.scope = "short term rent"
+        cfg.tier = None
+        cfg.source = None
+        with self.db:
+            watch.save_subscription(self.db, cfg)
+        row = self.db.execute("select * from subs").fetchone()
+        self.assertEqual(
+            (row["revision"], row["tier"], row["sources"]), (2, "pull", '["site"]')
+        )
+        self.assertEqual(self.db.execute("select state from jobs").fetchone()[0], "new")
+        with self.assertRaises(ValueError), self.db:
+            watch.save_subscription(self.db, cfg)
+        cfg.if_revision = 2
+        with self.db:
+            watch.save_subscription(self.db, cfg)
+        self.assertEqual(
+            self.db.execute("select count(*) from sub_versions").fetchone()[0], 2
+        )
+
+    def test_concurrent_revision_discards_old_answer(self):
+        self.subscribe("thr_a", "pull")
+        self.ingest()
+
+        def reconfigure(*args):
+            with self.db:
+                self.db.execute("update subs set revision=revision+1,scope='different'")
+            return {"q0": {"choice": "relevant", "confidence": 1}}
+
+        with patch.object(watch, "ask_jev", side_effect=reconfigure):
+            watch.classify(self.db, 200)
+        self.assertEqual(self.db.execute("select state from jobs").fetchone()[0], "new")
+
+    def test_addressed_source_skips_general_listener(self):
+        self.subscribe("thr_general", "pull")
+        self.subscribe("thr_target", "pull")
+        with self.db:
+            self.db.execute("update sources set explicit_only=1 where name='site'")
+            self.db.execute(
+                """update subs set sources='["site"]' where thread='thr_target'"""
+            )
+        self.ingest()
+        self.assertEqual(
+            list(
+                map(
+                    tuple,
+                    self.db.execute(
+                        "select s.thread from jobs j join subs s on s.id=j.sub"
+                    ),
+                )
+            ),
+            [("thr_target",)],
+        )
