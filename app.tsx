@@ -48,6 +48,7 @@ const LOADING = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www
 // WARNING: no rule here may continue past :has() to a wide subject such as "> *": Chromium then restyles the whole sidebar on every element added to a row.
 const CSS = `
 [data-resp-manager] .bb-thread-title { font-weight: 600; color: light-dark(oklch(from var(--sidebar-foreground) calc(l - .12) c h), oklch(from var(--sidebar-foreground) calc(l + .14) c h)); }
+[data-resp-subthread] .bb-thread-title { color: color-mix(in oklab, var(--sidebar-foreground) 75%, var(--sidebar)); }
 [data-sidebar-thread-trailing-indicator] > [data-icon="CircleQuestion"] { color: var(--warning); }
 [data-sidebar-thread-trailing-indicator] > [data-icon="Circle"][aria-label="Unread reply"] { width: 6px; height: 6px; border-radius: 50%; background: var(--sidebar-foreground); }
 [data-sidebar-thread-trailing-indicator] > [data-icon="Circle"][aria-label="Unread reply"] > * { display: none; }
@@ -201,6 +202,10 @@ function Responsibilities() {
         toggle(row, "data-resp-quiet", state.quiet);
         const manager = managers.has(thread.id);
         toggle(row, "data-resp-manager", manager);
+        let parentId = thread.parentThreadId;
+        while (parentId !== null && !managers.has(parentId))
+          parentId = byId.get(parentId)?.parentThreadId ?? null;
+        toggle(row, "data-resp-subthread", !manager && parentId !== null);
         const text = titleText(row);
         if (manager && text?.data.startsWith(MARKER)) {
           text.data = text.data.slice(MARKER.length);
@@ -366,6 +371,7 @@ function Responsibilities() {
         "data-resp-unread",
         "data-resp-quiet",
         "data-resp-manager",
+        "data-resp-subthread",
         "data-resp-marker",
         "data-resp-hidden",
         "data-resp-filtered",
