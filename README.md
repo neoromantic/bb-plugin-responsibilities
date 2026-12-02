@@ -58,7 +58,7 @@ The filter button in the sidebar footer narrows the whole list to one kind of th
 
 ![The filter menu with Recent and its 48-hour window](assets/filter-menu.png)
 
-While the Recent filter is on, **Hide from Recent** in a thread's actions drops it from the list until its next run starts, ends or fails; the next most recent thread takes its place, and the thread stays visible under All and the other filters. You can add it to a row's quick actions.
+While the Recent filter is on, **Hide from Recent** in a thread's actions drops it from the list until its next run starts, ends or fails; the next most recent thread takes its place, and the thread stays visible under All and the other filters. If **Archive** is among a row's quick actions, choosing Recent puts Hide from Recent in its place, and leaving Recent puts Archive back. Quick actions are shared by your devices, while the filter is chosen per device.
 
 ![Hide from Recent in a thread's actions](assets/hide-from-recent.png)
 
