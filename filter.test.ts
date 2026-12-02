@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { isWorking } from "./attention";
-import { groupsWith, needsYou, visibleThreads } from "./filter";
+import { FILTERS, groupsWith, needsYou, visibleThreads } from "./filter";
 
 type Thread = Parameters<typeof visibleThreads>[1][number];
 const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
@@ -11,6 +11,8 @@ const thread = (id: string, parentThreadId: string | null, more: Partial<Thread>
     sectionId: "sec",
     projectId: "proj",
     isHidden: false,
+    isPinned: false,
+    createdAt: 1,
     status: "idle",
     activity: idle,
     hasPendingInteraction: false,
@@ -50,6 +52,9 @@ test("needs you: a question, a failure, a failed queued message or an unread res
   ).toBe(false);
 });
 
+const HOUR = 3_600_000;
+const recent = { now: 100 * HOUR, hours: 48, minimum: 14 };
+
 const tree = [
   thread("root", null),
   thread("mgr", "root"),
@@ -59,28 +64,28 @@ const tree = [
 ];
 
 test("REPRO: a match keeps its ancestors and drops its siblings", () => {
-  expect(visibleThreads("working", tree, new Map(), new Set(), null)).toEqual(
+  expect(visibleThreads("working", tree, new Map(), new Set(), null, recent)).toEqual(
     new Set(["worker", "mgr", "root"]),
   );
 });
 
 test("the open thread stays visible with its ancestors", () => {
-  expect(visibleThreads("working", tree, new Map(), new Set(), "other")).toEqual(
+  expect(visibleThreads("working", tree, new Map(), new Set(), "other", recent)).toEqual(
     new Set(["worker", "mgr", "root", "other"]),
   );
 });
 
 test("quiet is neither working nor needing you; managers come from the managers list", () => {
-  expect(visibleThreads("quiet", tree, new Map(), new Set(), null)).toEqual(
+  expect(visibleThreads("quiet", tree, new Map(), new Set(), null, recent)).toEqual(
     new Set(["root", "mgr", "done", "other"]),
   );
-  expect(visibleThreads("managers", tree, new Map(), new Set(["mgr"]), null)).toEqual(
+  expect(visibleThreads("managers", tree, new Map(), new Set(["mgr"]), null, recent)).toEqual(
     new Set(["mgr", "root"]),
   );
 });
 
 test("all keeps everything; hidden helper threads never match", () => {
-  expect(visibleThreads("all", tree, new Map(), new Set(), null)).toBeNull();
+  expect(visibleThreads("all", tree, new Map(), new Set(), null, recent)).toBeNull();
   expect(
     visibleThreads(
       "working",
@@ -88,6 +93,7 @@ test("all keeps everything; hidden helper threads never match", () => {
       new Map(),
       new Set(),
       null,
+      recent,
     ),
   ).toEqual(new Set());
 });
@@ -96,4 +102,55 @@ test("REPRO: a collapsed section or project without a kept thread is told by dat
   const visible = new Set(["worker", "mgr", "root"]);
   expect(groupsWith(visible, tree, "sectionId")).toEqual(new Set(["sec"]));
   expect(groupsWith(visible, tree, "projectId")).toEqual(new Set(["proj"]));
+});
+
+const aged = (hoursAgo: number[]) =>
+  hoursAgo.map((ago, index) =>
+    thread(`t${index}`, null, { latestAttentionAt: recent.now - ago * HOUR }),
+  );
+
+test("recent keeps every thread active within the window, beyond the minimum", () => {
+  const threads = aged([1, 2, 3, 47, 60]);
+  expect(
+    visibleThreads("recent", threads, new Map(), new Set(), null, { ...recent, minimum: 2 }),
+  ).toEqual(new Set(["t0", "t1", "t2", "t3"]));
+});
+
+test("recent tops a short window up with the latest older threads, or shows all there are", () => {
+  const threads = aged([90, 1, 70, 50, 80]);
+  expect(
+    visibleThreads("recent", threads, new Map(), new Set(), null, { ...recent, minimum: 3 }),
+  ).toEqual(new Set(["t1", "t3", "t2"]));
+  expect(
+    visibleThreads("recent", aged([90, 70, 50]), new Map(), new Set(), null, {
+      ...recent,
+      minimum: 2,
+    }),
+  ).toEqual(new Set(["t2", "t1"]));
+  expect(visibleThreads("recent", threads, new Map(), new Set(), null, recent)?.size).toBe(5);
+});
+
+test("a running thread is recent however old its last attention; ancestors and the open thread stay", () => {
+  const threads = [
+    ...aged([60, 70]),
+    thread("run", "t1", { status: "active", latestAttentionAt: 0 }),
+  ];
+  expect(
+    visibleThreads("recent", threads, new Map(), new Set(), "t0", { ...recent, minimum: 0 }),
+  ).toEqual(new Set(["run", "t1", "t0"]));
+});
+
+test("REPRO: no filter hides, matches or counts a pinned thread or its descendants", () => {
+  const threads = [
+    thread("pin", null, { isPinned: true, status: "active", latestAttentionAt: recent.now }),
+    thread("pinChild", "pin", { hasPendingInteraction: true, latestAttentionAt: recent.now }),
+    ...aged([90, 80]),
+  ];
+  for (const { id } of FILTERS.slice(1)) {
+    const visible = visibleThreads(id, threads, new Map(), new Set(["pin"]), "pinChild", recent);
+    expect([visible?.has("pin"), visible?.has("pinChild")]).toEqual([false, false]);
+  }
+  expect(
+    visibleThreads("recent", threads, new Map(), new Set(), null, { ...recent, minimum: 1 }),
+  ).toEqual(new Set(["t1"]));
 });

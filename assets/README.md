@@ -14,3 +14,7 @@ Dark theme, 1440×900 CSS pixels at 2× scale; both PNGs 2880×1800. No crop, re
 `compact-theme-dark.png` and `compact-theme-light.png` are unmodified screenshots of official BB 0.47.1 with Responsibilities 0.2.0 from this release, captured on 7 November 2026 in an isolated disposable runtime. All threads, messages, states and manager entries are synthetic. No provider credentials or real agent runs were used. Model & Effort Badges and True Colors were disabled; the provider icons are BB's own.
 
 Enable **Compact warm theme**, configure Release planning and Review the navigation as managers, and select their nested Check keyboard focus thread. Capture once with **Settings → Appearance → Theme → Dark** and once with **Light**. Both use the default BB palette beneath the plugin's theme. 1440×900 CSS pixels at 2× scale; PNGs 2880×1800. No crop, resize or UI redraw. Turning the plugin setting off and back on restores the native palette and then reapplies the warm theme without reloading.
+
+## Filter menu, Recent
+
+`filter-menu.png` is the **Filter threads** menu of BB with Responsibilities from this change and default settings, cropped to the menu itself, so no thread rows appear. Dark theme at 2× scale; 524×384 PNG. Only the crop was applied: no resize or UI redraw.

@@ -4,6 +4,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { runResult } from "./attention";
 import { attentionRow, contract } from "./contract";
+import { RECENT_DEFAULTS } from "./filter";
 import { MIGRATION_TABLE, importAttention, markScanned, scanCompletedTurns } from "./migrate";
 
 const SOURCE = "model-effort-badges";
@@ -21,6 +22,21 @@ export default function plugin(bb: BbPluginApi) {
       description:
         "Warm colors, compact thread rows, branch guides and more room for titles. Turn off to restore your BB theme.",
       default: false,
+    },
+    recentHours: {
+      type: "number",
+      label: "Recent window (hours)",
+      description: "The Recent filter shows threads active within this many hours.",
+      default: RECENT_DEFAULTS.hours,
+      experimental_schema: z.number().positive(),
+    },
+    recentMinimum: {
+      type: "number",
+      label: "Recent minimum threads",
+      description:
+        "If fewer threads are that recent, Recent adds the latest older ones up to this number.",
+      default: RECENT_DEFAULTS.minimum,
+      experimental_schema: z.number().int().nonnegative(),
     },
     managersFile: {
       type: "string",
