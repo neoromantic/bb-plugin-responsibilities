@@ -18,3 +18,5 @@ Enable **Compact warm theme**, configure Release planning and Review the navigat
 ## Filter menu, Recent
 
 `filter-menu.png` is the **Filter threads** menu of BB with Responsibilities from this change and default settings, cropped to the menu itself, so no thread rows appear. Dark theme at 2× scale; 524×384 PNG. Only the crop was applied: no resize or UI redraw.
+
+`hide-from-recent.png` is BB's thread actions menu for a throwaway thread while the Recent filter is on, with Responsibilities from this change, cropped to the menu itself. Dark theme at 2× scale; 320×848 PNG. Only the crop was applied.

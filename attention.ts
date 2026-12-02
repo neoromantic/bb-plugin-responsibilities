@@ -10,6 +10,8 @@ export type Attention = {
   quietAttentionAt: number | null;
   /** The newest `resultAt` a user had open in a visible, focused window. */
   seenAt: number | null;
+  /** When the user hid the thread from Recent; cleared when a run starts, ends or fails. */
+  recentHiddenAt: number | null;
 };
 
 export type AttentionThread = Pick<
@@ -76,6 +78,7 @@ export function merge(known: Attention | undefined, next: Attention) {
     resultAt: max(known?.resultAt, next.resultAt),
     quietAttentionAt: max(known?.quietAttentionAt, next.quietAttentionAt),
     seenAt: max(known?.seenAt, next.seenAt),
+    recentHiddenAt: next.recentHiddenAt,
   } satisfies Attention;
 }
 

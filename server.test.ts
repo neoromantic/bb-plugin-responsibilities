@@ -14,7 +14,7 @@ function load(
   { dataDir = "/nonexistent", threads = [] as object[] } = {},
 ) {
   const db = new Database(":memory:");
-  let idle!: (payload: { thread: object }) => Promise<void>;
+  const events: Record<string, (payload: { thread: object }) => Promise<void> | void> = {};
   let rpc!: Rpc;
   const services: Record<string, (signal: AbortSignal) => Promise<void>> = {};
   const order: string[] = [];
@@ -32,7 +32,12 @@ function load(
       register: (_: unknown, handlers: Rpc) => (order.push("rpc"), (rpc = handlers)),
       experimental_invalidate: (tags: string[]) => invalidated.push(tags),
     },
-    events: { on: (_: string, handler: typeof idle) => (order.push("idle"), (idle = handler)) },
+    events: {
+      on: (name: string, handler: (typeof events)[string]) => {
+        if (name === "thread.idle") order.push("idle");
+        events[name] = handler;
+      },
+    },
     background: {
       service: (name: string, service: { start: (signal: AbortSignal) => Promise<void> }) =>
         (services[name] = service.start),
@@ -51,7 +56,21 @@ function load(
         "SELECT result_at AS resultAt, quiet_attention_at AS quietAttentionAt, seen_at AS seenAt FROM attention",
       )
       .get();
-  return { idle, rpc, row, services, order, invalidated, logged: logged.promise, db };
+  const idle = async (payload: { thread: object }) => events["thread.idle"]!(payload);
+  const hiddenAt = () =>
+    (db.query("SELECT recent_hidden_at AS at FROM attention").get() as { at: number | null }).at;
+  return {
+    idle,
+    events,
+    rpc,
+    row,
+    hiddenAt,
+    services,
+    order,
+    invalidated,
+    logged: logged.promise,
+    db,
+  };
 }
 
 const thread = (updatedAt: number, parentThreadId: string | null = "root") => ({
@@ -205,7 +224,7 @@ test("REPRO: the takeover imports before the RPC exists, then scans completed tu
   );
   expect(order).toEqual(["idle", "rpc"]);
   expect(rpc.list!({} as never)).toEqual([
-    { threadId: "t", resultAt: 50, quietAttentionAt: null, seenAt: 60 },
+    { threadId: "t", resultAt: 50, quietAttentionAt: null, seenAt: 60, recentHiddenAt: null },
   ]);
   const abort = new AbortController();
   const scan = services["takeover-scan"]!(abort.signal);
@@ -218,4 +237,14 @@ test("REPRO: the takeover imports before the RPC exists, then scans completed tu
 
 test("without a previous plugin's data there is no takeover scan", () => {
   expect(Object.keys(load(async () => []).services)).toEqual(["managers-file"]);
+});
+
+test("REPRO: a thread hidden from Recent comes back when a run starts, ends quietly or fails", async () => {
+  for (const event of ["thread.active", "thread.idle", "thread.failed"]) {
+    const { events, rpc, hiddenAt } = load(async () => [tool(3), request(1, 1)]);
+    rpc.hideRecent!({ threadId: "t" } as never);
+    expect(hiddenAt()).toBeNumber();
+    await events[event]!({ thread: thread(400) });
+    expect(hiddenAt()).toBeNull();
+  }
 });

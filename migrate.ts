@@ -45,7 +45,7 @@ export function importAttention(db: Db, file: string, warn: (message: string) =>
   if (existsSync(`${file}-wal`)) copyFileSync(`${file}-wal`, join(copy, "data.db-wal"));
   db.prepare("ATTACH DATABASE ? AS source").run(join(copy, "data.db"));
   db.prepare(
-    `INSERT INTO attention SELECT thread_id, result_at, quiet_attention_at, seen_at FROM source.attention WHERE true ON CONFLICT(thread_id) DO UPDATE SET ${MERGE}`,
+    `INSERT INTO attention (thread_id, result_at, quiet_attention_at, seen_at) SELECT thread_id, result_at, quiet_attention_at, seen_at FROM source.attention WHERE true ON CONFLICT(thread_id) DO UPDATE SET ${MERGE}`,
   ).run();
   db.prepare("DETACH DATABASE source").run();
   rmSync(copy, { recursive: true });

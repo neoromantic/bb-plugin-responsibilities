@@ -13,7 +13,8 @@ const same = (a: Attention | undefined, b: Attention) =>
   a !== undefined &&
   a.resultAt === b.resultAt &&
   a.quietAttentionAt === b.quietAttentionAt &&
-  a.seenAt === b.seenAt;
+  a.seenAt === b.seenAt &&
+  a.recentHiddenAt === b.recentHiddenAt;
 
 function receive(rows: readonly Attention[], snapshot = false) {
   let next: Map<string, Attention> | null = null;

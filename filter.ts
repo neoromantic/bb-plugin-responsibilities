@@ -40,11 +40,6 @@ export const needsYou = (thread: Thread, attention: Attention | undefined) =>
 
 export const RECENT_DEFAULTS = { hours: 48, minimum: 14 };
 
-const bbUpdatedOrder = (left: Thread, right: Thread) =>
-  Number(right.status === "active") - Number(left.status === "active") ||
-  (left.status === "active" ? 0 : right.latestAttentionAt - left.latestAttentionAt) ||
-  right.createdAt - left.createdAt;
-
 /** BB's Pinned section: the pinned threads and all their descendants. No filter touches it. */
 export function pinnedThreads(threads: readonly Thread[]) {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
@@ -59,7 +54,8 @@ export function pinnedThreads(threads: readonly Thread[]) {
 /**
  * The threads a filter keeps: every match with its ancestors up to the root,
  * so a match stays in its place in the tree, plus the open thread. Null keeps
- * everything. Pinned threads never match.
+ * everything. Pinned threads never match; Recent leaves out the threads hidden
+ * from it, even the open one.
  */
 export function visibleThreads(
   filter: Filter,
@@ -73,11 +69,23 @@ export function visibleThreads(
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const pinned = pinnedThreads(threads);
   const listed = threads.filter((thread) => !thread.isHidden && !pinned.has(thread.id));
-  const newest = filter === "recent" ? listed.toSorted(bbUpdatedOrder) : [];
+  const hidden = (id: string) => filter === "recent" && !!attention.get(id)?.recentHiddenAt;
+  const running = (thread: Thread) => thread.status === "active";
+  const activeAt = (thread: Thread) =>
+    Math.max(thread.latestAttentionAt, attention.get(thread.id)?.resultAt ?? 0);
+  const newest =
+    filter === "recent"
+      ? listed
+          .filter((thread) => !hidden(thread.id))
+          .toSorted(
+            (left, right) =>
+              Number(running(right)) - Number(running(left)) ||
+              (running(left) ? 0 : activeAt(right) - activeAt(left)) ||
+              right.createdAt - left.createdAt,
+          )
+      : [];
   const cutoff = recent.now - recent.hours * 3_600_000;
-  const fresh = newest.findIndex(
-    (thread) => thread.status !== "active" && thread.latestAttentionAt < cutoff,
-  );
+  const fresh = newest.findIndex((thread) => !running(thread) && activeAt(thread) < cutoff);
   const recentIds = new Set(
     newest
       .slice(0, Math.max(fresh === -1 ? newest.length : fresh, recent.minimum))
@@ -103,7 +111,7 @@ export function visibleThreads(
       visible.add(thread.id);
   };
   for (const thread of listed) if (matches(thread)) keep(thread.id);
-  if (!pinned.has(openThreadId ?? "")) keep(openThreadId);
+  if (!pinned.has(openThreadId ?? "") && !hidden(openThreadId ?? "")) keep(openThreadId);
   return visible;
 }
 

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   definePluginApp,
+  experimental_THREAD_ACTION_GROUPS,
   experimental_useRpcQuery as useRpcQuery,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbContext,
+  useRpc,
   useSettings,
   type ExperimentalSidebarFooterDisclosureProps,
   type PluginComposerThreadRowStatus,
   type PluginContentScriptContext,
+  type PluginThreadActionRegistration,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { rowAttention, type Attention } from "./attention";
@@ -438,10 +441,34 @@ function FilterMenu({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   );
 }
 
+const hideFromRecent: PluginThreadActionRegistration<{
+  filter: Filter;
+  rpc: ReturnType<typeof useRpc>;
+}> = {
+  id: "hideFromRecent",
+  title: "Hide from Recent",
+  icon: "EyeOff",
+  group: experimental_THREAD_ACTION_GROUPS.state,
+  order: 40,
+  useData: () => ({ filter: useSyncExternalStore(subscribeFilter, currentFilter), rpc: useRpc() }),
+  item: ({ thread, data }) =>
+    data.filter === "recent" && thread.pinnedAt === null
+      ? {
+          label: "Hide from Recent",
+          detail: "Until new activity",
+          icon: "EyeOff",
+          run: async () => {
+            await data.rpc.call("hideRecent", { threadId: thread.id });
+          },
+        }
+      : null,
+};
+
 export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({ id: "responsibilities", component: Responsibilities });
   app.slots.experimental_appOverlay({ id: "child-thread", component: ChildComposer });
   app.slots.experimental_threadAction(childThreadAction);
+  app.slots.experimental_threadAction(hideFromRecent);
   app.experimental_sidebarFooter.register({
     kind: "disclosure",
     id: "filter",

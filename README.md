@@ -50,13 +50,17 @@ BB itself marks only top-level threads unread. The plugin also tracks subthreads
 The filter button in the sidebar footer narrows the whole list to one kind of thread:
 
 - **All** — no filter;
-- **Recent** — threads active in the last 48 hours, topped up to at least 14 with the most recently active older ones, or every thread if there are fewer. Activity is BB's own: the time its list sorts by when ordered by update. A running thread counts as active now. Set both numbers with **Recent window (hours)** and **Recent minimum threads** in the plugin settings; the menu shows the current window;
+- **Recent** — threads active in the last 48 hours, topped up to at least 14 with the most recently active older ones, or every thread if there are fewer. Activity is the time BB's list sorts by when ordered by update, or the thread's latest result if newer, so subthreads count too. A running thread counts as active now. Set both numbers with **Recent window (hours)** and **Recent minimum threads** in the plugin settings; the menu shows the current window;
 - **Working** — a turn is running, or a workflow, background agent or background command it started is still alive. A thread waiting for you is not working;
 - **Needs you** — the threads with a mark: failed, waiting for your answer, a failed queued message, or an unread result;
 - **Quiet** — neither working nor needing you;
 - **Managers** — the threads listed in the managers file.
 
 ![The filter menu with Recent and its 48-hour window](assets/filter-menu.png)
+
+While the Recent filter is on, **Hide from Recent** in a thread's actions drops it from the list until its next run starts, ends or fails; the next most recent thread takes its place, and the thread stays visible under All and the other filters. You can add it to a row's quick actions.
+
+![Hide from Recent in a thread's actions](assets/hide-from-recent.png)
 
 Pinned threads and everything under them ignore filters: they stay in BB's Pinned section and never take a place in Recent. A match keeps its parents, so it stays in its place in the tree; the list keeps its own order and grouping. The open thread always stays visible. Your sections and projects without a match hide while the filter is on, collapsed or not. BB's own Pinned and Threads headers stay, and so does a collapsed environment group with the list item around it: BB neither mounts its rows nor names them on screen, so expand it to filter inside. The filter changes no saved order, section or collapse state, and the button turns the accent color while a filter is on. The choice is kept per device. If the button is in **More footer actions**, use **Customize footer** to move it into view.
 
