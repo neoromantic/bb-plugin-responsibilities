@@ -6,7 +6,7 @@ Find the BB threads that need you: failures, questions and unread results, inclu
 
 _Synthetic example data in BB 0.47.1 with Responsibilities and an optional manager configured. The working spinner is BB’s own._
 
-Filter by **Working**, **Needs you**, **Quiet** or **Managers**. Manager highlighting is optional and uses your own JSON file. **New child thread** opens BB’s composer under the selected thread with **Full Access** selected initially; it preserves any permission mode you choose before sending.
+Filter by **Recent**, **Working**, **Needs you**, **Quiet** or **Managers**; pinned threads are never filtered. Manager highlighting is optional and uses your own JSON file. **New child thread** opens BB’s composer under the selected thread with **Full Access** selected initially; it preserves any permission mode you choose before sending.
 
 Collapsed parents also show counts of descendants working, waiting for you or failed. Zero counts stay hidden.
 

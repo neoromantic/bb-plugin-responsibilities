@@ -13,7 +13,14 @@ import {
 import { rowAttention, type Attention } from "./attention";
 import { CHILD_CSS, ChildComposer, childThreadAction } from "./child";
 import { contract } from "./contract";
-import { FILTERS, groupsWith, visibleThreads, type Filter } from "./filter";
+import {
+  FILTERS,
+  RECENT_DEFAULTS,
+  groupsWith,
+  pinnedThreads,
+  visibleThreads,
+  type Filter,
+} from "./filter";
 import { COMPACT_THEME } from "./theme";
 import { useAttention, useSeenWhileShown } from "./use-attention";
 
@@ -68,9 +75,10 @@ const CSS = `
 [data-sidebar-rename-row]:has([data-sidebar-hover-actions-open="true"]) [data-resp-summary] { opacity: 0; }
 button[aria-label="${FILTER_LABEL}"][data-resp-filtered] { color: var(--primary); }
 [data-resp-filters] { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
-[data-resp-filters] button { display: flex; padding: 4px 8px; border-radius: calc(var(--radius) - 4px); font-size: var(--text-sm); text-align: left; color: var(--sidebar-foreground); }
+[data-resp-filters] button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 8px; border-radius: calc(var(--radius) - 4px); font-size: var(--text-sm); text-align: left; color: var(--sidebar-foreground); }
 [data-resp-filters] button:hover { background: var(--sidebar-accent); }
 [data-resp-filters] button[aria-pressed="true"] { font-weight: 600; background: var(--sidebar-accent); }
+[data-resp-hint] { font-size: var(--text-xs); font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 `;
 
 function toggle(element: HTMLElement, name: string, on: boolean) {
@@ -91,8 +99,12 @@ function Responsibilities() {
   const { threadId: openThreadId } = useBbContext();
   const current = useSyncExternalStore(subscribeFilter, currentFilter);
   const managers = new Set(managerIds);
-  const latest = useRef({ threads, attention, managers, current, openThreadId });
-  latest.current = { threads, attention, managers, current, openThreadId };
+  const recent = {
+    hours: Number(values?.recentHours ?? RECENT_DEFAULTS.hours),
+    minimum: Number(values?.recentMinimum ?? RECENT_DEFAULTS.minimum),
+  };
+  const latest = useRef({ threads, attention, managers, current, openThreadId, recent });
+  latest.current = { threads, attention, managers, current, openThreadId, recent };
   const schedule = useRef(() => {});
   useSeenWhileShown(openThreadId, attention);
 
@@ -261,6 +273,7 @@ function Responsibilities() {
         return;
       }
       const byId = new Map(threads.map((thread) => [thread.id, thread]));
+      const pinned = pinnedThreads(threads);
       for (const item of document.querySelectorAll<HTMLElement>(ITEM)) {
         const held = [...item.querySelectorAll<HTMLElement>("a[data-sidebar-thread-id]")].map(
           (link) => link.dataset.sidebarThreadId,
@@ -282,17 +295,8 @@ function Responsibilities() {
           visible !== null &&
             !container &&
             held.length > 0 &&
-            !held.some((id) => id !== undefined && visible.has(id)),
+            !held.some((id) => id !== undefined && (visible.has(id) || pinned.has(id))),
         );
-      }
-      for (const link of document.querySelectorAll<HTMLElement>("a[data-sidebar-thread-id]")) {
-        const row = link.closest(ITEM) ? null : link.closest<HTMLElement>(ROW);
-        if (row)
-          toggle(
-            row,
-            "data-resp-hidden",
-            visible !== null && !visible.has(link.dataset.sidebarThreadId ?? ""),
-          );
       }
       const sections = visible === null ? null : groupsWith(visible, threads, "sectionId");
       for (const section of document.querySelectorAll<HTMLElement>("[data-sidebar-section-id]")) {
@@ -316,9 +320,12 @@ function Responsibilities() {
 
     const sync = () => {
       frame = 0;
-      const { threads, attention, managers, current, openThreadId } = latest.current;
+      const { threads, attention, managers, current, openThreadId, recent } = latest.current;
       syncRows(threads, attention, managers, openThreadId);
-      const visible = visibleThreads(current, threads, attention, managers, openThreadId);
+      const visible = visibleThreads(current, threads, attention, managers, openThreadId, {
+        now: Date.now(),
+        ...recent,
+      });
       syncFilter(visible, threads);
     };
 
@@ -387,7 +394,16 @@ function Responsibilities() {
     };
   }, []);
 
-  useEffect(() => schedule.current(), [threads, attention, managerIds, current, openThreadId]);
+  useEffect(
+    () => schedule.current(),
+    [threads, attention, managerIds, current, openThreadId, recent.hours, recent.minimum],
+  );
+
+  useEffect(() => {
+    if (current !== "recent") return;
+    const timer = setInterval(() => schedule.current(), 60_000);
+    return () => clearInterval(timer);
+  }, [current]);
 
   return (
     <>
@@ -399,6 +415,7 @@ function Responsibilities() {
 
 function FilterMenu({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
   const current = useSyncExternalStore(subscribeFilter, currentFilter);
+  const { values } = useSettings();
   return (
     <div data-resp-filters="" role="group" aria-label={FILTER_LABEL}>
       {FILTERS.map(({ id, label }) => (
@@ -412,6 +429,9 @@ function FilterMenu({ dismiss }: ExperimentalSidebarFooterDisclosureProps) {
           }}
         >
           {label}
+          {id === "recent" && (
+            <span data-resp-hint="">{`${Number(values?.recentHours ?? RECENT_DEFAULTS.hours)}h`}</span>
+          )}
         </button>
       ))}
     </div>

@@ -1,10 +1,11 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { isUnread, isWorking, type Attention } from "./attention";
 
-export type Filter = "all" | "working" | "needs" | "quiet" | "managers";
+export type Filter = "all" | "recent" | "working" | "needs" | "quiet" | "managers";
 
 export const FILTERS: readonly { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "recent", label: "Recent" },
   { id: "working", label: "Working" },
   { id: "needs", label: "Needs you" },
   { id: "quiet", label: "Quiet" },
@@ -18,6 +19,8 @@ type Thread = Pick<
   | "sectionId"
   | "projectId"
   | "isHidden"
+  | "isPinned"
+  | "createdAt"
   | "status"
   | "activity"
   | "hasPendingInteraction"
@@ -35,10 +38,28 @@ export const needsYou = (thread: Thread, attention: Attention | undefined) =>
   thread.queuedWork === "failed" ||
   isUnread(thread, attention);
 
+export const RECENT_DEFAULTS = { hours: 48, minimum: 14 };
+
+const bbUpdatedOrder = (left: Thread, right: Thread) =>
+  Number(right.status === "active") - Number(left.status === "active") ||
+  (left.status === "active" ? 0 : right.latestAttentionAt - left.latestAttentionAt) ||
+  right.createdAt - left.createdAt;
+
+/** BB's Pinned section: the pinned threads and all their descendants. No filter touches it. */
+export function pinnedThreads(threads: readonly Thread[]) {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const pinned = (thread: Thread) => {
+    for (let at: Thread | undefined = thread; at; at = byId.get(at.parentThreadId ?? ""))
+      if (at.isPinned) return true;
+    return false;
+  };
+  return new Set(threads.filter(pinned).map((thread) => thread.id));
+}
+
 /**
  * The threads a filter keeps: every match with its ancestors up to the root,
  * so a match stays in its place in the tree, plus the open thread. Null keeps
- * everything.
+ * everything. Pinned threads never match.
  */
 export function visibleThreads(
   filter: Filter,
@@ -46,17 +67,32 @@ export function visibleThreads(
   attention: ReadonlyMap<string, Attention>,
   managers: ReadonlySet<string>,
   openThreadId: string | null,
+  recent: { now: number; hours: number; minimum: number },
 ) {
   if (filter === "all") return null;
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const pinned = pinnedThreads(threads);
+  const listed = threads.filter((thread) => !thread.isHidden && !pinned.has(thread.id));
+  const newest = filter === "recent" ? listed.toSorted(bbUpdatedOrder) : [];
+  const cutoff = recent.now - recent.hours * 3_600_000;
+  const fresh = newest.findIndex(
+    (thread) => thread.status !== "active" && thread.latestAttentionAt < cutoff,
+  );
+  const recentIds = new Set(
+    newest
+      .slice(0, Math.max(fresh === -1 ? newest.length : fresh, recent.minimum))
+      .map((thread) => thread.id),
+  );
   const matches = (thread: Thread) =>
-    filter === "working"
-      ? isWorking(thread)
-      : filter === "needs"
-        ? needsYou(thread, attention.get(thread.id))
-        : filter === "quiet"
-          ? !isWorking(thread) && !needsYou(thread, attention.get(thread.id))
-          : managers.has(thread.id);
+    filter === "recent"
+      ? recentIds.has(thread.id)
+      : filter === "working"
+        ? isWorking(thread)
+        : filter === "needs"
+          ? needsYou(thread, attention.get(thread.id))
+          : filter === "quiet"
+            ? !isWorking(thread) && !needsYou(thread, attention.get(thread.id))
+            : managers.has(thread.id);
   const visible = new Set<string>();
   const keep = (id: string | null) => {
     for (
@@ -66,8 +102,8 @@ export function visibleThreads(
     )
       visible.add(thread.id);
   };
-  for (const thread of threads) if (!thread.isHidden && matches(thread)) keep(thread.id);
-  keep(openThreadId);
+  for (const thread of listed) if (matches(thread)) keep(thread.id);
+  if (!pinned.has(openThreadId ?? "")) keep(openThreadId);
   return visible;
 }
 
