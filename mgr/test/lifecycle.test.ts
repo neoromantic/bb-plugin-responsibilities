@@ -1,0 +1,254 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { thread, type Thread, tree, world, type World } from "./world.test-utils";
+
+function dispatchedChild(flags: string[] = [], threads: Thread[] = []) {
+  const w = world([thread("thr_owner", null), ...threads]);
+  const done = w.mgr(["dispatch", "--prompt", "Собери отчёт", ...flags], { thread: "thr_owner" });
+  expect(done.err).toBe("");
+  const id: string = JSON.parse(done.out).threadId;
+  w.setState((state) =>
+    Object.assign(
+      state.threads.find((one: Thread) => one.id === id),
+      { status: "idle", output: "Готово: отчёт в report.md" },
+    ),
+  );
+  return { w, id };
+}
+
+const archived = (w: World, id: string) =>
+  !!w.state().threads.find((one: Thread) => one.id === id).archivedAt;
+
+function git(cwd: string, ...args: string[]) {
+  const done = Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: {
+      PATH: process.env.PATH!,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.com",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.com",
+    },
+  });
+  if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+}
+
+function worktree(w: World, id: string) {
+  const repo = join(w.root, "repo"),
+    path = join(w.root, "child-worktree");
+  mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "a\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "base");
+  git(repo, "worktree", "add", "-q", "-b", "task", path);
+  w.setState(
+    (state) =>
+      (state.threads.find((one: Thread) => one.id === id).environment = {
+        id: "env_child",
+        path,
+        isWorktree: true,
+        isGitRepo: true,
+      }),
+  );
+  return path;
+}
+
+test("E1: dispatch from a plain thread records the caller as the owner at spawn and asks BB to wake it", () => {
+  const { w, id } = dispatchedChild();
+  const spawn = w.calls().find((call) => call[1] === "spawn")!;
+  expect(spawn).toEqual(
+    expect.arrayContaining([
+      "--parent-thread",
+      "thr_owner",
+      "--parent-notifications",
+      "auto",
+      "--environment",
+      "env_shared",
+    ]),
+  );
+  expect(spawn).not.toContain("--lifecycle-owner-thread");
+  expect(w.json(join(w.home, "state/dispatched.json"))[id]).toEqual({
+    by: "thr_owner",
+    key: null,
+    at: expect.any(String),
+  });
+  expect(w.prompt(id)).toContain("Собери отчёт");
+  expect(w.prompt(id)).toContain("close");
+
+  const topic = dispatchedChild(["--topic"]);
+  expect(topic.w.calls().find((call) => call[1] === "spawn")).toEqual(
+    expect.arrayContaining(["--parent-notifications", "stuck"]),
+  );
+});
+
+test("E1: a node's own thread must name the role", () => {
+  const w = world();
+  tree(w);
+  const node = w.mgr(["thread", "root"]).out;
+  const done = w.mgr(["dispatch", "--prompt", "x"], { thread: node });
+  expect(done.code).toBe(1);
+  expect(JSON.parse(done.out).reason).toContain("--as is one of");
+});
+
+test("E2: the owner closes a finished child after accepting it, and only that child; automation prompts are not a person", () => {
+  const { w, id } = dispatchedChild([], [thread("thr_sibling", "thr_owner")]);
+  w.setState(
+    (state) =>
+      (state.history[id] = [
+        { id: "h1", createdAt: 1, input: [{ type: "text", text: "[bb automation due] проверь" }] },
+      ]),
+  );
+  expect(w.mgr(["close", id, "--dry-run"], { thread: "thr_owner" }).out).toBe(
+    `${id} may be closed`,
+  );
+  expect(archived(w, id)).toBe(false);
+  const done = w.mgr(["close", id], { thread: "thr_owner" });
+  expect(done.out).toBe(`${id} archived`);
+  expect(archived(w, id)).toBe(true);
+  expect(archived(w, "thr_sibling")).toBe(false);
+  expect(w.calls().filter((call) => call[1] === "archive")).toEqual([
+    ["thread", "archive", id, "--json"],
+  ]);
+  expect(w.json(join(w.home, "state/dispatched.json"))).toEqual({});
+});
+
+test("E3: a child that finished while its owner was busy is closed later; one archived meanwhile only leaves the ledger", () => {
+  const { w, id } = dispatchedChild();
+  const second = w.mgr(["dispatch", "--prompt", "Второй"], { thread: "thr_owner" });
+  const late = JSON.parse(second.out).threadId;
+  w.setState((state) => {
+    Object.assign(
+      state.threads.find((one: Thread) => one.id === late),
+      { status: "idle" },
+    );
+    state.threads.find((one: Thread) => one.id === id).archivedAt = 1;
+  });
+  expect(w.mgr(["close", id], { thread: "thr_owner" }).out).toBe(`${id} is archived already`);
+  expect(w.mgr(["close", late], { thread: "thr_owner" }).out).toBe(`${late} archived`);
+  expect(w.json(join(w.home, "state/dispatched.json"))).toEqual({});
+});
+
+const refusals: [string, (w: World, id: string) => string | void, string, string?][] = [
+  [
+    "E4: a thread nobody dispatched (a person's conversation)",
+    (w) => {
+      w.setState((state) => state.threads.push(thread("thr_talk", "thr_owner")));
+      return "thr_talk";
+    },
+    "не запускал mgr dispatch",
+  ],
+  [
+    "a caller that did not start it",
+    (w) => w.setState((state) => state.threads.push(thread("thr_other", null))),
+    "закрывает тот, кто запустил",
+    "thr_other",
+  ],
+  [
+    "E6: a child still working",
+    (w, id) =>
+      w.setState((state) => (state.threads.find((one: Thread) => one.id === id).status = "active")),
+    "идёт работа (active)",
+  ],
+  [
+    "E6: a child with queued messages",
+    (w, id) =>
+      w.setState(
+        (state) => (state.threads.find((one: Thread) => one.id === id).queuedMessageCount = 2),
+      ),
+    "в его очереди",
+  ],
+  [
+    "E7: a pending question",
+    (w, id) =>
+      w.setState(
+        (state) =>
+          (state.interactions[id] = [
+            { id: "int_1", status: "pending", payload: { title: "Какой формат?" } },
+          ]),
+      ),
+    "Какой формат?",
+  ],
+  [
+    "E7: a person wrote in it",
+    (w, id) =>
+      w.setState(
+        (state) =>
+          (state.history[id] = [
+            { id: "h1", createdAt: 1, input: [{ type: "text", text: "А можно иначе?" }] },
+          ]),
+      ),
+    "написал человек",
+  ],
+  [
+    "E7: its last answer asks",
+    (w, id) =>
+      w.setState(
+        (state) =>
+          (state.threads.find((one: Thread) => one.id === id).output = "Какой вариант берём?"),
+      ),
+    "последний ответ спрашивает",
+  ],
+  [
+    "E8: an unfinished thread below it",
+    (w, id) =>
+      w.setState((state) => state.threads.push(thread("thr_grand", id, { status: "active" }))),
+    "не закончен тред thr_grand",
+  ],
+  [
+    "E8: an open executor below it",
+    (w, id) => {
+      w.setState((state) => (state.threads.find((one: Thread) => one.id === id).status = "idle"));
+      const grand = JSON.parse(
+        w.mgr(["dispatch", "--prompt", "Подзадача"], { thread: id }).out,
+      ).threadId;
+      w.setState(
+        (state) => (state.threads.find((one: Thread) => one.id === grand).status = "idle"),
+      );
+    },
+    "открыт исполнитель",
+  ],
+  [
+    "E9: uncommitted work in its own worktree",
+    (w, id) => writeFileSync(join(worktree(w, id), "draft.txt"), "x\n"),
+    "незакоммиченные изменения",
+  ],
+  [
+    "E9: commits only its own worktree holds",
+    (w, id) => {
+      const path = worktree(w, id);
+      writeFileSync(join(path, "b.txt"), "b\n");
+      git(path, "add", ".");
+      git(path, "commit", "-qm", "work");
+    },
+    "коммиты (1)",
+  ],
+];
+
+test.each(refusals)("refuses to close %s", (_name, arrange, reason, caller = "thr_owner") => {
+  const { w, id } = dispatchedChild();
+  const target = arrange(w, id) ?? id;
+  const done = w.mgr(["close", target], { thread: caller });
+  expect(done.code).toBe(1);
+  expect(done.err).toContain(reason);
+  expect(w.calls().some((call) => call[1] === "archive")).toBe(false);
+});
+
+test("E5: a topic stays open for the owner of the conversation", () => {
+  const { w, id } = dispatchedChild(["--topic"]);
+  const done = w.mgr(["close", id], { thread: "thr_owner" });
+  expect(done.err).toContain("--topic");
+  expect(archived(w, id)).toBe(false);
+});
+
+test("E9: a worktree whose work reached another branch closes", () => {
+  const { w, id } = dispatchedChild();
+  const path = worktree(w, id);
+  writeFileSync(join(path, "b.txt"), "b\n");
+  git(path, "add", ".");
+  git(path, "commit", "-qm", "work");
+  git(join(w.root, "repo"), "merge", "-q", "task");
+  expect(w.mgr(["close", id], { thread: "thr_owner" }).out).toBe(`${id} archived`);
+});

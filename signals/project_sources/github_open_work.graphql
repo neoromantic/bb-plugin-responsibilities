@@ -1,0 +1,77 @@
+query OpenWork($q: String!, $page: String, $n: Int!) {
+  viewer {
+    login
+  }
+  search(query: $q, type: ISSUE, first: $n, after: $page) {
+    issueCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ... on Issue {
+        number
+        title
+        url
+        createdAt
+        bodyText
+        author {
+          login
+        }
+        repository {
+          nameWithOwner
+        }
+        comments(last: 1) {
+          nodes {
+            createdAt
+            bodyText
+            author {
+              login
+            }
+          }
+        }
+      }
+      ... on PullRequest {
+        number
+        title
+        url
+        createdAt
+        bodyText
+        author {
+          login
+        }
+        repository {
+          nameWithOwner
+        }
+        comments(last: 1) {
+          nodes {
+            createdAt
+            bodyText
+            author {
+              login
+            }
+          }
+        }
+        reviews(last: 1) {
+          nodes {
+            submittedAt
+            bodyText
+            author {
+              login
+            }
+          }
+        }
+        commits(last: 1) {
+          nodes {
+            commit {
+              oid
+              statusCheckRollup {
+                state
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

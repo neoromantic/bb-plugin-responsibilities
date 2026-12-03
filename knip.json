@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "include": ["files", "dependencies", "devDependencies", "unlisted", "unresolved"],
-  "entry": ["server.ts", "app.tsx"],
+  "entry": ["server.ts", "app.tsx", "mgr/src/mgr.ts", "mgr/src/lint.ts", "mgr/src/commands/*.ts"],
   "ignoreDependencies": ["esbuild", "tailwindcss", "@tailwindcss/node", "@tailwindcss/oxide"]
 }

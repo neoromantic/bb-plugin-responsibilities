@@ -15,6 +15,7 @@ import {
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { rowAttention, type Attention } from "./attention";
+import { registerBoard } from "./board-app";
 import { CHILD_CSS, ChildComposer, childThreadAction } from "./child";
 import { contract } from "./contract";
 import {
@@ -26,6 +27,7 @@ import {
   type Filter,
 } from "./filter";
 import { swapArchiveQuickAction } from "./quick-action";
+import { registerSettings } from "./settings";
 import { COMPACT_THEME } from "./theme";
 import { useAttention, useSeenWhileShown } from "./use-attention";
 
@@ -497,4 +499,6 @@ export default definePluginApp((app) => {
       };
     },
   });
+  registerBoard(app);
+  registerSettings(app);
 });

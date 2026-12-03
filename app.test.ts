@@ -5,18 +5,25 @@ const { default: app } = (await import("./app")) as { default: { setup(builder: 
 type Item = (input: { thread: object; data: object }) => { label: string } | null;
 const registrations: Record<string, { item?: Item }> = {};
 
-test("marks, the thread actions, the filter and the row-status writer register together", () => {
+test("marks, the thread actions, the filter, the row-status writer, «Узлы» and the settings sections register together", () => {
   const calls: unknown[][] = [];
-  const record = (kind: string) => (registration: { id: string; kind?: string; item?: Item }) => {
-    registrations[registration.id] = registration;
-    calls.push([kind, registration.id, registration.kind]);
-  };
+  const record =
+    (kind: string) =>
+    (registration: { id?: string; name?: string; kind?: string; item?: Item }) => {
+      const id = registration.id ?? registration.name!;
+      registrations[id] = registration;
+      calls.push([kind, id, registration.kind]);
+    };
   app.setup({
     slots: {
       experimental_appOverlay: record("overlay"),
       experimental_threadAction: record("threadAction"),
+      navPanel: record("navPanel"),
+      experimental_tab: record("tab"),
+      settingsSection: record("settings"),
     },
     experimental_sidebarFooter: { register: record("footer") },
+    experimental_icons: { register: record("icon") },
     contentScripts: { register: record("contentScript") },
   });
   expect(calls).toEqual([
@@ -26,6 +33,13 @@ test("marks, the thread actions, the filter and the row-status writer register t
     ["threadAction", "hideFromRecent", undefined],
     ["footer", "filter", "disclosure"],
     ["contentScript", "row-status", undefined],
+    ["navPanel", "nodes", undefined],
+    ["icon", "responsibilities.need", undefined],
+    ["overlay", "need-count", undefined],
+    ["tab", "need", undefined],
+    ["tab", "subscriptions", undefined],
+    ["settings", "status", undefined],
+    ["settings", "files", undefined],
   ]);
 });
 

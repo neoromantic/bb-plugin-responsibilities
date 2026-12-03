@@ -16,6 +16,7 @@ const thread: PluginThreadActionTarget = {
   sectionId: "sec_a",
   isUnread: false,
   status: "idle",
+  parentNotifications: "auto",
   environment: { id: "env_a", path: "/work/a" },
 };
 
@@ -46,6 +47,7 @@ test("the child is spawned under the row's own thread, keeping every composer se
     parentThreadId: "thr_parent",
     sectionId: "sec_a",
     pinned: false,
+    parentNotifications: "off",
     origin: "app",
   });
   expect(childSpawnArgs({ ...thread, pinnedAt: 5, sectionId: null }, request)).toMatchObject({

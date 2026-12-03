@@ -120,7 +120,7 @@ const child = (overrides: Partial<AttentionThread> = {}) =>
     lastReadAt: 100,
     latestAttentionAt: 50,
     indicator: "none",
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
+    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
     hasPendingInteraction: false,
     queuedWork: "none",
     ...overrides,
@@ -211,7 +211,6 @@ test("REPRO: a hidden child's activity keeps BB's glyph; another child's unread 
     "background-agent",
     "background-command",
     "plan-mode",
-    "goal",
     "runtime",
     "waiting-for-input",
   ] as const) {
@@ -250,7 +249,7 @@ test("collapsed summary counts descendants once, excluding the parent and quiet 
   const background = child({
     id: "background",
     parentThreadId: "waiting",
-    activity: { workflows: 1, backgroundAgents: 2, backgroundCommands: 1, planMode: 0, goals: 0 },
+    activity: { workflows: 1, backgroundAgents: 2, backgroundCommands: 1, planMode: 0 },
   });
   const failed = child({ id: "failed", status: "error" });
   const queued = child({ id: "queued", queuedWork: "failed" });
@@ -275,7 +274,6 @@ test("waiting and failed descendants do not also count as working through backgr
     backgroundAgents: 1,
     backgroundCommands: 1,
     planMode: 0,
-    goals: 0,
   };
   const parent = root();
   expect(

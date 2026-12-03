@@ -1,0 +1,1092 @@
+{
+  "subscriptions": [],
+  "monitors": [],
+  "roots": {
+    "responsibilities": "everything",
+    "values": "compass"
+  },
+  "arithmetic": {
+    "states": ["плохо", "неладно", "ровно", "хорошо", "отлично"],
+    "strengths": [
+      {
+        "n": 1,
+        "word": "слабо",
+        "factor": 0.3333333333333333
+      },
+      {
+        "n": 2,
+        "word": "явно",
+        "factor": 1
+      },
+      {
+        "n": 3,
+        "word": "определяюще",
+        "factor": 3
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "key": "everything",
+      "kind": "responsibility",
+      "title": "Всё",
+      "parentKey": null,
+      "inside": [],
+      "level": "сам",
+      "threadId": "thr_root",
+      "note": "Ответственности/Всё.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Всё»."
+      }
+    },
+    {
+      "key": "household",
+      "kind": "responsibility",
+      "title": "Дом",
+      "parentKey": "everything",
+      "inside": ["everything"],
+      "level": "сам",
+      "threadId": "thr_life",
+      "note": "Ответственности/Дом.md",
+      "now": "Аренда продлевается в декабре.\n- Кот записан к врачу",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Дом»."
+      }
+    },
+    {
+      "key": "fitness",
+      "kind": "responsibility",
+      "title": "Спорт",
+      "parentKey": "household",
+      "inside": ["household"],
+      "level": "советуется",
+      "threadId": "thr_body",
+      "note": "Ответственности/Спорт.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Спорт»."
+      }
+    },
+    {
+      "key": "parents",
+      "kind": "responsibility",
+      "title": "Родители",
+      "parentKey": "household",
+      "inside": ["household"],
+      "level": "советуется",
+      "threadId": "thr_parents",
+      "note": "Ответственности/Родители.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Звонки, поездки и подарки родителям.",
+        "Зачем": "Чтобы видеться чаще.",
+        "Можно без вопроса": "- напомнить о звонке",
+        "Только с тобой": "- покупать билеты"
+      }
+    },
+    {
+      "key": "flat",
+      "kind": "responsibility",
+      "title": "Квартира",
+      "parentKey": "household",
+      "inside": ["household"],
+      "level": "советуется",
+      "threadId": "thr_flat",
+      "note": "Ответственности/Квартира.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Квартира»."
+      },
+      "principles": [
+        {
+          "text": "Мелкий ремонт не ждёт хозяина",
+          "own": true,
+          "from": null
+        }
+      ]
+    },
+    {
+      "key": "dinners",
+      "kind": "responsibility",
+      "title": "Ужины",
+      "parentKey": "household",
+      "inside": ["household"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Ответственности/Ужины.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Ужины»."
+      },
+      "sprout": {
+        "by": "household",
+        "at": "2026-11-13"
+      }
+    },
+    {
+      "key": "products",
+      "kind": "responsibility",
+      "title": "Продукты",
+      "parentKey": "everything",
+      "inside": ["everything"],
+      "level": "сам",
+      "threadId": "thr_products",
+      "note": "Ответственности/Продукты.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Продукты»."
+      }
+    },
+    {
+      "key": "notes-app",
+      "kind": "responsibility",
+      "title": "Заметки",
+      "parentKey": "products",
+      "inside": ["products"],
+      "level": "сам",
+      "threadId": "thr_notes",
+      "note": "Ответственности/Заметки.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Заметки»."
+      }
+    },
+    {
+      "key": "site",
+      "kind": "responsibility",
+      "title": "Сайт",
+      "parentKey": "products",
+      "inside": ["products"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Ответственности/Сайт.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Сайт»."
+      },
+      "asleep": {
+        "by": "everything",
+        "at": "2026-11-10"
+      }
+    },
+    {
+      "key": "sauna",
+      "kind": "responsibility",
+      "title": "Сауна",
+      "parentKey": "everything",
+      "inside": ["everything"],
+      "level": "сам",
+      "threadId": "thr_sauna",
+      "note": "Ответственности/Сауна.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "Узел «Сауна»."
+      }
+    },
+    {
+      "key": "compass",
+      "kind": "value",
+      "title": "Компас",
+      "parentKey": null,
+      "inside": [],
+      "level": "советуется",
+      "threadId": "thr_whole",
+      "note": "Цели/Компас.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": null,
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "vigor",
+      "kind": "value",
+      "title": "Бодрость",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Бодрость.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "тело, которое не мешает жить"
+      },
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": {
+        "s": 0,
+        "by": "review:week",
+        "at": "2026-11-08T06:00:00.000Z"
+      },
+      "assessments": [
+        {
+          "s": 0,
+          "by": "review:week",
+          "at": "2026-11-01T06:00:00.000Z"
+        },
+        {
+          "s": 0,
+          "by": "review:week",
+          "at": "2026-11-08T06:00:00.000Z"
+        }
+      ],
+      "stale": false
+    },
+    {
+      "key": "rest",
+      "kind": "value",
+      "title": "Отдых",
+      "parentKey": "vigor",
+      "inside": ["vigor", "drive"],
+      "level": "сам",
+      "threadId": "thr_sleep",
+      "note": "Цели/Отдых.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "сейчас сильнее всего не в порядке"
+      },
+      "draftTitle": false,
+      "review": "день",
+      "assessment": {
+        "s": -2,
+        "by": "data",
+        "at": "2026-11-13T05:10:00.000Z"
+      },
+      "assessments": [
+        {
+          "s": 0,
+          "by": "review:week",
+          "at": "2026-11-01T06:00:00.000Z"
+        },
+        {
+          "s": -1,
+          "by": "data",
+          "at": "2026-11-04T06:00:00.000Z"
+        },
+        {
+          "s": -1,
+          "by": "review:week",
+          "at": "2026-11-08T06:00:00.000Z"
+        },
+        {
+          "s": -2,
+          "by": "data",
+          "at": "2026-11-13T05:10:00.000Z"
+        }
+      ],
+      "stale": false,
+      "measure": {
+        "good": ">=70",
+        "unit": "%"
+      },
+      "principles": [
+        {
+          "text": "Когда сталкиваются, важнее сон.",
+          "own": true,
+          "from": null
+        }
+      ]
+    },
+    {
+      "key": "move",
+      "kind": "value",
+      "title": "Движение",
+      "parentKey": "vigor",
+      "inside": ["vigor"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Движение.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "drive",
+      "kind": "value",
+      "title": "Энтузиазм",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Энтузиазм.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "день",
+      "assessment": {
+        "s": -1,
+        "by": "review:day",
+        "at": "2026-11-12T18:00:00.000Z"
+      },
+      "assessments": [
+        {
+          "s": -1,
+          "by": "review:day",
+          "at": "2026-11-12T18:00:00.000Z"
+        }
+      ],
+      "stale": false
+    },
+    {
+      "key": "delight",
+      "kind": "value",
+      "title": "Удовольствие",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Удовольствие.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "день, который хочется прожить"
+      },
+      "draftTitle": false,
+      "review": "день",
+      "assessment": {
+        "s": -1,
+        "by": "review:day",
+        "at": "2026-11-12T18:00:00.000Z"
+      },
+      "assessments": [
+        {
+          "s": 0,
+          "by": "review:day",
+          "at": "2026-11-10T18:00:00.000Z"
+        },
+        {
+          "s": -1,
+          "by": "review:day",
+          "at": "2026-11-12T18:00:00.000Z"
+        }
+      ],
+      "stale": false
+    },
+    {
+      "key": "quiet",
+      "kind": "value",
+      "title": "Тишина",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Тишина.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "день",
+      "assessment": {
+        "s": 0,
+        "by": "review:day",
+        "at": "2026-11-12T18:00:00.000Z"
+      },
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "quiet-phone",
+      "kind": "value",
+      "title": "Телефон не дёргает",
+      "parentKey": "quiet",
+      "inside": ["quiet"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Телефон не дёргает.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": true,
+      "review": "неделя",
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "company",
+      "kind": "value",
+      "title": "Близкие люди",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Близкие люди.md",
+      "now": "",
+      "state": null,
+      "sections": {
+        "Что это": "живое время с близкими"
+      },
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": {
+        "s": 1,
+        "by": "review:week",
+        "at": "2026-11-08T06:00:00.000Z"
+      },
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "savings",
+      "kind": "value",
+      "title": "Доходы",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Доходы.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": {
+        "s": 0,
+        "by": "flat",
+        "at": "2026-11-10T06:00:00.000Z"
+      },
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "reserve",
+      "kind": "goal",
+      "title": "Запас на полгода",
+      "parentKey": "savings",
+      "inside": ["savings"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Запас на полгода.md",
+      "now": "",
+      "state": "on-the-way",
+      "sections": {},
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": null,
+      "assessments": [],
+      "stale": false,
+      "progress": {
+        "value": 7013,
+        "target": 100000,
+        "unit": "$"
+      },
+      "horizon": "2027"
+    },
+    {
+      "key": "choice",
+      "kind": "value",
+      "title": "Выбор",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "советуется",
+      "threadId": null,
+      "note": "Цели/Выбор.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": {
+        "s": 0,
+        "by": "review:week",
+        "at": "2026-11-01T06:00:00.000Z"
+      },
+      "assessments": [],
+      "stale": true
+    },
+    {
+      "key": "leisure",
+      "kind": "value",
+      "title": "Досуг",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Досуг.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": "неделя",
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "ease",
+      "kind": "value",
+      "title": "Лёгкость",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": "спит",
+      "threadId": null,
+      "note": "Цели/Лёгкость.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": true,
+      "review": "неделя",
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "docs",
+      "kind": "limit",
+      "title": "Документы",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": null,
+      "threadId": null,
+      "note": "Цели/Документы.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": null,
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    },
+    {
+      "key": "one-car",
+      "kind": "limit",
+      "title": "Одна машина",
+      "parentKey": "compass",
+      "inside": ["compass"],
+      "level": null,
+      "threadId": null,
+      "note": "Цели/Одна машина.md",
+      "now": "",
+      "state": null,
+      "sections": {},
+      "draftTitle": false,
+      "review": null,
+      "assessment": null,
+      "assessments": [],
+      "stale": false
+    }
+  ],
+  "influences": [
+    {
+      "id": "rest>delight",
+      "from": "rest",
+      "to": "delight",
+      "sign": 1,
+      "strength": 3,
+      "quote": "недосып портит весь день",
+      "source": "слова",
+      "now": -1
+    },
+    {
+      "id": "rest>quiet",
+      "from": "rest",
+      "to": "quiet",
+      "sign": 1,
+      "strength": 3,
+      "quote": "недосып портит весь день",
+      "source": "слова",
+      "now": -1
+    },
+    {
+      "id": "rest>drive",
+      "from": "rest",
+      "to": "drive",
+      "sign": 1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "drive>delight",
+      "from": "drive",
+      "to": "delight",
+      "sign": 1,
+      "strength": 2,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "company>delight",
+      "from": "company",
+      "to": "delight",
+      "sign": 1,
+      "strength": 3,
+      "quote": "тёплый вечер вытягивает всё остальное",
+      "source": "слова",
+      "now": 1
+    },
+    {
+      "id": "company>quiet",
+      "from": "company",
+      "to": "quiet",
+      "sign": 1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": 1
+    },
+    {
+      "id": "vigor>drive",
+      "from": "vigor",
+      "to": "drive",
+      "sign": 1,
+      "strength": 2,
+      "quote": null,
+      "source": null,
+      "now": 0
+    },
+    {
+      "id": "savings>choice",
+      "from": "savings",
+      "to": "choice",
+      "sign": 1,
+      "strength": 1,
+      "quote": null,
+      "source": null,
+      "now": 0
+    },
+    {
+      "id": "choice>rest",
+      "from": "choice",
+      "to": "rest",
+      "sign": -1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": 0
+    },
+    {
+      "id": "delight>company",
+      "from": "delight",
+      "to": "company",
+      "sign": 1,
+      "strength": 1,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "docs>choice",
+      "from": "docs",
+      "to": "choice",
+      "sign": -1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "one-car>quiet",
+      "from": "one-car",
+      "to": "quiet",
+      "sign": -1,
+      "strength": 2,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "one-car>savings",
+      "from": "one-car",
+      "to": "savings",
+      "sign": -1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": -1
+    },
+    {
+      "id": "fitness>rest",
+      "from": "fitness",
+      "to": "rest",
+      "sign": 1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": null
+    },
+    {
+      "id": "parents>company",
+      "from": "parents",
+      "to": "company",
+      "sign": 1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": null
+    },
+    {
+      "id": "flat>savings",
+      "from": "flat",
+      "to": "savings",
+      "sign": 1,
+      "strength": 0,
+      "quote": null,
+      "source": null,
+      "now": null
+    }
+  ],
+  "disputes": [
+    {
+      "id": "rest~choice",
+      "inside": "rest",
+      "a": {
+        "key": "rest"
+      },
+      "b": {
+        "key": "choice",
+        "text": "ночь — моё время"
+      },
+      "principle": "Когда сталкиваются, важнее сон.",
+      "applied": 2
+    },
+    {
+      "id": "vse-ponemnogu~dovesti-odno",
+      "inside": "quiet",
+      "a": {
+        "text": "всё понемногу"
+      },
+      "b": {
+        "text": "довести одно"
+      },
+      "principle": null,
+      "applied": 0
+    },
+    {
+      "id": "company~savings",
+      "inside": "compass",
+      "a": {
+        "key": "company"
+      },
+      "b": {
+        "key": "savings"
+      },
+      "principle": "В крупных решениях выше близкий человек.",
+      "applied": 0
+    }
+  ],
+  "valueEvents": [
+    {
+      "value": "rest",
+      "at": "2026-11-13T05:12:00.000Z",
+      "who": "fitness",
+      "kind": "trigger",
+      "text": "Разбудила узел: проверить, что сбило сон на этой неделе",
+      "s": null
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-13T05:10:00.000Z",
+      "who": "data",
+      "kind": "assess",
+      "text": "Оценка по данным: плохо",
+      "s": -2
+    },
+    {
+      "value": "drive",
+      "at": "2026-11-12T18:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор дня: неладно",
+      "s": -1
+    },
+    {
+      "value": "delight",
+      "at": "2026-11-12T18:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор дня: неладно",
+      "s": -1
+    },
+    {
+      "value": "quiet",
+      "at": "2026-11-12T18:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор дня: ровно",
+      "s": 0
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-12T08:10:00.000Z",
+      "who": "parents",
+      "kind": "principle",
+      "text": "Спросили, какой рейс брать. Решено принципом: дневной",
+      "s": null
+    },
+    {
+      "value": "savings",
+      "at": "2026-11-10T07:19:00.000Z",
+      "who": "flat",
+      "kind": "assess",
+      "text": "Оценил после обзора денег: ровно",
+      "s": 0
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-10T17:30:00.000Z",
+      "who": "owner",
+      "kind": "talk",
+      "text": "Ты написал ей про позднее время",
+      "s": null
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-08T06:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор недели: неладно",
+      "s": -1
+    },
+    {
+      "value": "vigor",
+      "at": "2026-11-08T06:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор недели: ровно",
+      "s": 0
+    },
+    {
+      "value": "company",
+      "at": "2026-11-08T06:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор недели: хорошо",
+      "s": 1
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-07T14:20:00.000Z",
+      "who": "fitness",
+      "kind": "ask",
+      "text": "Спросил, ставить ли тренировку на раннее утро",
+      "s": null
+    },
+    {
+      "value": "rest",
+      "at": "2026-11-04T05:05:00.000Z",
+      "who": "data",
+      "kind": "assess",
+      "text": "Оценка по данным: неладно",
+      "s": -1
+    },
+    {
+      "value": "choice",
+      "at": "2026-11-01T06:00:00.000Z",
+      "who": "review",
+      "kind": "assess",
+      "text": "Обзор недели: ровно",
+      "s": 0
+    }
+  ],
+  "journal": [
+    {
+      "id": "j_trig",
+      "at": "2026-11-13T05:12:00.000Z",
+      "node": "fitness",
+      "kind": "trigger",
+      "text": "Его разбудила ценность «Отдых»: проверить, что сбило сон на этой неделе",
+      "principle": null,
+      "dispute": null,
+      "value": "rest",
+      "undoable": false,
+      "undone": null
+    },
+    {
+      "id": "j_sprout",
+      "at": "2026-11-13T04:00:00.000Z",
+      "node": "dinners",
+      "kind": "sprout",
+      "text": "Дом: новый росток «Ужины» — чтобы ужины планировались заранее",
+      "principle": null,
+      "dispute": null,
+      "value": null,
+      "undoable": true,
+      "undone": null
+    },
+    {
+      "id": "j_focus",
+      "at": "2026-11-13T00:10:00.000Z",
+      "node": "company",
+      "kind": "focus",
+      "text": "Фокус на «Близкие люди» кончился",
+      "principle": null,
+      "dispute": null,
+      "value": null,
+      "undoable": false,
+      "undone": null
+    },
+    {
+      "id": "j_dec",
+      "at": "2026-11-12T08:10:00.000Z",
+      "node": "parents",
+      "kind": "principle",
+      "text": "Из двух рейсов выбрал дневной",
+      "principle": "Когда сталкиваются, важнее сон.",
+      "dispute": "rest~choice",
+      "value": "rest",
+      "undoable": true,
+      "undone": null
+    },
+    {
+      "id": "j_def",
+      "at": "2026-11-11T07:00:00.000Z",
+      "node": "flat",
+      "kind": "default",
+      "text": "Квартира: срок вопроса вышел, применён вариант по умолчанию «Позвать мастера»",
+      "principle": null,
+      "dispute": null,
+      "value": null,
+      "undoable": true,
+      "undone": null
+    },
+    {
+      "id": "j_sleep",
+      "at": "2026-11-10T07:00:00.000Z",
+      "node": "site",
+      "kind": "sleep",
+      "text": "Продукты: усыплён «Сайт» — две недели ничего не происходило",
+      "principle": null,
+      "dispute": null,
+      "value": null,
+      "undoable": false,
+      "undone": {
+        "at": "2026-11-11T06:00:00.000Z",
+        "words": null
+      }
+    }
+  ],
+  "measures": {
+    "rest": {
+      "value": 64,
+      "at": "2026-11-13T05:10:00.000Z",
+      "ok": false
+    },
+    "reserve": {
+      "value": 7013,
+      "at": "2026-11-10T06:00:00.000Z",
+      "ok": false
+    }
+  },
+  "focus": [
+    {
+      "key": "rest",
+      "till": "2026-11-20",
+      "by": "owner",
+      "reason": null
+    },
+    {
+      "key": "parents",
+      "till": "2026-11-13",
+      "by": "review:day",
+      "reason": null
+    }
+  ],
+  "reviews": {
+    "rhythms": [
+      {
+        "id": "day",
+        "about": "что важнее сегодня и ценности по дню",
+        "last": "2026-11-12T18:00:00.000Z",
+        "next": "2026-11-13"
+      },
+      {
+        "id": "week",
+        "about": "состояние остальных ценностей и фокус на неделю",
+        "last": "2026-11-08T06:00:00.000Z",
+        "next": "2026-11-15"
+      },
+      {
+        "id": "month",
+        "about": "связи без силы и открытые споры",
+        "last": null,
+        "next": "2026-11-12"
+      },
+      {
+        "id": "quarter",
+        "about": "проработка: пересмотр ценностей",
+        "last": null,
+        "next": "2026-12-31"
+      },
+      {
+        "id": "year",
+        "about": "проработка «Компас»",
+        "last": null,
+        "next": "2026-12-31"
+      }
+    ],
+    "due": [
+      {
+        "id": "month",
+        "about": "связи без силы и открытые споры"
+      }
+    ],
+    "today": {
+      "done": false,
+      "focusCandidates": [
+        {
+          "key": "rest",
+          "why": "состояние: плохо"
+        },
+        {
+          "key": "notes-app",
+          "why": "застрял"
+        },
+        {
+          "key": "parents",
+          "why": "в фокусе"
+        },
+        {
+          "key": "drive",
+          "why": "состояние: неладно"
+        }
+      ],
+      "toAssess": [
+        {
+          "key": "delight",
+          "prefill": null
+        },
+        {
+          "key": "drive",
+          "prefill": null
+        },
+        {
+          "key": "quiet",
+          "prefill": null
+        },
+        {
+          "key": "rest",
+          "prefill": {
+            "s": -2,
+            "text": "по данным — плохо"
+          }
+        }
+      ]
+    }
+  }
+}

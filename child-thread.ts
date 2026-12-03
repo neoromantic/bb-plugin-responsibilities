@@ -48,6 +48,7 @@ export function childSpawnArgs(parent: ChildTarget, request: NewThreadRequest) {
     parentThreadId: parent.id,
     sectionId: parent.sectionId,
     pinned: parent.pinnedAt !== null,
+    parentNotifications: "off" as const,
     origin: "app" as const,
   };
 }
