@@ -54,8 +54,7 @@ export type Actions = {
 };
 
 export type GuideScope =
-  | { key: string; split?: boolean }
-  | { review: z.infer<typeof reviewSchema> };
+  { key: string; split?: boolean } | { review: z.infer<typeof reviewSchema> };
 
 /** BB's conversation of one thread; `lead` scrolls above it. */
 export type Chat = (props: { threadId: string; lead?: ReactNode }) => ReactNode;
