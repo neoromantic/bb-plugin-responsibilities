@@ -88,6 +88,7 @@ function useActions() {
       createRoot: (title) => rpc.call("createRoot", { title }),
       undo: (id, words) => rpc.call("undo", { id, words }),
       setLevel: (key, level) => rpc.call("setLevel", { key, level }),
+      setRhythm: (key, rhythm) => rpc.call("setRhythm", { key, rhythm }),
       keepSprout: (key) => rpc.call("keepSprout", { key }),
       removeSprout: (key) => rpc.call("removeSprout", { key }),
       talk: (key) => rpc.call("thread", { key }),
@@ -142,6 +143,7 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
   const requests = useRequests();
   const threads = useThreads();
   const now = useNow();
+  const state = ui.use();
   const board = ready(view.data);
   return board ? (
     <Page
@@ -152,6 +154,8 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
       subPath={subPath}
       actions={actions}
       chat={chat}
+      ui={state}
+      setUi={ui.set}
     />
   ) : (
     <Waiting view={view.data} error={view.error} />

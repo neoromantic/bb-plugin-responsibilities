@@ -16,6 +16,7 @@ export type Switches = {
   ownerId: string;
   ownerName: string;
   collector: boolean;
+  looks: boolean;
   jevCli: string;
   managersFile: string;
 };

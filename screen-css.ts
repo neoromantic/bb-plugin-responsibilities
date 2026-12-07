@@ -343,6 +343,35 @@ export const SCREEN_CSS = String.raw`
   & .rpick { display: flex; flex-wrap: wrap; gap: 6px; } & .rpick .tag2.on { background: var(--fg); color: var(--bg); border-color: var(--fg); } & .rpick .tag2.on .gl { color: var(--bg); }
   & .rrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line2); }
   & .rn { font-weight: 550; } & .rn small { display: block; font-weight: 400; color: var(--sub); font-size: 11.5px; }
+
+  /* «Ритмы»: the tree with a strip of weeks per node; the marks keep their hue in both themes */
+  --look: #2a6bc0; --ask: #a86e00;
+  & .c-head h2 small { font-weight: 400; font-size: 12px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; margin-left: 3px; }
+  & .nr, & .cm, & .sn { display: none; }
+  & .ry-off { padding: 9px 20px; color: var(--mut); border-bottom: 1px solid var(--line); }
+  & .ry-lg { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 9px 20px 8px; color: var(--mut); font-size: 12px; border-bottom: 1px solid var(--line); }
+  & .ry-lg > div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  & .ry-lg > div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+  & .ry-lg > div > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  & .chip { justify-self: start; height: 20px; line-height: 18px; padding: 0 8px; border-radius: 999px; font-size: 12px; border: 1px solid transparent; white-space: nowrap; color: var(--fg); }
+  & .chip.owner { background: color-mix(in oklab, var(--fg) 12%, var(--bg)); }
+  & .chip.delegated { border-color: var(--sub); }
+  & .chip.none { color: var(--sub); padding: 0 4px; }
+  & .chip.off { opacity: .5; }
+  & .ry-tbl { padding: 2px 12px 14px; --cols: 196px 84px 400px minmax(0, 1fr) 132px; }
+  & .rr { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; height: 30px; padding: 0 8px; }
+  & .rr.hd { height: 34px; color: var(--sub); font-size: 11.5px; align-items: end; padding-bottom: 5px; }
+  & .rr .nd { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  & .rr .last, & .rr .next { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  & .rr.hd .last, & .rr.hd .next { font-size: inherit; }
+  & .rr .last em { font-style: normal; color: var(--sub); }
+  & .rr .next.why, & .rr .last.none { color: var(--sub); }
+  & .strip { overflow: visible; }
+  & .strip text { fill: var(--sub); font-size: 11px; }
+  & .strip .wk { stroke: var(--line2); } & .strip .ax { stroke: var(--line); } & .strip .ax.f { opacity: .55; }
+  & .strip .now { stroke: var(--mut); }
+  & .gap { fill: color-mix(in oklab, var(--fg) 7%, transparent); }
+  & .tk { stroke: var(--mut); opacity: .75; } & .tk.f { opacity: .4; } & .tk.nx { stroke: var(--fg); stroke-width: 2; opacity: 1; }
 }
 @keyframes nx-flow { from { stroke-dashoffset: 14.5; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .nx .df { animation: none; } }
@@ -359,4 +388,23 @@ export const SCREEN_CSS = String.raw`
   .nx .cardbtn { display: grid; }
 }
 .nx .app.wide .cardbtn { display: grid; }
+.dark .nx { --look: #3987e5; --ask: #fab219; }
+/* «Ритмы» gives up the last look, then the next due and the long labels, then half of its weeks. */
+@container c (width < 1040px) {
+  .nx .ry-tbl { --cols: minmax(0, 1fr) 84px 400px 132px; }
+  .nx .rr .last { display: none; }
+}
+@container c (width < 860px) {
+  .nx .ry-tbl { --cols: minmax(0, 1fr) 58px 400px; }
+  .nx .rr .next, .nx .cf { display: none; }
+  .nx .cm { display: inline; }
+}
+@container c (width < 640px) {
+  .nx .ry-tbl { --cols: minmax(0, 1fr) 58px 174px; padding: 2px 4px 10px; }
+  .nx .rr { column-gap: 8px; }
+  .nx .sw, .nx .wd { display: none; }
+  .nx .sn { display: block; } .nx .nr { display: inline; }
+  .nx .ry-off, .nx .ry-lg { padding: 8px 12px; } .nx .ry-lg { gap: 4px 12px; }
+  .nx .ry-lg > div + div { padding-left: 0; border-left: 0; }
+}
 `;

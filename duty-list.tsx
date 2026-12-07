@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import type { Node } from "./board";
+import { rhythmName, type Node } from "./board";
 import {
   activity,
   activityWords,
@@ -83,6 +83,7 @@ const tip = (node: Node, act: Activity | null, now: number, branch: string[] = [
   [
     `${node.title}${node.sprout ? " — росток, ждёт твоего «Оставить»" : node.level ? ` — ${node.level}` : ""}`,
     ...(branch.length ? [`Ветка: ${branch.toReversed().join(" › ")}`] : []),
+    ...(node.rhythm != null ? [`Ритм: ${rhythmName(node.rhythm)}`] : []),
     activityWords(act, now),
     changedWords(node, now),
   ].join("\n");

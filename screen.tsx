@@ -8,6 +8,9 @@ import {
   type Level,
   type Node,
   type reviewSchema,
+  RHYTHMS,
+  type Rhythm,
+  rhythmName,
 } from "./board";
 import {
   daysAgo,
@@ -17,6 +20,7 @@ import {
   localDay,
   LEVELS,
   needCount,
+  rhythmLine,
   nodesWord,
   valueRows,
   type Request,
@@ -28,6 +32,7 @@ import type { SubscriptionRevision } from "./contract";
 import type { Threads } from "./duties";
 import { DutyList, DutyTimes } from "./duty-list";
 import { Monitoring, ThreadSubscriptions } from "./monitoring";
+import { RhythmsPage } from "./rhythms";
 import { SCREEN_CSS } from "./screen-css";
 import { FocusSection, LifeCard, LifePage, ReviewCard, ValueCard, ValuePage } from "./values";
 
@@ -39,6 +44,7 @@ export type Actions = {
   createRoot(title: string): Promise<unknown>;
   undo(id: string, words: string): Promise<unknown>;
   setLevel(key: string, level: Level): Promise<unknown>;
+  setRhythm(key: string, rhythm: Rhythm | null): Promise<unknown>;
   keepSprout(key: string): Promise<unknown>;
   removeSprout(key: string): Promise<unknown>;
   talk(key: string): Promise<unknown>;
@@ -62,6 +68,7 @@ export type Chat = (props: { threadId: string; lead?: ReactNode }) => ReactNode;
 export type Route =
   | { page: "need" }
   | { page: "journal" }
+  | { page: "rhythms" }
   | { page: "monitoring"; view: "sources" | "subscriptions"; selected: string | null }
   | { page: "life"; view: "scheme" | "links" | "disputes"; selected: string | null }
   | { page: "value"; key: string; talk: boolean }
@@ -78,6 +85,7 @@ export function route(subPath: string) {
       selected: subPath.split("/").slice(2).map(decodeURIComponent).join("/") || null,
     } satisfies Route;
   if (head === "journal") return { page: "journal" } satisfies Route;
+  if (head === "rhythms") return { page: "rhythms" } satisfies Route;
   if (head === "life")
     return {
       page: "life",
@@ -141,6 +149,13 @@ export const I = {
     </svg>
   ),
   activity: svg(<path d="M1 7h3l2-5 2 10 2-5h3" />),
+  rhythm: svg(
+    <>
+      <path d="M2 9.5h10M3.5 9.5v2M7 9.5v2M10.5 9.5v2" />
+      <circle cx="3.5" cy="5" r="1.4" />
+      <circle cx="10.5" cy="5" r="1.4" />
+    </>,
+  ),
   duty: svg(<circle cx="7" cy="7" r="4.3" />),
   moon: svg(<path d="M11.4 8.3A4.9 4.9 0 1 1 5.7 2.6a3.9 3.9 0 0 0 5.7 5.7Z" />),
   sprout: svg(
@@ -354,6 +369,37 @@ export const flip = (keys: ReadonlySet<string>, key: string) => {
   return next;
 };
 
+/** The chevron that folds a row of a tree; an empty place when nothing lies inside. */
+export function Twist({
+  id,
+  hasKids,
+  open,
+  ui,
+  setUi,
+}: {
+  id: string;
+  hasKids: boolean;
+  open: boolean;
+  ui: Ui;
+  setUi(next: Ui): void;
+}) {
+  return hasKids ? (
+    <span
+      className="tw"
+      role="button"
+      aria-label={open ? "Свернуть" : "Развернуть"}
+      onClick={(event) => {
+        event.stopPropagation();
+        setUi({ ...ui, flipped: flip(ui.flipped, id) });
+      }}
+    >
+      {I.chev}
+    </span>
+  ) : (
+    <span className="tw" />
+  );
+}
+
 export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, actions }: SideProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
@@ -362,26 +408,17 @@ export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, act
   const today = journalToday(ix);
   const values = ui.lens === "values";
   const lens =
-    at.page === "node" ? "duties" : at.page === "value" || at.page === "life" ? "values" : null;
+    at.page === "node" || at.page === "rhythms"
+      ? "duties"
+      : at.page === "value" || at.page === "life"
+        ? "values"
+        : null;
   useEffect(() => {
     if (lens && lens !== ui.lens) setUi({ ...ui, lens });
   }, [subPath]);
-  const twist = (id: string, hasKids: boolean, open: boolean) =>
-    hasKids ? (
-      <span
-        className="tw"
-        role="button"
-        aria-label={open ? "Свернуть" : "Развернуть"}
-        onClick={(event) => {
-          event.stopPropagation();
-          setUi({ ...ui, flipped: flip(ui.flipped, id) });
-        }}
-      >
-        {I.chev}
-      </span>
-    ) : (
-      <span className="tw" />
-    );
+  const twist = (id: string, hasKids: boolean, open: boolean) => (
+    <Twist id={id} hasKids={hasKids} open={open} ui={ui} setUi={setUi} />
+  );
   const valueRow = (row: ValueRow) => {
     const node = row.node;
     const sleep = node.kind !== "limit" && node.level === "спит";
@@ -533,6 +570,14 @@ export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, act
       </button>
       <button
         type="button"
+        className={`pin${at.page === "rhythms" ? " sel" : ""}`}
+        onClick={() => actions.go("rhythms")}
+      >
+        {I.rhythm}
+        <span>Ритмы</span>
+      </button>
+      <button
+        type="button"
         className={`pin${at.page === "monitoring" ? " sel" : ""}`}
         onClick={() => actions.go("monitoring")}
       >
@@ -583,6 +628,8 @@ export type PageProps = {
   subPath: string;
   actions: Actions;
   chat: Chat;
+  ui: Ui;
+  setUi(next: Ui): void;
 };
 
 /** The head of the centre: where it is, what it is, and its buttons. */
@@ -620,7 +667,17 @@ export function Head({
 }
 
 /** The centre and, beside it, the card of what it shows; on a narrow page the card slides over by its button. */
-export function Page({ board, requests, threads, now, subPath, actions, chat }: PageProps) {
+export function Page({
+  board,
+  requests,
+  threads,
+  now,
+  subPath,
+  actions,
+  chat,
+  ui,
+  setUi,
+}: PageProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const [card, setCard] = useState(false);
@@ -639,6 +696,8 @@ export function Page({ board, requests, threads, now, subPath, actions, chat }: 
       <Monitoring board={board} now={now} view={at.view} selected={at.selected} actions={actions} />
     );
   else if (at.page === "journal") centre = <JournalPage ix={ix} actions={actions} />;
+  else if (at.page === "rhythms")
+    centre = <RhythmsPage ix={ix} ui={ui} setUi={setUi} actions={actions} />;
   else if (at.page === "life") {
     centre = (
       <LifePage
@@ -1060,10 +1119,7 @@ function JournalPage({ ix, actions }: { ix: Index; actions: Actions }) {
       <div className="c-body">
         <div className="col">
           <p className="h1">Журнал</p>
-          <p className="lead">
-            Что система решила и сделала без тебя. Любое можно переиграть — твои слова заменят
-            принцип.
-          </p>
+          <p className="lead">Что узлы сделали сами и почему. Отменить можно росток.</p>
           <button
             type="button"
             className="btn sm"
@@ -1352,6 +1408,41 @@ export function LevelSection({
   );
 }
 
+/** The rhythm of a responsibility: the four steps, and as a fifth the own number of days or the label of a BB schedule. A click is the owner's choice. */
+export function RhythmSection({ ix, node, actions }: { ix: Index; node: Node; actions: Actions }) {
+  const [chosen, setChosen] = useState<Node["rhythm"]>(undefined);
+  const { error, run } = useRun();
+  useEffect(() => setChosen(undefined), [node.rhythm]);
+  const rhythm = chosen === undefined ? (node.rhythm ?? null) : chosen;
+  const own = rhythm !== null && !(RHYTHMS as readonly unknown[]).includes(rhythm);
+  return (
+    <div className="k-sec">
+      <h4>Ритм{node.rhythmBy && <span>по поручению</span>}</h4>
+      <div className="lv" role="radiogroup" aria-label="Ритм">
+        {[...RHYTHMS, ...(own ? [rhythm] : [])].map((step) => (
+          <button
+            key={step}
+            type="button"
+            role="radio"
+            aria-checked={step === rhythm}
+            className={step === rhythm ? "on" : ""}
+            disabled={chosen !== undefined}
+            onClick={() => {
+              const next = step === rhythm ? null : (step as Rhythm);
+              setChosen(next);
+              void run(() => actions.setRhythm(node.key, next)).then(() => setChosen(undefined));
+            }}
+          >
+            {rhythmName(step)}
+          </button>
+        ))}
+      </div>
+      <p className="hint">{rhythmLine(ix, node)}</p>
+      <Failure error={error} />
+    </div>
+  );
+}
+
 /** The card's text sections, folded; the first open. */
 export function Sections({
   node,
@@ -1497,6 +1588,7 @@ export function DutyCard({
         </div>
       )}
       <LevelSection ix={ix} node={node} actions={actions} />
+      <RhythmSection ix={ix} node={node} actions={actions} />
       <FocusSection ix={ix} node={node} actions={actions} />
       {serves.length > 0 && (
         <div className="k-sec">

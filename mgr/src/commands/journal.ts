@@ -2,11 +2,11 @@ import { parseArgs } from "node:util";
 import { addDecision, readCard, saveCard, writeIndex } from "../lib/cards";
 import { runCommand } from "../lib/commands";
 import { stamp, today } from "../lib/home";
-import { entries, markUndone } from "../lib/journal";
+import { entries, markUndone, record } from "../lib/journal";
 import { undoReview } from "../lib/reviews";
 
 export const name = "journal";
-export const summary = `[--key KEY] [--json] — what the system did without the owner: a росток grown, a node put to sleep, a focus ended; and the day review · journal undo ID ["words"] — take it back`;
+export const summary = `[--key KEY] [--json] — what the system did without the owner: a росток grown, a node put to sleep, a focus ended, a look by rhythm; and the day review · journal undo ID ["words"] — take it back · journal look KEY — the plugin records a finished look, its line on stdin`;
 
 export async function run(argv: string[]) {
   const { values, positionals } = parseArgs({
@@ -19,6 +19,7 @@ export async function run(argv: string[]) {
       positionals[1],
       positionals.slice(2).join(" ").replace(/\s+/g, " ").trim() || undefined,
     );
+  if (positionals[0] === "look" && positionals.length === 2) return look(positionals[1]);
   if (positionals.length) throw new Error(`usage: journal ${summary}`);
   const shown = entries().filter((entry) => !values.key || entry.key === values.key);
   if (values.json) return console.log(JSON.stringify(shown, null, 2));
@@ -26,6 +27,15 @@ export async function run(argv: string[]) {
     console.log(
       `${entry.id} · ${stamp(entry.at)} · ${entry.line}${entry.undone ? ` · ты отменил${entry.undone.words ? `: «${entry.undone.words}»` : ""}` : ""}`,
     );
+}
+
+async function look(key: string) {
+  const card = readCard(key);
+  if (card.thread && card.thread === process.env.BB_THREAD_ID)
+    throw new Error("запись о своём взгляде узел не пишет: её пишет плагин");
+  const line = (await Bun.stdin.text()).trim();
+  if (!line) throw new Error("usage: journal look KEY — the line on stdin");
+  record({ kind: "look", key, line });
 }
 
 async function undo(entryId: string | undefined, words: string | undefined) {

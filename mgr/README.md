@@ -28,7 +28,7 @@ Errors go to stderr as `mgr: …` with exit 1. Long text goes on stdin. Prerequi
 | `state/thread-context.json`                                             | every change, and right after a node thread is spawned | `{version: 1, threads: {<threadId>: "<instruction>"}}`, see below.                                                                                                                                                                                                               |
 | `state/wiring.json`                                                     | `mgr`                                                  | `{<key>: {thread, project, env}}`.                                                                                                                                                                                                                                               |
 | `state/dispatched.json`                                                 | `dispatch`, `close`                                    | The ledger of open child threads: `{<threadId>: {by, key, topic?, at}}`.                                                                                                                                                                                                         |
-| `state/journal.jsonl`                                                   | `sprout`, `review`, `journal undo`                     | What the system did without the owner, append-only.                                                                                                                                                                                                                              |
+| `state/journal.jsonl`                                                   | `sprout`, `review`, `journal look`, `journal undo`     | What the system did without the owner, append-only.                                                                                                                                                                                                                              |
 | `state/value-events.jsonl`, `state/measures.json`, `state/reviews.json` | values, measures, reviews                              | `reviews.json` holds `since` (written by `init`) and when each review was last taken up.                                                                                                                                                                                         |
 | `state/signals/`                                                        | the signals runtime                                    | Read by `export` (`events.sqlite`).                                                                                                                                                                                                                                              |
 | `bin/`                                                                  | the plugin                                             | Launchers.                                                                                                                                                                                                                                                                       |
@@ -63,6 +63,7 @@ and the root of values (key `whole`), each in its own folder. Every later node i
 | `orient add`, `sprout [keep\|rm]`                                                                                                           | new nodes                                                                |
 | `value assess\|keep-title`, `influence add\|set\|remove`, `dispute add\|resolve\|reopen`, `principle add\|list\|rm\|set`, `focus add\|drop` | the value side                                                           |
 | `review answer\|undo day`, `journal [undo]`, `guide`, `measure`                                                                             | reviews, the journal, a guided session, measures                         |
+| `rhythm apply\|automations`, `looks due`, `journal look`                                                                                    | rhythms and planned looks, below                                         |
 | `thread`                                                                                                                                    | the node's thread, spawned on first need                                 |
 | `ctx`                                                                                                                                       | the node's card, «Сейчас», decisions, open children and rules, read-only |
 | `dispatch`, `close`                                                                                                                         | child threads, below                                                     |
@@ -76,7 +77,8 @@ and the root of values (key `whole`), each in its own folder. Every later node i
 One JSON object: `subscriptions` and `monitors` (from `state/signals/events.sqlite`, empty without it),
 `generatedAt`, `roots: {responsibilities, values}` (keys or null: an empty folder is not an error), `arithmetic`
 (`states`, `strengths` with factors), `nodes` (`key`, `kind`, `title`, `parentKey`, `inside`, `level`, `horizon`,
-`threadId`, `note`, `sections`, `principles`, `now`, `changedAt`, `measure`, `sprout`, `asleep`; values and goals add `draftTitle`,
+`threadId`, `note`, `sections`, `principles`, `now`, `changedAt`, `measure`, `sprout`, `asleep`; responsibilities add
+`rhythm`, `rhythmBy` and `rhythmAutomation`; values and goals add `draftTitle`,
 `review`, `assessment`, `assessments` (30 days), `stale`, `filled`; goals add `state` and `progress` from their
 measure), `influences`, `disputes` (with `applied`), `valueEvents` (14 days), `focus`, `reviews` (`rhythms`, `due`,
 `today`: the day card; null without a root of values), `journal` (14 days, with `undoable` and `undone`), `measures`.
@@ -127,6 +129,62 @@ invoking thread as the subscriber. Verbs: `add NAME --scope "…" [--tier immedi
 `status`; `source` registers a source ([signals/README.md](../signals/README.md#sources)); `tick` and `redeem` are for
 the runtime. File sources deliver only to interests that name them (`--source <instance>`, or `--source files:*` for
 every added folder; the notes folder only by `--source vault`) and always as pull.
+
+### Rhythm and looks
+
+Frontmatter of a responsibility's card:
+
+```yaml
+rhythm: неделя # события | день | неделя | месяц | 1–90 (days); absent: not chosen
+rhythm_by: delegated # optional: chosen on the owner's behalf; absent: the owner's choice
+rhythm_automation: auto_… # optional: this BB automation carries the rhythm; the plugin sends no looks
+```
+
+`день` is 1 day, `неделя` 7, `месяц` 30. With `rhythm_automation` the value may also be a label of what the
+automation does, such as `дважды в день`: the plugin keeps no dues for it. `mgr card set KEY rhythm VALUE` is the
+owner's choice: it removes both marks, an empty value removes the rhythm, and a node cannot set its own.
+
+`mgr rhythm apply [--dry-run] FILE|-` imports decisions:
+
+```json
+{
+  "decisions": {
+    "site": {
+      "rhythm": "раз в неделю",
+      "by": "delegated",
+      "check": "What changed for the users.",
+      "check_replaces": "The exact text «По ритму» has now",
+      "check_adds": true,
+      "automationId": "auto_…"
+    }
+  },
+  "proposals": { "blog": { "rhythm": "раз в месяц" } }
+}
+```
+
+- Only `decisions` is applied, by node key; every other field and section of the file is ignored.
+- `rhythm`: as on the card, or in words: `по событию`, `раз в день`, `раз в неделю`, `раз в две недели` (14),
+  `раз в месяц`, `раз в N дней`, `нет (спит)` (no rhythm). With `automationId` any other text is kept as a label.
+  An unknown node or rhythm applies nothing and names the entry.
+- `by` is required: `owner` or `delegated`. An entry without it is not applied and is named, whatever else it says.
+- `check` goes to the card's «По ритму» when the section is empty. A different text there stays and is named, unless
+  `check_replaces` equals it exactly (then `check` replaces it) or `check_adds` is true (then `check` is added after
+  it). The look quotes the section word for word.
+- `automationId` ties the rhythm to that BB automation. Another automation of the same thread changes nothing. The
+  dry run says whether the automation is found and lists the thread's other enabled schedules. BB automations are
+  never created, changed or paused.
+- `proposals` without a decision are counted as drafts: not applied, not stored, not shown.
+- Prints `ритм: N · «По ритму» записано: M · дописано: A · формулировка отличается: K · без by: B · черновиков: D ·
+без изменений: Z`. A second run of the same file changes nothing.
+
+The plugin keeps the looks in its own database and is the only one that sends them:
+
+- `mgr looks due [--json]` asks the plugin (`bb signals looks`) and prints its choice: whether looks are on, the
+  looks a day the chosen rhythms come to, who gets the next look, who is late by more than half a period, and for
+  each responsibility its due or the reason there is none. It sends nothing.
+- `mgr rhythm automations` prints `{<automation id>: on | paused | unavailable}` for the cards that name one.
+- `mgr journal look KEY` (the line on stdin) is the plugin's: one line `kind: "look"` when a look's turn ended. It
+  has no undo, and a node cannot write its own.
 
 ## Tests
 

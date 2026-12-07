@@ -143,7 +143,25 @@ While Nodes is on, the plugin writes two launchers into the data folder, `bin/mg
 
 When the managers file is empty and Nodes is on, the node threads are your managers.
 
-Turning Nodes off stops the board, the collector and Files, and withdraws the agent rules. The launchers and all data stay.
+Turning Nodes off stops the board, the collector, looks and Files, and withdraws the agent rules. The launchers and all data stay.
+
+## Rhythm and looks
+
+Each responsibility can have a rhythm on its card: **события** (only events and you wake it), **день**, **неделя**, **месяц** or a number of days from 1 to 90. Choose it with the buttons in the card's «Ритм» section or with `mgr card set KEY rhythm неделя`. A rhythm chosen there is yours. `mgr rhythm apply FILE` imports decisions made elsewhere, including ones made on your behalf, which the screen marks «по поручению», and can name the BB automation that already carries a node's rhythm: the plugin does not wake such a node.
+
+Turn on **Looks** to let the plugin wake each responsibility by its rhythm. It needs Nodes and works with the collector off. Once a minute, on the timer the plugin already has, the node whose due is the oldest and whose thread is free gets one message from the hidden «Сигналы» thread: a planned look. The node picks one useful next step toward its «Зачем» within its level, or says there is nothing to do.
+
+- One look runs at a time across the whole tree; a turn that does not end holds the next look for 30 minutes at most.
+- A thread is free when it is idle, has an empty queue, is not waiting for your answer and wrote nothing in the last 30 minutes. A node whose thread is not free keeps its place and gets the look when it is.
+- A node that is asleep, an unkept sprout, without a thread, without a rhythm or with «события» gets no looks. A node waiting for your answer gets none until you answer.
+- Each node has its own dues, one period apart, at an offset its key gives, so nodes with the same rhythm do not come due together. A node's first look comes at its next due. However many dues were missed, one look answers them, and a due less than half a period after a late look is skipped.
+- When the collector sends a signal to a thread whose look is due and no other look is running, the look goes first in the same message, so the thread starts one turn for both.
+- A look is sent only by cards read at that moment: a node put to sleep a second ago gets none, and when the cards cannot be read nothing is sent.
+- A due is answered at most once: the look is recorded before its message leaves. When the turn that its own message asked for ends, the journal gets one line by the facts: the node asked you, rewrote «Сейчас», or changed nothing; or the turn did not finish.
+
+The page **«Ритмы»** shows the whole tree: each rhythm, the looks and other turns of the last six weeks, the dues behind and ahead, the next due or the one reason there is none, and the time the plugin was not running. `mgr looks due` prints the same choice the plugin makes: who gets the next look and what keeps the others. It sends nothing.
+
+![The «Ритмы» page of an isolated BB with two synthetic responsibilities](assets/nodes-rhythms.png)
 
 ## Signals
 

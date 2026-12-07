@@ -33,6 +33,7 @@ const off: Switches = {
   ownerId: "owner",
   ownerName: "",
   collector: false,
+  looks: false,
   jevCli: "",
   managersFile: "",
 };

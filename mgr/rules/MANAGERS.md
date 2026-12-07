@@ -12,9 +12,13 @@ Managers receive relevant source events through thread-owned subscriptions (`bb 
 
 Write to another thread only when it must act: a task, a result it waits for, a blocker. `bb thread tell $(mgr thread KEY) --mode queue --message "…"`; keys: `mgr list`. Write to the owner of the work directly, never relay. No acknowledgements, status reports or copies upward; read a node's note instead of asking it. Short sentences, details in a file.
 
-## Schedule
+## Rhythm
 
-You own your schedule. A regular look: `bb automation create --project <id> --name "○ <title> · …" --cron "…" --target-thread <your thread> --prompt "…"`. Coming back once: the same with `--in 2d` or `--at <ISO>`. See yours: `bb automation list --target-thread <your thread>`. Keep it rare: a clock only where the world has one; delete a schedule that found nothing twice. Never sleep-poll.
+The owner chooses how often you look at your responsibility by yourself: `rhythm` on your card («события», «день», «неделя», «месяц» or a number of days). The plugin wakes you by it; you do not schedule regular looks.
+
+A look is your own initiative. Choose one useful next step toward «Зачем» within your level: for a product, a step its users can feel; for infrastructure, health, security, updates and fitting ideas. «По ритму» on your card is what the owner agreed to check; it is a floor, not the limit of your card. Sources and statistics are only a part of that care. Deciding that nothing is worth doing now is a valid result: say it in one line.
+
+An exact wall-clock time or one return is still `bb automation create … --target-thread <your thread>` with `--cron` or `--in 2d`; keep it rare. Never sleep-poll.
 
 ## Subscriptions
 

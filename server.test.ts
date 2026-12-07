@@ -1,9 +1,11 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DAY, type Board } from "./board";
+import { gridAfter, LOOK_TABLES } from "./looks";
 import plugin from "./server";
 
 type Page = object[];
@@ -17,13 +19,19 @@ const OFF = {
   ownerName: "",
   ownerId: "owner",
   collector: false,
+  looks: false,
   jevCli: "",
   senderProject: "",
 };
 
 function load(
-  list: (args: { beforeSeq?: string }) => Promise<Page>,
-  { dataDir = "/nonexistent", threads = [] as object[], settings = {} as Partial<typeof OFF> } = {},
+  list: (args: { beforeSeq?: string; types?: string[] }) => Promise<Page>,
+  {
+    dataDir = "/nonexistent",
+    threads = [] as object[],
+    settings = {} as Partial<typeof OFF>,
+    sdk = {},
+  } = {},
 ) {
   const db = new Database(":memory:");
   const values = { ...OFF, ...settings };
@@ -44,6 +52,7 @@ function load(
   const invalidated: string[][] = [];
   const logged = Promise.withResolvers<void>();
   plugin({
+    pluginId: "responsibilities",
     settings: { define: () => ({ get: async () => values, onChange() {} }) },
     storage: {
       database: () => db,
@@ -83,6 +92,7 @@ function load(
         experimental_listAncestors: async () => ({ threads: [{ threadId: "t", ancestorIds: [] }] }),
         list: async ({ archived }: { archived: boolean }) => (archived ? [] : threads),
         events: { list },
+        ...sdk,
       },
       projects: {
         list: async ({ includePersonal = false } = {}) =>
@@ -318,7 +328,7 @@ test("REPRO: a thread hidden from Recent comes back when a run starts, ends quie
   }
 });
 
-test("the migration list keeps v0.4.0's statements byte for byte, then the layout, the sender slot and the Files folders", () => {
+test("the migration list keeps v0.4.0's statements byte for byte, then the layout, the sender slot, the Files folders and the looks", () => {
   expect(load(async () => []).migrations).toEqual([
     "CREATE TABLE attention (thread_id TEXT PRIMARY KEY, result_at INTEGER, quiet_attention_at INTEGER, seen_at INTEGER)",
     "CREATE TABLE migration (source TEXT PRIMARY KEY, scanned_version REAL)",
@@ -326,6 +336,7 @@ test("the migration list keeps v0.4.0's statements byte for byte, then the layou
     "CREATE TABLE layout (key TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL)",
     "CREATE TABLE signal_sender (slot INTEGER PRIMARY KEY CHECK (slot = 1), thread TEXT NOT NULL)",
     "CREATE TABLE files (source TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT, enabled INTEGER NOT NULL, types TEXT NOT NULL, changes TEXT NOT NULL, jev_context TEXT NOT NULL, removed_at INTEGER)",
+    ...LOOK_TABLES,
   ]);
 });
 
@@ -428,5 +439,216 @@ test("REPRO: the first responsibility is filed under BB's personal project, whic
   });
   const wiring = JSON.parse(readFileSync(join(root, "data/state/wiring.json"), "utf8"));
   expect([wiring.root.project, wiring.whole.project]).toEqual(["proj_home", "proj_home"]);
+  await stop();
+});
+
+async function workshop() {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-looks-"));
+  mkdirSync(join(root, "notes"));
+  const sent: { threadId: string; senderThreadId: string; text: string }[] = [];
+  const log: object[] = [];
+  const bb = { unreachable: false, beforeList: async () => {} };
+  const levelsWhenSent: string[] = [];
+  const node = {
+    id: "thr_root",
+    title: "Дом",
+    status: "idle",
+    queuedWork: "none",
+    hasPendingInteraction: false,
+    archivedAt: null,
+  };
+  const sender = { id: "thr_sender", title: "Сигналы", originPluginId: "responsibilities" };
+  const plugin = load(
+    async ({ types }: { types?: string[] }) =>
+      log.filter((event) => types?.includes((event as { type: string }).type)).toReversed(),
+    {
+      settings: {
+        nodes: true,
+        looks: true,
+        dataFolder: join(root, "data"),
+        notesFolder: join(root, "notes"),
+      },
+      sdk: {
+        list: async () => {
+          await bb.beforeList();
+          if (bb.unreachable) throw new Error("BB is not answering");
+          return [node];
+        },
+        spawn: async () => sender,
+        get: async () => ({ ...sender, deletedAt: null, archivedAt: null }),
+        getPluginMetadata: async () => ({ purpose: "signal-delivery" }),
+        queuedMessages: { list: async () => [] },
+        interactions: { list: async () => [] },
+        send: async (args: {
+          threadId: string;
+          senderThreadId: string;
+          input: { text: string }[];
+        }) => {
+          sent.push({ ...args, text: args.input[0]!.text });
+          levelsWhenSent.push(
+            JSON.parse(readFileSync(join(root, "data/registry.json"), "utf8")).managers[0].level,
+          );
+          log.push(
+            {
+              seq: 7,
+              type: "client/turn/requested",
+              createdAt: Date.now(),
+              scope: { kind: "thread" },
+              data: { requestId: "creq_1", target: { kind: "new-turn" } },
+            },
+            {
+              seq: 8,
+              type: "turn/input/accepted",
+              createdAt: Date.now(),
+              scope: { kind: "turn", turnId: "turn_1" },
+              data: { clientRequestId: "creq_1" },
+            },
+          );
+          return { ok: true, delivery: "sent", messageSequence: 7 };
+        },
+      },
+    },
+  );
+  const stop = plugin.start();
+  const start = Date.UTC(2026, 0, 5);
+  setSystemTime(new Date(start));
+  expect(await plugin.rpc.board!({} as never)).toMatchObject({ state: "ready" });
+  await plugin.rpc.createRoot!({ title: "Дом" } as never);
+  const wiring = join(root, "data/state/wiring.json");
+  const wires = JSON.parse(readFileSync(wiring, "utf8"));
+  writeFileSync(wiring, JSON.stringify({ ...wires, root: { ...wires.root, thread: "thr_root" } }));
+  await plugin.rpc.setRhythm!({ key: "root", rhythm: "день" } as never);
+  return {
+    root,
+    plugin,
+    sent,
+    levelsWhenSent,
+    log,
+    bb,
+    node,
+    start,
+    due: gridAfter("root", DAY, start),
+    tick: () => plugin.schedules["signals-tick"]!(),
+    level: (level: string) => plugin.rpc.setLevel!({ key: "root", level } as never),
+    async stop() {
+      setSystemTime();
+      await stop();
+    },
+  };
+}
+
+test("with the collector off Looks wakes a node at its due through the hidden sender, once, and its turn's end becomes a journal line", async () => {
+  const { plugin, sent, log, node, start, due, tick, level, stop } = await workshop();
+  const board = async () => ((await level("сам")) as { board: Board }).board;
+  expect((await board()).nodes.find((each) => each.key === "root")).toMatchObject({
+    rhythm: "день",
+    threadId: "thr_root",
+  });
+
+  await tick();
+  expect((await board()).grid).toEqual({ root: { since: start, due } });
+  const dueNow = async () => JSON.parse((await plugin.cli().run(["looks", "--json"], {})).stdout!);
+  expect(await dueNow()).toMatchObject({
+    on: true,
+    perDay: 1,
+    next: null,
+    nodes: [{ key: "root", rhythm: "день", due, why: null, late: false }],
+  });
+  setSystemTime(new Date(due - 60_000));
+  await tick();
+  expect(sent).toHaveLength(0);
+
+  setSystemTime(new Date(due + 1000));
+  expect(await dueNow()).toMatchObject({ next: "root", holding: null });
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ threadId: "thr_root", senderThreadId: "thr_sender" });
+  expect(sent[0]!.text).toStartWith("Плановый взгляд по ритму «день». Прошлый: не было.");
+  node.status = "active";
+  setSystemTime(new Date(due + 61_000));
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect((await board()).looks).toEqual([
+    { key: "root", due, sentAt: due + 1000, startedAt: due + 1000, endedAt: null, result: null },
+  ]);
+
+  setSystemTime(new Date(due + 180_000));
+  log.push({
+    seq: 9,
+    type: "turn/completed",
+    createdAt: Date.now(),
+    scope: { kind: "turn", turnId: "turn_1" },
+    data: { status: "completed" },
+  });
+  node.status = "idle";
+  await plugin.idle({
+    thread: { ...node, updatedAt: Date.now(), parentThreadId: null, latestAttentionAt: null },
+  });
+  setSystemTime(new Date(due + 240_000));
+  await tick();
+  const after = await board();
+  expect(after.looks[0]).toMatchObject({ endedAt: due + 180_000, result: "same" });
+  expect(after.runs).toEqual([]);
+  expect(after.grid.root!.due).toBe(due + DAY);
+  expect(after.journal[0]).toMatchObject({
+    node: "root",
+    kind: "look",
+    text: "Дом: посмотрел по ритму «день» — без изменений в карточке.",
+    undoable: false,
+  });
+  await tick();
+  expect(sent).toHaveLength(1);
+  await stop();
+});
+
+test("a node put to sleep while the board could not be reread gets no look by the level it had before", async () => {
+  const { root, sent, bb, due, tick, level, stop } = await workshop();
+  await level("сам");
+  await tick();
+  bb.unreachable = true;
+  expect(await level("спит")).toMatchObject({ state: "failed" });
+  const registry = JSON.parse(readFileSync(join(root, "data/registry.json"), "utf8"));
+  expect(registry.managers[0]).toMatchObject({ key: "root", level: "спит" });
+  setSystemTime(new Date(due + 1000));
+  await tick();
+  expect(sent).toHaveLength(0);
+  bb.unreachable = false;
+  await tick();
+  expect(sent).toHaveLength(0);
+
+  await level("сам");
+  await tick();
+  expect(sent).toHaveLength(0);
+  setSystemTime(new Date(gridAfter("root", DAY, due + 1000) + 1000));
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.text).toContain("Твой уровень «сам»");
+  await stop();
+});
+
+test("a level set while a look is on its way takes effect after it; an older reading of the cards never replaces a newer board", async () => {
+  const { plugin, sent, levelsWhenSent, bb, due, tick, level, stop } = await workshop();
+  await level("сам");
+  await tick();
+  setSystemTime(new Date(due + 1000));
+  const reading = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let lists = 0;
+  bb.beforeList = async () => {
+    if (++lists !== 2) return;
+    reading.resolve();
+    await resume.promise;
+  };
+  const ticking = tick();
+  await reading.promise;
+  const saving = level("спит");
+  resume.resolve();
+  await ticking;
+  expect(await saving).toMatchObject({ state: "ready" });
+  expect(levelsWhenSent).toEqual(["сам"]);
+  const shown = (await plugin.rpc.board!({} as never)) as { board: Board };
+  expect(shown.board.nodes.find((each) => each.key === "root")!.level).toBe("спит");
+  await tick();
+  expect(sent).toHaveLength(1);
   await stop();
 });

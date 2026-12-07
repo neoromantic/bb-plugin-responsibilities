@@ -29,6 +29,13 @@ const board: Board = {
   owner: { id: "owner", name: "" },
   notes: { root: "/notes", obsidian: true },
   collector: true,
+  looksOn: false,
+  asking: [],
+  automations: {},
+  grid: {},
+  looks: [],
+  runs: [],
+  observed: [],
 };
 
 const thread = (id: string, changes: Partial<NodeThread> = {}) =>
