@@ -605,7 +605,10 @@ export default function plugin(bb: BbPluginApi) {
     pluginId: bb.pluginId,
     on: looking,
     nodes: () => board?.nodes ?? [],
-    refresh: () => refreshBoard(),
+    refresh: async () => {
+      await refreshBoard();
+      return boardError === null;
+    },
     threads: listThreads,
     events: (args) => bb.sdk.threads.events.list(args),
     queued: (threadId) => bb.sdk.threads.queuedMessages.list({ threadId }),

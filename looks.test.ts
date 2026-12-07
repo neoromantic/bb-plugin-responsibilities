@@ -48,7 +48,15 @@ type Thread = {
 function world(nodes: LookNode[], { on = true } = {}) {
   const db = new Database(":memory:");
   for (const sql of LOOK_TABLES) db.run(sql);
-  const state = { now: START, on, refuse: false, lose: false, asks: null as string | null };
+  const state = {
+    now: START,
+    on,
+    refuse: false,
+    lose: false,
+    asks: null as string | null,
+    unreadable: false,
+    onDisk: null as (() => void) | null,
+  };
   let seq = 0;
   let made = 0;
   const threads = new Map<string, Thread>();
@@ -122,7 +130,12 @@ function world(nodes: LookNode[], { on = true } = {}) {
     pluginId: PLUGIN,
     on: () => state.on,
     nodes: () => nodes,
-    refresh: async () => {},
+    refresh: async () => {
+      if (state.unreadable) return false;
+      state.onDisk?.();
+      state.onDisk = null;
+      return true;
+    },
     threads: async (ids) => {
       calls.threads++;
       return ids.flatMap((id) =>
@@ -669,4 +682,75 @@ test("a question from another turn of the thread is not the look's: the look end
   w.finish("thr_root");
   await w.run(due + 7 * MINUTE);
   expect(w.rows()[0]).toMatchObject({ result: "same" });
+});
+
+test("a node put to sleep gets no look by cards that were read before: the cards are read again, and unread cards send nothing", async () => {
+  const root = node("root");
+  const w = world([root]);
+  const due = gridAfter("root", DAY, START + MINUTE);
+  await w.run(due - MINUTE);
+  w.state.onDisk = () => (root.level = "спит");
+  await w.run(due + 5 * MINUTE);
+  expect(w.sent).toHaveLength(0);
+  expect(w.rows()).toEqual([]);
+
+  const kept = node("kept");
+  const other = world([kept]);
+  const keptDue = gridAfter("kept", DAY, START + MINUTE);
+  await other.run(keptDue - MINUTE);
+  other.state.unreadable = true;
+  await other.run(keptDue + 5 * MINUTE);
+  expect(other.sent).toHaveLength(0);
+  expect(await other.looks().join("thr_kept", other.state.now)).toBeNull();
+  other.state.unreadable = false;
+  other.state.onDisk = () => (kept.sections = { "По ритму": "Свежая формулировка." });
+  await other.run(keptDue + 7 * MINUTE);
+  expect(other.sent).toHaveLength(1);
+  expect(other.sent[0]!.text).toContain("«По ритму»: Свежая формулировка.");
+});
+
+test("a signal that only quotes a look is not the look: while the look's own message waits in BB's queue it has not begun", async () => {
+  const w = world([node("root")]);
+  const due = gridAfter("root", DAY, START + MINUTE);
+  await w.run(due - MINUTE);
+  w.state.now = due;
+  w.tell("thr_root", "ход владельца", null);
+  w.tell(
+    "thr_root",
+    "Сигнал #1\n\n    В документации пример: Плановый взгляд по ритму «день».",
+    SENDER,
+  );
+  const look = (await w.looks().join("thr_root", due))!;
+  look.receipt(w.tell("thr_root", look.text, SENDER));
+  await w.run(due + 2 * MINUTE);
+  w.finish("thr_root");
+  await w.run(due + 4 * MINUTE);
+  expect(w.queues.get("thr_root")!.map((message) => message.id)).toEqual(["qmsg_3"]);
+  expect(w.rows()[0]).toMatchObject({ queued: "qmsg_3", turn: null, started_at: null });
+  w.finish("thr_root");
+  await w.run(due + 6 * MINUTE);
+  expect(w.rows()[0]).toMatchObject({ turn: "turn_5", ended_at: null });
+  w.finish("thr_root");
+  await w.run(due + 8 * MINUTE);
+  expect(w.rows()[0]).toMatchObject({ turn: "turn_5", result: "same" });
+  expect(w.journal).toHaveLength(1);
+});
+
+test("signals that reach two overdue nodes at once take one look along, not two: one look at a time holds for joined looks too", async () => {
+  const w = world([node("aa"), node("bb")]);
+  await w.run(START + 2 * MINUTE);
+  w.state.now = START + 3 * DAY;
+  const joined = [];
+  for (const id of ["thr_aa", "thr_bb"]) {
+    const look = await w.looks().join(id, w.state.now);
+    if (look) look.receipt(w.tell(id, `${look.text}\n\nСигнал #1`, SENDER));
+    joined.push(!!look);
+  }
+  expect(joined).toEqual([true, false]);
+  await w.run(w.state.now + 2 * MINUTE);
+  expect(w.rows().map((row) => row.key)).toEqual(["aa"]);
+  w.finish("thr_aa");
+  await w.run(w.state.now + 3 * MINUTE);
+  expect(w.rows().map((row) => row.key)).toEqual(["aa", "bb"]);
+  expect(w.sent.map((message) => message.thread)).toEqual(["thr_bb"]);
 });

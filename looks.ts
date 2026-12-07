@@ -113,12 +113,13 @@ const journalLine = (node: LookNode, result: Result) =>
     ? `${node.title}: взгляд по ритму «${rhythmName(node.rhythm!)}» — ход не завершился.`
     : `${node.title}: посмотрел по ритму «${rhythmName(node.rhythm!)}» — ${DONE[result]}.`;
 
-const holdsText = (part: { type: string; text?: string }) =>
-  part.type === "text" && !!part.text?.includes(MARK);
+const LEADS = new RegExp(`^(?:\\[bb message from thread:[^\\]\\n]+\\]\\n\\n)?${MARK}`);
+const leadsWithLook = (part: { type: string; text?: string }) =>
+  part.type === "text" && LEADS.test(part.text ?? "");
 
 /**
  * What BB's log says about the turn a look's message asked for. The message is the request with the
- * receipt's sequence, or, without one, the plugin's own look among the requests. Its request id names
+ * receipt's sequence, or, without one, the plugin's own message that begins with a look. Its request id names
  * the turn that accepted it, and that turn's end is the look's end. Null: the log has no such request.
  */
 export function turnOf(
@@ -134,7 +135,7 @@ export function turnOf(
         ? event.seq === look.seq
         : event.data.senderThreadId === sender &&
           event.data.originPluginId === pluginId &&
-          event.data.input.some(holdsText)),
+          event.data.input.some(leadsWithLook)),
   );
   if (request?.type !== "client/turn/requested") return null;
   const id = request.data.requestId;
@@ -172,8 +173,8 @@ export type LookDeps = {
   /** The Looks switch, with Nodes ready. */
   on(): boolean;
   nodes(): LookNode[];
-  /** Rereads the cards, so that «Сейчас» is what the turn left. */
-  refresh(): Promise<void>;
+  /** Rereads the cards; false when they could not be read. A look is sent and closed only by cards read just now. */
+  refresh(): Promise<boolean>;
   threads(ids: string[]): Promise<Thread[]>;
   events: Threads["events"]["list"];
   queued(threadId: string): Promise<Queued[]>;
@@ -325,7 +326,7 @@ export function looksRuntime(deps: LookDeps) {
         ? message.id === look.queued
         : message.senderThreadId === deps.sender() &&
           message.originPluginId === deps.pluginId &&
-          message.content.some(holdsText),
+          message.content.some(leadsWithLook),
     );
 
   async function settle(now: number) {
@@ -342,6 +343,8 @@ export function looksRuntime(deps: LookDeps) {
       const thread = threads.get(look.thread);
       const gone = !thread || thread.archivedAt !== null;
       const standing = gone || thread.status === "idle" || thread.status === "error";
+      if (look.seq === null && !gone && thread.queuedWork !== "none" && (await waitsInQueue(look)))
+        continue;
       const turn = await trace(look);
       const asked =
         !!turn?.turn &&
@@ -358,11 +361,10 @@ export function looksRuntime(deps: LookDeps) {
       else if (asked) end = { at: now, result: "asked" };
       else if (now - look.sent_at < MINUTE) continue;
       else if (turn && standing) end = { at: now, result: "unfinished" };
-      else if (!turn && (gone || thread.queuedWork === "none" || !(await waitsInQueue(look))))
-        end = { at: now, result: null };
+      else if (!turn) end = { at: now, result: null };
       if (!end) continue;
-      if (end.result && !fresh) {
-        await deps.refresh();
+      if (end.result === "by the card" && !fresh) {
+        if (!(await deps.refresh())) continue;
         fresh = true;
       }
       const node = deps.nodes().find((candidate) => candidate.key === look.key);
@@ -385,8 +387,9 @@ export function looksRuntime(deps: LookDeps) {
     }
   }
 
+  const holding = (now: number) => open().find((look) => now - look.sent_at < HOLD_MS)?.key ?? null;
+
   async function waiting(now: number) {
-    const holding = open().find((look) => now - look.sent_at < HOLD_MS)?.key ?? null;
     const late = overdue(deps.nodes(), now);
     const threads = new Map(
       (late.length ? await deps.threads(late.map(({ node }) => node.threadId!)) : []).map(
@@ -394,7 +397,7 @@ export function looksRuntime(deps: LookDeps) {
       ),
     );
     return {
-      holding,
+      holding: holding(now),
       late: late.map((entry) => ({
         ...entry,
         busy: busy(threads.get(entry.node.threadId!), deps.outputAt(entry.node.threadId!), now),
@@ -409,8 +412,10 @@ export function looksRuntime(deps: LookDeps) {
         plant(deps.on() ? deps.nodes().filter(wakes) : [], now);
         await settle(now);
         if (!deps.on()) return null;
-        const { holding, late } = await waiting(now);
-        const next = holding ? undefined : late.find((entry) => !entry.busy);
+        const stale = await waiting(now);
+        if (stale.holding || !stale.late.some((entry) => !entry.busy)) return null;
+        if (!(await deps.refresh())) return null;
+        const next = (await waiting(now)).late.find((entry) => !entry.busy);
         if (!next) return null;
         const look = claim(next.node, now);
         try {
@@ -424,9 +429,10 @@ export function looksRuntime(deps: LookDeps) {
 
     join: (threadId: string, now: number) =>
       alone(async () => {
-        if (!deps.on()) return null;
-        const due = overdue(deps.nodes(), now).find(({ node }) => node.threadId === threadId);
-        return due ? claim(due.node, now) : null;
+        const due = () => overdue(deps.nodes(), now).find(({ node }) => node.threadId === threadId);
+        if (!deps.on() || holding(now) || !due() || !(await deps.refresh())) return null;
+        const fresh = due();
+        return fresh ? claim(fresh.node, now) : null;
       }),
 
     ran: (threadId: string, turn: string, at: number) =>
@@ -484,12 +490,14 @@ export function looksRuntime(deps: LookDeps) {
         const nodes = deps.nodes().filter((node) => node.kind === "responsibility");
         const planted = grid();
         const sent = lastSent();
-        const { holding, late } = deps.on() ? await waiting(now) : { holding: null, late: [] };
-        const next = holding ? null : (late.find((entry) => !entry.busy)?.node.key ?? null);
+        const { holding: held, late } = deps.on()
+          ? await waiting(now)
+          : { holding: null, late: [] };
+        const next = held ? null : (late.find((entry) => !entry.busy)?.node.key ?? null);
         return {
           on: deps.on(),
           perDay: looksADay(nodes),
-          holding,
+          holding: held,
           next,
           nodes: nodes.map((node) => {
             const off = standing(node, automations);
@@ -509,9 +517,9 @@ export function looksRuntime(deps: LookDeps) {
               due,
               why:
                 off ??
-                (holding === node.key
+                (held === node.key
                   ? "взгляд идёт"
-                  : (blocked ?? (due! <= now && holding ? `ждёт конца взгляда ${holding}` : null))),
+                  : (blocked ?? (due! <= now && held ? `ждёт конца взгляда ${held}` : null))),
               late: due !== null && now - due > period! / 2,
             };
           }),

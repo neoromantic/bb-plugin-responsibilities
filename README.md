@@ -132,7 +132,8 @@ Turn on **Looks** to let the plugin wake each responsibility by its rhythm. It n
 - A thread is free when it is idle, has an empty queue, is not waiting for your answer and wrote nothing in the last 30 minutes. A node whose thread is not free keeps its place and gets the look when it is.
 - A node that is asleep, an unkept sprout, without a thread, without a rhythm or with «события» gets no looks. A node waiting for your answer gets none until you answer.
 - Each node has its own dues, one period apart, at an offset its key gives, so nodes with the same rhythm do not come due together. A node's first look comes at its next due. However many dues were missed, one look answers them, and a due less than half a period after a late look is skipped.
-- When the collector sends a signal to a thread whose look is due, the look goes first in the same message, so the thread starts one turn for both.
+- When the collector sends a signal to a thread whose look is due and no other look is running, the look goes first in the same message, so the thread starts one turn for both.
+- A look is sent only by cards read at that moment: a node put to sleep a second ago gets none, and when the cards cannot be read nothing is sent.
 - A due is answered at most once: the look is recorded before its message leaves. When the turn that its own message asked for ends, the journal gets one line by the facts: the node asked you, rewrote «Сейчас», or changed nothing; or the turn did not finish.
 
 The page **«Ритмы»** shows the whole tree: each rhythm, the looks and other turns of the last six weeks, the dues behind and ahead, the next due or the one reason there is none, and the time the plugin was not running. `mgr looks due` prints the same choice the plugin makes: who gets the next look and what keeps the others. It sends nothing.

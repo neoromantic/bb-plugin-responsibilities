@@ -442,11 +442,12 @@ test("REPRO: the first responsibility is filed under BB's personal project, whic
   await stop();
 });
 
-test("with the collector off Looks wakes a node at its due through the hidden sender, once, and its turn's end becomes a journal line", async () => {
+async function workshop() {
   const root = mkdtempSync(join(tmpdir(), "resp-server-looks-"));
   mkdirSync(join(root, "notes"));
   const sent: { threadId: string; senderThreadId: string; text: string }[] = [];
   const log: object[] = [];
+  const bb = { unreachable: false };
   const node = {
     id: "thr_root",
     title: "Дом",
@@ -460,7 +461,6 @@ test("with the collector off Looks wakes a node at its due through the hidden se
     async ({ types }: { types?: string[] }) =>
       log.filter((event) => types?.includes((event as { type: string }).type)).toReversed(),
     {
-      threads: [node],
       settings: {
         nodes: true,
         looks: true,
@@ -468,6 +468,10 @@ test("with the collector off Looks wakes a node at its due through the hidden se
         notesFolder: join(root, "notes"),
       },
       sdk: {
+        list: async () => {
+          if (bb.unreachable) throw new Error("BB is not answering");
+          return [node];
+        },
         spawn: async () => sender,
         get: async () => ({ ...sender, deletedAt: null, archivedAt: null }),
         getPluginMetadata: async () => ({ purpose: "signal-delivery" }),
@@ -500,10 +504,6 @@ test("with the collector off Looks wakes a node at its due through the hidden se
       },
     },
   );
-  const tick = () => plugin.schedules["signals-tick"]!();
-  const board = async () =>
-    ((await plugin.rpc.setLevel!({ key: "root", level: "сам" } as never)) as { board: Board })
-      .board;
   const stop = plugin.start();
   const start = Date.UTC(2026, 0, 5);
   setSystemTime(new Date(start));
@@ -513,13 +513,33 @@ test("with the collector off Looks wakes a node at its due through the hidden se
   const wires = JSON.parse(readFileSync(wiring, "utf8"));
   writeFileSync(wiring, JSON.stringify({ ...wires, root: { ...wires.root, thread: "thr_root" } }));
   await plugin.rpc.setRhythm!({ key: "root", rhythm: "день" } as never);
+  return {
+    root,
+    plugin,
+    sent,
+    log,
+    bb,
+    node,
+    start,
+    due: gridAfter("root", DAY, start),
+    tick: () => plugin.schedules["signals-tick"]!(),
+    level: (level: string) => plugin.rpc.setLevel!({ key: "root", level } as never),
+    async stop() {
+      setSystemTime();
+      await stop();
+    },
+  };
+}
+
+test("with the collector off Looks wakes a node at its due through the hidden sender, once, and its turn's end becomes a journal line", async () => {
+  const { plugin, sent, log, node, start, due, tick, level, stop } = await workshop();
+  const board = async () => ((await level("сам")) as { board: Board }).board;
   expect((await board()).nodes.find((each) => each.key === "root")).toMatchObject({
     rhythm: "день",
     threadId: "thr_root",
   });
 
   await tick();
-  const due = gridAfter("root", DAY, start);
   expect((await board()).grid).toEqual({ root: { since: start, due } });
   const dueNow = async () => JSON.parse((await plugin.cli().run(["looks", "--json"], {})).stdout!);
   expect(await dueNow()).toMatchObject({
@@ -572,6 +592,29 @@ test("with the collector off Looks wakes a node at its due through the hidden se
   });
   await tick();
   expect(sent).toHaveLength(1);
-  setSystemTime();
+  await stop();
+});
+
+test("a node put to sleep while the board could not be reread gets no look by the level it had before", async () => {
+  const { root, sent, bb, due, tick, level, stop } = await workshop();
+  await level("сам");
+  await tick();
+  bb.unreachable = true;
+  expect(await level("спит")).toMatchObject({ state: "failed" });
+  const registry = JSON.parse(readFileSync(join(root, "data/registry.json"), "utf8"));
+  expect(registry.managers[0]).toMatchObject({ key: "root", level: "спит" });
+  setSystemTime(new Date(due + 1000));
+  await tick();
+  expect(sent).toHaveLength(0);
+  bb.unreachable = false;
+  await tick();
+  expect(sent).toHaveLength(0);
+
+  await level("сам");
+  setSystemTime(new Date(due + 2 * DAY));
+  await tick();
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.text).toContain("Твой уровень «сам»");
   await stop();
 });
