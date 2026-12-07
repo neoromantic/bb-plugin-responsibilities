@@ -87,8 +87,9 @@ registers an interest of the calling thread. The same call with the same values 
   verdicts together with the judge's answer for that item.
 - Verdicts tune the interest. `noise` answers with the command to rewrite the interest at once, while
   the thread remembers why the item was wrong. And the bar of the interest moves by itself: once the
-  thread has called five items noise, the bar rises from 0.6 to the lowest of 0.65–0.9 that would have
-  dropped four of five of them and kept nine of ten acked ones. When noise was judged as high as the
+  thread has called five items noise and acked ten, the bar rises from 0.6 to the lowest of 0.65–0.9
+  that would have dropped four of five of the noise and kept nine of ten acked ones. The judge's
+  answers for wanted items vary, so fewer verdicts do not move it. When noise was judged as high as the
   wanted items no bar helps, the bar stays, and the weekly review says to rewrite the interest.
 - A match waiting to be read (pull tier and file sources) is closed after 14 days unread.
 
