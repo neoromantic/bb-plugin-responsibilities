@@ -422,7 +422,7 @@ export default function plugin(bb: BbPluginApi) {
             : { state: "setup", reason: "Reading the nodes…" };
     return result;
   };
-  const refreshBoard = async () => {
+  const readBoard = async () => {
     if (!ready() || !switches) {
       board = null;
       boardError = null;
@@ -474,11 +474,15 @@ export default function plugin(bb: BbPluginApi) {
     bb.rpc.experimental_invalidate(["board", "status"]);
   };
 
-  const act = async (args: string[], input = "") => {
-    await mgr(args, input);
-    await refreshBoard();
-    return view();
-  };
+  let reading: Promise<void> = Promise.resolve();
+  const refreshBoard = () => (reading = reading.then(readBoard, readBoard));
+
+  const act = (args: string[], input = "") =>
+    looks.apart(async () => {
+      await mgr(args, input);
+      await refreshBoard();
+      return view();
+    });
 
   const effectiveManagers = () =>
     switches?.managersFile

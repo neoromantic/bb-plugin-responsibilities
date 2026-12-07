@@ -256,7 +256,12 @@ export function looksRuntime(deps: LookDeps) {
     const sent = lastSent();
     const unfinished = new Set(open().map((look) => look.key));
     return nodes
-      .filter((node) => wakes(node) && planted.has(node.key) && !unfinished.has(node.key))
+      .filter(
+        (node) =>
+          wakes(node) &&
+          planted.get(node.key)?.period === periodOf(node) &&
+          !unfinished.has(node.key),
+      )
       .map((node) => ({
         node,
         due: dueOf(
@@ -408,14 +413,16 @@ export function looksRuntime(deps: LookDeps) {
   return {
     pass: (now: number) =>
       alone(async () => {
+        const replant = () => plant(deps.on() ? deps.nodes().filter(wakes) : [], now);
         observe(now);
-        plant(deps.on() ? deps.nodes().filter(wakes) : [], now);
+        replant();
         await settle(now);
         if (!deps.on()) return null;
-        const stale = await waiting(now);
-        if (stale.holding || !stale.late.some((entry) => !entry.busy)) return null;
-        if (!(await deps.refresh())) return null;
-        const next = (await waiting(now)).late.find((entry) => !entry.busy);
+        const { holding: held, late } = await waiting(now);
+        const free = new Set(late.flatMap((entry) => (entry.busy ? [] : entry.node.threadId!)));
+        if (held || !free.size || !(await deps.refresh()) || !deps.on()) return null;
+        replant();
+        const next = overdue(deps.nodes(), now).find(({ node }) => free.has(node.threadId!));
         if (!next) return null;
         const look = claim(next.node, now);
         try {
@@ -431,9 +438,11 @@ export function looksRuntime(deps: LookDeps) {
       alone(async () => {
         const due = () => overdue(deps.nodes(), now).find(({ node }) => node.threadId === threadId);
         if (!deps.on() || holding(now) || !due() || !(await deps.refresh())) return null;
-        const fresh = due();
+        const fresh = deps.on() ? due() : undefined;
         return fresh ? claim(fresh.node, now) : null;
       }),
+
+    apart: alone,
 
     ran: (threadId: string, turn: string, at: number) =>
       db

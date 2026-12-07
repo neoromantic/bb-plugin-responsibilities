@@ -754,3 +754,37 @@ test("signals that reach two overdue nodes at once take one look along, not two:
   expect(w.rows().map((row) => row.key)).toEqual(["aa", "bb"]);
   expect(w.sent.map((message) => message.thread)).toEqual(["thr_bb"]);
 });
+
+test("looks switched off while the cards are being reread send nothing", async () => {
+  const w = world([node("root")]);
+  const due = gridAfter("root", DAY, START + MINUTE);
+  await w.run(due - MINUTE);
+  w.state.onDisk = () => (w.state.on = false);
+  await w.run(due + 3 * MINUTE);
+  expect(w.sent).toHaveLength(0);
+  expect(w.rows()).toEqual([]);
+
+  const joined = world([node("root")]);
+  await joined.run(due - MINUTE);
+  joined.state.now = due;
+  joined.state.onDisk = () => (joined.state.on = false);
+  expect(await joined.looks().join("thr_root", due)).toBeNull();
+  expect(joined.rows()).toEqual([]);
+});
+
+test("a rhythm found changed when the cards are reread starts its own grid: no look goes for a due of the old one", async () => {
+  const root = node("root");
+  const w = world([root]);
+  await w.run(START + 2 * MINUTE);
+  w.state.now = START + 9 * DAY;
+  w.state.onDisk = () => (root.rhythm = "неделя");
+  await w.run(w.state.now + 2 * MINUTE);
+  expect(w.sent).toHaveLength(0);
+  expect(w.rows()).toEqual([]);
+  const first = gridAfter("root", 7 * DAY, START + 9 * DAY + MINUTE);
+  expect(w.looks().view([root], w.state.now).grid).toEqual({
+    root: { since: START + 9 * DAY + MINUTE, due: first },
+  });
+  await w.run(first + MINUTE);
+  expect(w.rows().map((row) => row.due)).toEqual([first]);
+});

@@ -447,7 +447,8 @@ async function workshop() {
   mkdirSync(join(root, "notes"));
   const sent: { threadId: string; senderThreadId: string; text: string }[] = [];
   const log: object[] = [];
-  const bb = { unreachable: false };
+  const bb = { unreachable: false, beforeList: async () => {} };
+  const levelsWhenSent: string[] = [];
   const node = {
     id: "thr_root",
     title: "Дом",
@@ -469,6 +470,7 @@ async function workshop() {
       },
       sdk: {
         list: async () => {
+          await bb.beforeList();
           if (bb.unreachable) throw new Error("BB is not answering");
           return [node];
         },
@@ -483,6 +485,9 @@ async function workshop() {
           input: { text: string }[];
         }) => {
           sent.push({ ...args, text: args.input[0]!.text });
+          levelsWhenSent.push(
+            JSON.parse(readFileSync(join(root, "data/registry.json"), "utf8")).managers[0].level,
+          );
           log.push(
             {
               seq: 7,
@@ -517,6 +522,7 @@ async function workshop() {
     root,
     plugin,
     sent,
+    levelsWhenSent,
     log,
     bb,
     node,
@@ -611,10 +617,38 @@ test("a node put to sleep while the board could not be reread gets no look by th
   expect(sent).toHaveLength(0);
 
   await level("сам");
-  setSystemTime(new Date(due + 2 * DAY));
   await tick();
+  expect(sent).toHaveLength(0);
+  setSystemTime(new Date(gridAfter("root", DAY, due + 1000) + 1000));
   await tick();
   expect(sent).toHaveLength(1);
   expect(sent[0]!.text).toContain("Твой уровень «сам»");
+  await stop();
+});
+
+test("a level set while a look is on its way takes effect after it; an older reading of the cards never replaces a newer board", async () => {
+  const { plugin, sent, levelsWhenSent, bb, due, tick, level, stop } = await workshop();
+  await level("сам");
+  await tick();
+  setSystemTime(new Date(due + 1000));
+  const reading = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let lists = 0;
+  bb.beforeList = async () => {
+    if (++lists !== 2) return;
+    reading.resolve();
+    await resume.promise;
+  };
+  const ticking = tick();
+  await reading.promise;
+  const saving = level("спит");
+  resume.resolve();
+  await ticking;
+  expect(await saving).toMatchObject({ state: "ready" });
+  expect(levelsWhenSent).toEqual(["сам"]);
+  const shown = (await plugin.rpc.board!({} as never)) as { board: Board };
+  expect(shown.board.nodes.find((each) => each.key === "root")!.level).toBe("спит");
+  await tick();
+  expect(sent).toHaveLength(1);
   await stop();
 });
