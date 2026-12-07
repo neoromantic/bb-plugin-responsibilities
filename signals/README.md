@@ -101,7 +101,8 @@ For each due thread the tick claims up to 30 matched items (about 12,000 charact
 The plugin redeems the ticket through `watch.py redeem`, which returns
 `{thread, signals: [{ids, source, ref, quote, time, interests}]}` from the claimed rows only: one
 signal per object, with the matched items of that chat, issue or page in order and their shared
-title said once. The plugin sends one message from its hidden «Сигналы» sender thread, ending with
+title said once. When the recipient is a node whose planned look is due (README, «Rhythm and looks»), the look's
+text goes first and takes the same receipt. The plugin sends one message from its hidden «Сигналы» sender thread, ending with
 the ready `bb signals ack …` command for every ID in it and the `bb signals noise` form, with
 `queue-if-active`. The reply must carry the plugin and sender IDs plus the BB message sequence (`sent`)
 or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.

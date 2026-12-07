@@ -609,6 +609,10 @@ export default function plugin(bb: BbPluginApi) {
     threads: listThreads,
     events: (args) => bb.sdk.threads.events.list(args),
     queued: (threadId) => bb.sdk.threads.queuedMessages.list({ threadId }),
+    asking: async (threadId) =>
+      (await bb.sdk.threads.interactions.list({ threadId }))
+        .filter((interaction) => interaction.status === "pending")
+        .map((interaction) => interaction.turnId),
     outputAt: (threadId) =>
       (
         db.prepare("SELECT result_at FROM attention WHERE thread_id = ?").get(threadId) as

@@ -472,6 +472,7 @@ test("with the collector off Looks wakes a node at its due through the hidden se
         get: async () => ({ ...sender, deletedAt: null, archivedAt: null }),
         getPluginMetadata: async () => ({ purpose: "signal-delivery" }),
         queuedMessages: { list: async () => [] },
+        interactions: { list: async () => [] },
         send: async (args: {
           threadId: string;
           senderThreadId: string;

@@ -177,6 +177,8 @@ export type LookDeps = {
   threads(ids: string[]): Promise<Thread[]>;
   events: Threads["events"]["list"];
   queued(threadId: string): Promise<Queued[]>;
+  /** The turns of the thread that wait for the owner's answer. */
+  asking(threadId: string): Promise<(string | null)[]>;
   /** When the thread last wrote a result. */
   outputAt(threadId: string): number | null;
   sender(): string | undefined;
@@ -341,18 +343,19 @@ export function looksRuntime(deps: LookDeps) {
       const gone = !thread || thread.archivedAt !== null;
       const standing = gone || thread.status === "idle" || thread.status === "error";
       const turn = await trace(look);
+      const asked =
+        !!turn?.turn &&
+        !!thread?.hasPendingInteraction &&
+        (await deps.asking(look.thread)).includes(turn.turn);
       if (turn)
         db.prepare(
           "UPDATE looks SET seq = ?, turn = ?, started_at = ? WHERE key = ? AND due = ?",
         ).run(turn.seq, turn.turn, turn.startedAt, look.key, look.due);
       let end: { at: number; result: Result | "by the card" | null } | null = null;
       if (turn?.status === "completed")
-        end = {
-          at: turn.endedAt!,
-          result: thread?.hasPendingInteraction ? "asked" : "by the card",
-        };
+        end = { at: turn.endedAt!, result: asked ? "asked" : "by the card" };
       else if (turn?.status) end = { at: turn.endedAt ?? now, result: "unfinished" };
-      else if (turn?.turn && thread?.hasPendingInteraction) end = { at: now, result: "asked" };
+      else if (asked) end = { at: now, result: "asked" };
       else if (now - look.sent_at < MINUTE) continue;
       else if (turn && standing) end = { at: now, result: "unfinished" };
       else if (!turn && (gone || thread.queuedWork === "none" || !(await waitsInQueue(look))))

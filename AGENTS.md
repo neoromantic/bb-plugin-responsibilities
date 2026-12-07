@@ -94,15 +94,18 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
   footer filter, the row-status content script, New child thread from `child.tsx`, `theme.ts`).
 - Nodes in the plugin: `runtime.ts` (what runs from the settings, launchers, plugin root), `files.ts`
   (Files folders in SQLite and `files.json`), `instructions.ts` (node-thread context for agents),
-  `signal-delivery.ts` (`bb signals dispatch` through the hidden sender), `board.ts` (the export
-  schema), `settings.tsx` (the Status and Files settings sections) and the «Узлы» screen in
-  `board-app.tsx`, `screen.tsx`, `values.tsx`, `monitoring.tsx`, `source-directory.tsx`, `nodes.ts`.
+  `signal-delivery.ts` (`bb signals dispatch` and the plugin's own messages through the hidden
+  sender), `looks.ts` (looks by rhythm: the grid of dues, the one-a-minute pass, the receipt of
+  each look and its end by BB's event log), `board.ts` (the export schema), `settings.tsx` (the
+  Status and Files settings sections) and the «Узлы» screen in `board-app.tsx`, `screen.tsx`,
+  `rhythms.tsx`, `values.tsx`, `monitoring.tsx`, `source-directory.tsx`, `nodes.ts`.
   The server never imports `mgr/` or `signals/`; it runs them as processes with `MGR_HOME`,
   `VAULT_DIR`, `NODES_OWNER`, `NODES_OWNER_NAME`, `BB_CLI` and `BB_SERVER_URL`.
 - `mgr/` documents its data folder, commands and export in `mgr/README.md`; `signals/` documents the
   collector, delivery and Files in `signals/README.md` and `signals/files/README.md`.
 - The migration list in `server.ts` is append-only: v0.4.0's three statements, then `layout`,
-  `signal_sender`, Files folders. Never change or reorder an applied statement.
+  `signal_sender`, Files folders, the four tables of looks. Never change or reorder an applied
+  statement.
 - Tests sit beside the code as `*.test.ts`. React comes from BB at runtime, so only
   `@types/react` is listed; tests load the React that the SDK's dependencies install.
 - The plugin relies on experimental BB APIs and internal sidebar attributes; check them against

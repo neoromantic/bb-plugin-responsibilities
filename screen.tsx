@@ -24,7 +24,6 @@ import {
   rhythmLabels,
   rhythmLine,
   nodesWord,
-  UI,
   valueRows,
   type DutyRow,
   type Request,
@@ -671,8 +670,8 @@ export type PageProps = {
   subPath: string;
   actions: Actions;
   chat: Chat;
-  ui?: Ui;
-  setUi?(next: Ui): void;
+  ui: Ui;
+  setUi(next: Ui): void;
 };
 
 /** The head of the centre: where it is, what it is, and its buttons. */
@@ -713,7 +712,6 @@ export function Head({
 export function Page({ board, requests, now, subPath, actions, chat, ui, setUi }: PageProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
-  const [own, setOwn] = useState(UI);
   const [card, setCard] = useState(false);
   const [picked, setPicked] = useState<string | null>(at.page === "life" ? at.selected : null);
   useEffect(() => {
@@ -731,7 +729,7 @@ export function Page({ board, requests, now, subPath, actions, chat, ui, setUi }
     );
   else if (at.page === "journal") centre = <JournalPage ix={ix} actions={actions} />;
   else if (at.page === "rhythms")
-    centre = <RhythmsPage ix={ix} ui={ui ?? own} setUi={setUi ?? setOwn} actions={actions} />;
+    centre = <RhythmsPage ix={ix} ui={ui} setUi={setUi} actions={actions} />;
   else if (at.page === "life") {
     centre = (
       <LifePage

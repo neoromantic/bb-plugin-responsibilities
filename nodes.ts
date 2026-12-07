@@ -454,7 +454,10 @@ export function rhythmRows(ix: Index, ui: Ui) {
             result: last.result && LAST_LOOK[last.result],
             now:
               last.result === "now" || last.result === "same"
-                ? (node.now.trim().split("\n")[0] ?? "")
+                ? node.now
+                    .trim()
+                    .split("\n")[0]!
+                    .replace(/^[-*] /, "")
                 : "",
           }
         : null,

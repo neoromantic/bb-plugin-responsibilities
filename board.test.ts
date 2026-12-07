@@ -297,6 +297,15 @@ test("«Ритмы»: a mark only for a look whose turn began, dues only where t
     now: "План на декабрь собран.",
   });
   expect(rows.household!.last).toEqual({ day: "8 ноя", result: "ход не завершился", now: "" });
+  const listed = { ...live, looks: [look("household", -5, "now")] };
+  expect(rowsOf(listed).household!.last!.now).toBe("Аренда продлевается в декабре.");
+  const bulleted = {
+    ...listed,
+    nodes: listed.nodes.map((node) =>
+      node.key === "household" ? { ...node, now: "- Кот записан к врачу.\n- Аренда." } : node,
+    ),
+  };
+  expect(rowsOf(bulleted).household!.last!.now).toBe("Кот записан к врачу.");
   expect(rows.flat!.last).toEqual({ day: "11 ноя", result: "спросил тебя", now: "" });
 
   const paused = rowsOf({ ...live, automations: { auto_notes: "paused" } });

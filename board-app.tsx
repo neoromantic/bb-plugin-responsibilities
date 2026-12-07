@@ -128,6 +128,7 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
   const actions = useActions();
   const requests = useRequests();
   const now = useNow();
+  const state = ui.use();
   const board = ready(view.data);
   return board ? (
     <Page
@@ -137,6 +138,8 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
       subPath={subPath}
       actions={actions}
       chat={chat}
+      ui={state}
+      setUi={ui.set}
     />
   ) : (
     <Waiting view={view.data} error={view.error} />

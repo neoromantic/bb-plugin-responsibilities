@@ -48,7 +48,7 @@ type Thread = {
 function world(nodes: LookNode[], { on = true } = {}) {
   const db = new Database(":memory:");
   for (const sql of LOOK_TABLES) db.run(sql);
-  const state = { now: START, on, refuse: false, lose: false };
+  const state = { now: START, on, refuse: false, lose: false, asks: null as string | null };
   let seq = 0;
   let made = 0;
   const threads = new Map<string, Thread>();
@@ -144,6 +144,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
         originPluginId: message.from ? PLUGIN : null,
         content: [{ type: "text", text: message.text }],
       })) as never,
+    asking: async (id) => (thread(id).hasPendingInteraction ? [state.asks ?? turns.get(id)!] : []),
     outputAt: (id) => outputs.get(id) ?? null,
     sender: () => SENDER,
     send: async (id, text) => {
@@ -655,4 +656,17 @@ test("`bb looks due` names who is next and what keeps the others, and sends noth
   );
   expect(during.nodes.find((each) => each.key === before.next)!.why).toBe("взгляд идёт");
   expect(w.sent).toHaveLength(1);
+});
+
+test("a question from another turn of the thread is not the look's: the look ends by its own turn", async () => {
+  const w = world([node("root")]);
+  const due = gridAfter("root", DAY, START + MINUTE);
+  await w.run(due + 2 * MINUTE);
+  w.state.asks = "turn_of_the_owner";
+  w.thread("thr_root").hasPendingInteraction = true;
+  await w.run(due + 5 * MINUTE);
+  expect(w.rows()[0]).toMatchObject({ turn: "turn_1", ended_at: null });
+  w.finish("thr_root");
+  await w.run(due + 7 * MINUTE);
+  expect(w.rows()[0]).toMatchObject({ result: "same" });
 });
