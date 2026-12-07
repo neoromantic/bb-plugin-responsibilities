@@ -43,6 +43,9 @@ UNREAD = 14 * 86400
 WEEK = 7 * 86400
 MATCHED = ("ready", "sending", "delivered", "read", "noise", "expired")
 TIER_WORDS = {"immediate": "сразу", "digest": "раз в 30 минут", "pull": "читать самому"}
+# A thread's verdicts tune the bar of its interest for this long.
+VERDICTS = 30 * 86400
+BARS = (0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
 DONE = {"created": "создан", "modified": "изменён", "deleted": "удалён", "moved": "перемещён"}
 # Stored by name and run from the current runtime, so a source survives a plugin update.
 BUNDLED = ("adapter.py", "web.py", "project_sources/github_account.py", "project_sources/linear.py")
@@ -194,6 +197,15 @@ def connect():
                 db.execute("alter table events add column own integer not null default 0")
                 db.execute("create table reviews(thread text primary key, last integer not null)")
                 db.execute("pragma user_version=7")
+    if db.execute("pragma user_version").fetchone()[0] < 8:
+        with db:
+            db.execute("begin immediate")
+            if db.execute("pragma user_version").fetchone()[0] < 8:
+                # The judge's answer stays with the match; a thread's verdict on it tunes the interest's bar.
+                db.execute("alter table jobs add column score real")
+                db.execute("""create table verdicts(sub integer references subs on delete cascade, event integer,
+                              kind text not null, score real, at integer not null, primary key(sub,event))""")
+                db.execute("pragma user_version=8")
     return db
 
 
@@ -237,6 +249,21 @@ def within(sub, obj):
     """An interest limited to objects takes an exact one, or a prefix written with a final *."""
     limits = json.loads(sub["objects"])
     return not limits or any(obj == limit or limit.endswith("*") and obj.startswith(limit[:-1]) for limit in limits)
+
+
+def bar(db, sub):
+    """The bar of one interest: MATCH, raised while the thread's own verdicts show that a higher one
+    drops four of five items it called noise and keeps nine of ten it acked."""
+    scores = {"ack": [], "noise": []}
+    for kind, score in db.execute(
+            "select kind,score from verdicts where sub=? and at>=? and score is not null", (sub, now() - VERDICTS)):
+        scores[kind].append(score)
+    noise, acked = scores["noise"], scores["ack"]
+    if len(noise) >= 5:
+        for higher in BARS:
+            if sum(s >= higher for s in noise) * 5 <= len(noise) and sum(s >= higher for s in acked) * 10 >= len(acked) * 9:
+                return higher
+    return MATCH
 
 
 def adapter(src):
@@ -334,7 +361,7 @@ def snapshot(db, src, at):
                 if paths is not None and not paths & touched:
                     continue
                 db.execute(
-                    "insert into jobs values(?,?,?,?)",
+                    "insert into jobs(event,sub,state,changed) values(?,?,?,?)",
                     (inserted.lastrowid, sub["id"], "ready" if sub["exact"] and not files else "new", at),
                 )
         completed = now()
@@ -499,14 +526,18 @@ def classify(db, at):
             conversations[name]["messages"][message] = r["brief"]
         questions[f"q{i}"] = question(name, message, r["scope"])
     answers = ask_jev(questions, {"conversations": conversations})
+    bars = {}
     with db:
         count(db, "jev_calls")
         for i, r in enumerate(rows):
-            match = answers[f"q{i}"]["noul"] >= MATCH
+            score = answers[f"q{i}"]["noul"]
+            if r["sub"] not in bars:
+                bars[r["sub"]] = bar(db, r["sub"])
+            match = score >= bars[r["sub"]]
             db.execute(
-                """update jobs set state=?,changed=? where event=? and sub=? and state='new'
+                """update jobs set state=?,changed=?,score=? where event=? and sub=? and state='new'
                    and exists(select 1 from subs where id=jobs.sub and revision=?)""",
-                ("ready" if match else "miss", at, r["event"], r["sub"], r["revision"]),
+                ("ready" if match else "miss", at, score, r["event"], r["sub"], r["revision"]),
             )
             count(db, "relevant" if match else "unrelated")
     return True
@@ -794,14 +825,15 @@ def report(db, thread, examples=True, days=7):
                 (sub["id"], since)).fetchone()[0],
             "matchedObjects": len(tops),
             "topObjects": [{"source": t["source"], "object": t["object"], "matched": t["n"]} for t in tops[:3]],
+            "bar": bar(db, sub["id"]),
         }
         if examples:
             for top in row["topObjects"]:
                 top["title"] = db.execute(
                     "select brief from events where source=? and object=? order by id desc limit 1",
                     (top["source"], top["object"])).fetchone()[0].partition("\n")[0][:120]
-            row["noiseExamples"] = [{"id": r[0], "text": r[1][:300]} for r in db.execute(
-                """select e.id,e.brief from jobs j join events e on e.id=j.event
+            row["noiseExamples"] = [{"id": r[0], "score": r[2], "text": r[1][:300]} for r in db.execute(
+                """select e.id,e.brief,j.score from jobs j join events e on e.id=j.event
                    where j.sub=? and j.state='noise' order by e.id desc limit 3""", (sub["id"],))]
         rows.append(row)
     return rows
@@ -829,8 +861,10 @@ def review_text(rows):
             names = " ".join(f"--object {top['object']}" for top in row["topObjects"])
             lines.append(f"  все совпадения из {row['matchedObjects']} объектов при {row['judgedObjects']} проверенных: "
                          f"ограничь интерес ими ({names})")
-        if row["noise"] >= 3 and row["noise"] * 10 >= (row["acked"] + row["noise"]) * 3:
-            lines.append("  много шума: уточни интерес по примерам из bb signals report")
+        if row["bar"] > MATCH:
+            lines.append(f"  по твоим отметкам шума порог совпадения поднят с {MATCH} до {row['bar']}")
+        elif row["noise"] >= 3 and row["noise"] * 10 >= (row["acked"] + row["noise"]) * 3:
+            lines.append("  много шума, и порогом он не отсекается: уточни интерес по примерам из bb signals report")
         if row["waiting"] and row["tier"] == "pull":
             lines.append("  совпадения ждут чтения; непрочитанные закрываются через 14 дней")
     return "\n".join(lines + [
@@ -1032,6 +1066,7 @@ def collect(db, at, started, deadline):
                 count(db, "delivery_deferred")
             result = "delivery-deferred"
     with db:
+        db.execute("delete from verdicts where at<?", (at - VERDICTS,))
         db.execute(
             f"""update jobs set state='expired' where state='ready' and changed<? and (
                 sub in (select id from subs where tier='pull')
@@ -1314,19 +1349,26 @@ def main():
             )
         elif args.action == "read":
             output([dict(r) for r in read_signals(db, args.thread, args.ids)])
-        elif args.action == "ack":
-            db.executemany(
-                """update jobs set state='read' where event=? and sub in (select id from subs where thread=?)
-                and state in ('ready','sending','delivered')""",
-                [(i, args.thread) for i in args.ids],
-            )
-        elif args.action == "noise":
-            # The thread's verdict that a match was not what the interest is for; an ack may be corrected.
-            db.executemany(
-                """update jobs set state='noise' where event=? and sub in (select id from subs where thread=?)
-                and state in ('ready','sending','delivered','read')""",
-                [(i, args.thread) for i in args.ids],
-            )
+        elif args.action in ("ack", "noise"):
+            # The thread's verdict on a match: used, or not what the interest is for. A noise mark may correct an ack.
+            state, before = ("read", "'ready','sending','delivered'") if args.action == "ack" else (
+                "noise", "'ready','sending','delivered','read'")
+            touched = {}
+            for event in args.ids:
+                for job in db.execute(
+                        f"""select j.sub,j.score,s.name,s.revision,s.exact from jobs j join subs s on s.id=j.sub
+                            where j.event=? and s.thread=? and j.state in ({before})""", (event, args.thread)).fetchall():
+                    db.execute("update jobs set state=? where event=? and sub=?", (state, event, job["sub"]))
+                    db.execute("insert or replace into verdicts values(?,?,?,?,?)",
+                               (job["sub"], event, args.action, None if job["exact"] else job["score"], now()))
+                    touched.setdefault((job["name"], job["revision"]), []).append(event)
+            if args.action == "noise":
+                for (name, revision), events in touched.items():
+                    print(f"Отмечено шумом у подписки {name}: {' '.join(map(str, events))}.\n"
+                          "Уточни интерес сейчас, пока помнишь причину, чтобы такое больше не приходило:\n"
+                          f"bb signals update {name} --if-revision {revision} --scope \"что нужно; что именно шум\"\n"
+                          "Если шум пришёл из чата, задачи или репозитория, который интересу не нужен, "
+                          "ограничь объекты: добавь --object ID.")
         elif args.action == "report":
             if not args.all:
                 output(report(db, args.thread))

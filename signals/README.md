@@ -56,7 +56,8 @@ items the same object brought in the six hours before. The request is one JSON o
 ```
 
 The command prints one JSON object on stdout with an answer for every question:
-`{"answers": {"q0": {"noul": 0.91}}}`. At 0.6 or above the item is a match; below it is dropped.
+`{"answers": {"q0": {"noul": 0.91}}}`. At the interest's bar (0.6 unless its thread's verdicts raised
+it) or above the item is a match; below it is dropped.
 There is no third state. No
 answers, an `error` field, invalid JSON or a timeout leave the jobs waiting for a later tick. Each
 call adds one line to `MGR_HOME/logs/jev.jsonl` with the time, question keys, duration and answers or
@@ -82,12 +83,18 @@ registers an interest of the calling thread. The same call with the same values 
   adapter says what its objects are; `read` and `report` show the object of every item.
 - `--exact` marks every item of the named non-file sources as a match without Jev.
 - `ack` says a signal was used; `noise` says it was not what the interest is for (it also corrects an
-  earlier `ack`). Both close the signal for this thread.
+  earlier `ack`). Both close the signal for this thread, and both are kept for 30 days as the thread's
+  verdicts together with the judge's answer for that item.
+- Verdicts tune the interest. `noise` answers with the command to rewrite the interest at once, while
+  the thread remembers why the item was wrong. And the bar of the interest moves by itself: once the
+  thread has called five items noise, the bar rises from 0.6 to the lowest of 0.65–0.9 that would have
+  dropped four of five of them and kept nine of ten acked ones. When noise was judged as high as the
+  wanted items no bar helps, the bar stays, and the weekly review says to rewrite the interest.
 - A match waiting to be read (pull tier and file sources) is closed after 14 days unread.
 
 `report` prints, for each interest of the thread over the last 7 days: `judged`, `matched`, `acked`,
 `noise`, `waiting`, `expired`, the number of objects judged and matched, the three objects that matched
-most (with their titles) and the latest noise examples. `watch.py report --all` gives the operator the
+most (with their titles), the current `bar` and the latest noise examples with the judge's answer. `watch.py report --all` gives the operator the
 same numbers for every thread without texts, plus the sources and metrics.
 
 `read` returns pending matches with `id`, `source`, `ref`, `object`, `brief`, `state`, `name`, `tier` and
@@ -209,7 +216,8 @@ cursors, events, jobs, tickets, receipts and metrics. Schema version 5 adds file
 record and pull-only status for every folder source; earlier versions migrate in place on first use
 without touching cursors, due times or receipts. Version 6 records the object of every event and ends
 the uncertain state: such matches of the last day are judged again, older ones are closed. Version 7
-adds the objects of an interest, the owner's own messages and the weekly review times. `archive_registry.py` retires named sources and
+adds the objects of an interest, the owner's own messages and the weekly review times. Version 8 keeps
+the judge's answer with each match and the threads' verdicts. `archive_registry.py` retires named sources and
 subscriptions under `runner.lock` and keeps their configuration, routes and receipts.
 
 ## Tests
