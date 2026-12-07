@@ -362,6 +362,8 @@ export const SCREEN_CSS = String.raw`
   & .rr { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; height: 30px; padding: 0 8px; }
   & .rr.hd { height: 34px; color: var(--sub); font-size: 11.5px; align-items: end; padding-bottom: 5px; }
   & .rr .nd { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  & .rr.sleep .ti, & .rr.sleep .gl { opacity: .48; }
+  & .rr.sprout .ti, & .rr.sprout .gl { color: var(--sprout); }
   & .rr .last, & .rr .next { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-variant-numeric: tabular-nums; }
   & .rr.hd .last, & .rr.hd .next { font-size: inherit; }
   & .rr .last em { font-style: normal; color: var(--sub); }
