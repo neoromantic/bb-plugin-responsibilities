@@ -47,6 +47,7 @@ def telegram(account, cursor, at, limit):
             {
                 "id": key,
                 "ref": key,
+                "object": str(r["chat_id"]),
                 "time": r["date"],
                 "text": (r["title"] or "") + "\n" + body,
             }
@@ -165,6 +166,7 @@ def whatsapp(store, cursor, at, limit):
                 "id": key,
                 "time": ts,
                 "ref": key,
+                "object": chat,
                 "text": (m.get("ChatName") or chat)
                 + "\n"
                 + (

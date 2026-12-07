@@ -27,10 +27,10 @@ with open(os.environ["JEV_LOG"], "a") as log:
     log.write(json.dumps(request, ensure_ascii=False) + "\\n")
 answers = {}
 for q, spec in request["questions"].items():
-    key = spec["instructions"]["question"].split()[2]
-    text = request["state"]["events"][key]["text"].casefold()
+    asked = spec["instructions"]["question"].split()
+    text = request["state"]["conversations"][asked[4].split(".")[1]]["messages"][asked[2]].casefold()
     words = [w for w in spec["instructions"]["interest"].casefold().split() if len(w) > 4]
-    answers[q] = {"choice": "relevant" if any(w in text for w in words) else "unrelated", "confidence": 1}
+    answers[q] = {"noul": int(any(w in text for w in words))}
 print(json.dumps({"answers": answers}))
 """
 
@@ -104,7 +104,7 @@ class Routing(Home):
         self.assertEqual(reader.call_args.args[1]["paths"], ["Журнал.md", "Склад.md"])
         self.assertEqual(reader.call_args.args[0][-2:], ["page", "vault"])
         self.assertEqual(self.jobs(), [("thr_case", "vault", "new")])
-        with patch.object(watch, "ask_jev", return_value={"q0": {"choice": "relevant", "confidence": 1}}):
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 1}}):
             watch.classify(self.db, 101)
         with patch.object(watch, "call", side_effect=AssertionError):
             watch.deliver(self.db, 3000)
@@ -144,14 +144,14 @@ class Routing(Home):
         requests = []
 
         def jev(questions, state):
-            requests.append(state["events"])
-            return {q: {"choice": "relevant", "confidence": 1} for q in questions}
+            requests.append({k: t for c in state["conversations"].values() for k, t in c["messages"].items()})
+            return {q: {"noul": 1} for q in questions}
 
         with patch.object(watch, "ask_jev", side_effect=jev):
             self.assertTrue(watch.classify(self.db, 200))
             self.assertFalse(watch.classify(self.db, 200))
         [texts] = requests
-        first, second = texts[f"1.{a}"]["text"], texts[f"1.{b}"]["text"]
+        first, second = texts[f"1.{a}"], texts[f"1.{b}"]
         self.assertIn("квазар-счёт-917.pdf", first)
         self.assertNotIn("договор", first)
         self.assertIn("договор-аренды.pdf", second)
@@ -170,10 +170,10 @@ class Routing(Home):
         page = {"cursor": 3, "events": [event(m, "склад/опись.md", [item], m, "склад") for m in ("none", "path", "excerpt")]}
         with patch.object(watch, "call", return_value=page):
             watch.snapshot(self.db, src, 100)
-        with patch.object(watch, "ask_jev", return_value={f"q{i}": {"choice": "unrelated", "confidence": 1}
+        with patch.object(watch, "ask_jev", return_value={f"q{i}": {"noul": 0}
                                                           for i in range(3)}) as jev:
             watch.classify(self.db, 200)
-        texts = [e["text"] for e in jev.call_args.args[1]["events"].values()]
+        texts = [t for c in jev.call_args.args[1]["conversations"].values() for t in c["messages"].values()]
         self.assertTrue(all(t.startswith("Папка: склад\n") for t in texts))
         self.assertNotIn("опись.md", texts[0])
         self.assertIn("опись.md", texts[1])
@@ -191,9 +191,9 @@ class Routing(Home):
         page = {"cursor": 1, "events": [event("1", "inbox", items, "excerpt", "inbox")]}
         with patch.object(watch, "call", return_value=page):
             watch.snapshot(self.db, src, 100)
-        with patch.object(watch, "ask_jev", return_value={"q0": {"choice": "relevant", "confidence": 1}}) as jev:
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 1}}) as jev:
             watch.classify(self.db, 200)
-        [text] = [e["text"] for e in jev.call_args.args[1]["events"].values()]
+        [text] = [t for c in jev.call_args.args[1]["conversations"].values() for t in c["messages"].values()]
         self.assertLessEqual(len(text), watch.MODEL_TEXT)
         self.assertIn("Пришёл счёт от Квазар на 917 евро", text)
         self.assertEqual([line for line in text.splitlines() if line.startswith("создан: ")][0], "создан: inbox/11.md")
@@ -210,7 +210,7 @@ class Routing(Home):
         page["events"][1]["text"] = "Опись.md\nОбласть правки в текущем тексте. Счёт Квазар"
         with patch.object(watch, "call", return_value=page):
             watch.snapshot(self.db, src, 100)
-        with patch.object(watch, "ask_jev", return_value={f"q{i}": {"choice": "relevant", "confidence": 1}
+        with patch.object(watch, "ask_jev", return_value={f"q{i}": {"noul": 1}
                                                           for i in range(2)}):
             watch.classify(self.db, 200)
         folder, single = watch.read_signals(self.db, "thr_a", [])
@@ -235,11 +235,12 @@ class Routing(Home):
         script.chmod(0o700)
         log = self.home / "requests.jsonl"
         with patch.dict(os.environ, {"JEV_CLI": str(script), "JEV_LOG": str(log)}):
-            answers = watch.ask_jev({"q0": watch.question("1", "склад")}, {"events": {"1": {"text": "склад"}}})
-        self.assertEqual(answers, {"q0": {"choice": "relevant", "confidence": 1}})
+            answers = watch.ask_jev({"q0": watch.question("c0", "1", "склад")},
+                                    {"conversations": {"c0": {"messages": {"1": "склад"}}}})
+        self.assertEqual(answers, {"q0": {"noul": 1}})
         self.assertEqual(len(log.read_text().splitlines()), 1)
         [entry] = (self.home / "logs/jev.jsonl").read_text().splitlines()
-        self.assertEqual(json.loads(entry)["answers"], {"q0": {"answer": "relevant", "confidence": 1}})
+        self.assertEqual(json.loads(entry)["answers"], {"q0": {"noul": 1}})
 
     def test_settings_update_folders_in_place_and_names_stay_retired(self):
         legacy = json.dumps(["/legacy/python3", "-B", "/legacy/vault.py", "page"])
@@ -275,8 +276,8 @@ class Routing(Home):
         d = self.sub("thr_mix", "also important", [], tier="immediate")
         other = self.sub("thr_other", "other thread only", [], tier="immediate")
         for i, source in enumerate(("mail", "mail", "vault", "mail"), 1):
-            self.db.execute("insert into events(id,source,native,ts,brief,ref) values(?,?,?,?,?,?)",
-                            (i, source, str(i), 1, str(i), "ref"))
+            self.db.execute("insert into events(id,source,native,ts,brief,ref,object) values(?,?,?,?,?,?,?)",
+                            (i, source, str(i), 1, str(i), "ref", str(i)))
         self.db.executemany("insert into jobs values(?,?,'ready',?)",
                             [(1, a, 1900), (1, b, 1900), (1, d, 1900), (2, b, 1900), (3, c, 1), (4, b, 1)])
         self.db.execute("insert into wake_receipts values('thr_other',1)")
@@ -287,7 +288,7 @@ class Routing(Home):
         def dispatch(args, **kw):
             claim = watch.redeem(self.db, args[3])
             self.assertEqual(claim["thread"], "thr_mix")
-            batches.append([(s["id"], s["interests"]) for s in claim["signals"]])
+            batches.append([(s["ids"], s["interests"]) for s in claim["signals"]])
             return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals",'
                                                '"originPluginId":"responsibilities","delivery":"sent","messageSequence":123}')
 
@@ -300,7 +301,7 @@ class Routing(Home):
             self.assertEqual([r["name"] for r in sent if r["state"] == "delivered"], ["important", "also important"])
             watch.deliver(self.db, 4000)
             watch.deliver(self.db, 6000)
-        self.assertEqual(batches, [[(1, ["important", "also important"]), (4, ["digest"])], [(2, ["digest"])]])
+        self.assertEqual(batches, [[([1], ["important", "also important"]), ([4], ["digest"])], [([2], ["digest"])]])
         self.assertEqual(self.db.execute("select count(*) from bb_wake_receipts").fetchone()[0], 3)
 
     def status(self):

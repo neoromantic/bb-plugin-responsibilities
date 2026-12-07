@@ -91,14 +91,14 @@ class Routing(unittest.TestCase):
         self.ingest()
         self.ingest()
         with patch.object(
-            watch, "ask_jev", return_value={"q0": {"choice": "uncertain", "confidence": 1}}
+            watch, "ask_jev", return_value={"q0": {"noul": 0.59}}
         ) as jev:
             self.assertTrue(watch.classify(self.db, 100))
             self.assertFalse(watch.classify(self.db, 100))
             self.assertEqual(jev.call_count, 1)
         with patch.object(watch, "call", side_effect=AssertionError):
             watch.deliver(self.db, 101)
-        self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "review")
+        self.assertEqual(watch.queue_rows(self.db, "thr_a"), [])
         self.assertEqual(watch.queue_rows(self.db, "thr_b")[0]["state"], "ready")
 
     def test_bad_page_rolls_back(self):
@@ -206,7 +206,8 @@ class Routing(unittest.TestCase):
             with closing(watch.connect()) as peer:
                 self.assertEqual(watch.redeem(peer, args[3]), {
                     "thread": "thr_a", "signals": [{
-                        "id": 1, "source": "site", "ref": "a", "quote": quote, "interests": ["topic"],
+                        "ids": [1], "source": "site", "ref": "a", "quote": quote,
+                        "time": watch.span([100]), "interests": ["topic"],
                     }],
                 })
                 with self.assertRaises(ValueError):
@@ -228,7 +229,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(json.loads(receipt), {"delivery": "queued", "queuedMessage": {"id": "q1"},
                         "senderThreadId": "thr_signals", "originPluginId": "responsibilities"})
 
-    def test_uncertain_and_rejected_dispatch(self):
+    def test_rejected_dispatch(self):
         self.subscribe("thr_a", "immediate", 1)
         self.ingest()
         with patch.object(watch, "call", return_value=[{"id": "thr_a"}]):
@@ -309,7 +310,7 @@ class Routing(unittest.TestCase):
         self.page["events"][0]["time"] = watch.now()
         self.ingest()
         with self.db:
-            self.db.execute("update jobs set state='review'")
+            self.db.execute("update jobs set state='ready'")
         cfg.action = "update"
         cfg.if_revision = 1
         cfg.scope = "short term rent"
@@ -338,11 +339,73 @@ class Routing(unittest.TestCase):
         def reconfigure(*args):
             with self.db:
                 self.db.execute("update subs set revision=revision+1,scope='different'")
-            return {"q0": {"choice": "relevant", "confidence": 1}}
+            return {"q0": {"noul": 1}}
 
         with patch.object(watch, "ask_jev", side_effect=reconfigure):
             watch.classify(self.db, 200)
         self.assertEqual(self.db.execute("select state from jobs").fetchone()[0], "new")
+
+    def test_one_chat_arrives_as_one_signal_with_its_title_once(self):
+        self.subscribe("thr_a", "immediate", 1)
+        self.page["events"] = [
+            {"id": "c/1", "object": "c", "text": "Чат дома\nВ 10 отключат воду", "time": 100},
+            {"id": "c/2", "object": "c", "text": "Чат дома\n[photo]", "time": 160},
+            {"id": "d/1", "object": "d", "text": "Другой чат\nпривет", "time": 130},
+        ]
+        self.ingest()
+        claims = []
+
+        def dispatch(args, **kw):
+            claims.append(watch.redeem(self.db, args[3]))
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals",'
+                                               '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
+
+        with patch.object(watch, "call", return_value=[{"id": "thr_a"}]), \
+                patch.object(watch.subprocess, "run", side_effect=dispatch):
+            watch.deliver(self.db, 200)
+        [claim] = claims
+        house, other = claim["signals"]
+        self.assertEqual((house["ids"], house["ref"]), ([1, 2], "c/1 c/2"))
+        self.assertEqual(house["quote"], "Чат дома\n— В 10 отключат воду\n— [photo]")
+        self.assertEqual(house["time"], watch.span([100, 160]))
+        self.assertEqual((other["ids"], other["quote"]), ([3], "Другой чат\nпривет"))
+
+    def test_an_item_is_judged_with_what_its_chat_said_before(self):
+        self.subscribe("thr_a", "pull")
+        self.page["events"] = [{"id": "c/1", "object": "c", "text": "Чат дома\nКто дома утром?", "time": 100},
+                               {"id": "d/1", "object": "d", "text": "Другой чат\nпривет", "time": 100}]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0}, "q1": {"noul": 0}}):
+            watch.classify(self.db, 100)
+        self.page = {"cursor": 18, "events": [
+            {"id": "c/2", "object": "c", "text": "Чат дома\nВ 10 отключат воду", "time": 150},
+            {"id": "c/3", "object": "c", "text": "Чат дома\n[photo]", "time": 151}]}
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.6}, "q1": {"noul": 0.59}}) as jev:
+            watch.classify(self.db, 200)
+        questions, state = jev.call_args.args
+        self.assertEqual(state, {"conversations": {"c0": {
+            "source": "site", "earlier": ["Чат дома\nКто дома утром?"],
+            "messages": {"3": "Чат дома\nВ 10 отключат воду", "4": "Чат дома\n[photo]"}}}})
+        self.assertIn("message 4 in `conversations.c0.messages`", questions["q1"]["instructions"]["question"])
+        self.assertEqual([tuple(r) for r in self.db.execute("select event,state from jobs order by event")],
+                         [(1, "miss"), (2, "miss"), (3, "ready"), (4, "miss")])
+
+    def test_the_uncertain_queue_is_judged_again_for_a_day_and_closed_beyond(self):
+        self.subscribe("thr_a", "pull")
+        day = watch.now()
+        with self.db:
+            self.db.executemany("insert into events(id,source,native,ts,brief,ref) values(?,?,?,?,?,?)",
+                                [(1, "tg", "42/7", day - 3600, "new", "42/7"),
+                                 (2, "linear", "c9/t", day - 90000, "old", "https://issue/1")])
+            self.db.executemany("insert into jobs values(?,1,'review',1)", [(1,), (2,)])
+            self.db.execute("drop index event_object")
+            self.db.execute("alter table events drop column object")
+            self.db.execute("pragma user_version=5")
+        with closing(watch.connect()) as db:
+            self.assertEqual([tuple(r) for r in db.execute(
+                "select e.object,j.state from events e join jobs j on j.event=e.id order by e.id")],
+                [("42", "new"), ("https://issue/1", "miss")])
 
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")

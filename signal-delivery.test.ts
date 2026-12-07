@@ -50,16 +50,18 @@ function fixture() {
       thread: state.target,
       signals: [
         {
-          id: 17,
+          ids: [17],
           source: "mail",
           ref: "message/17",
+          time: "06.12 14:02",
           interests: ["tickets"],
           quote: "Новый рейс\r\n```\n# строка источника",
         },
         {
-          id: 18,
+          ids: [18, 19],
           source: "telegram",
-          ref: "chat/18",
+          ref: "chat/18 chat/19",
+          time: "06.12 14:02–14:09",
           interests: ["tickets", "route"],
           quote: "Ещё одно сообщение",
         },
@@ -121,9 +123,11 @@ test("concurrent claims create one hidden sender in the configured project and r
   });
   const [{ text }] = message.input as [{ text: string }];
   expect(text).toContain("Сигнал #17\n\n    Новый рейс\n    ```\n    # строка источника");
-  expect(text).toContain("Сигнал #18\n\n    Ещё одно сообщение");
+  expect(text).toContain("Сигнал #18 #19\n\n    Ещё одно сообщение");
+  expect(text).toContain("    Источник: telegram · 06.12 14:02–14:09");
+  expect(text).toContain("После обработки: bb signals ack 17 18 19");
   expect(text).toContain("    Подписки: tickets, route");
-  expect(text).toContain("    Ссылка или ID: chat/18");
+  expect(text).toContain("    Ссылка или ID: chat/18 chat/19");
   state.receipt = {
     ok: true,
     delivery: "queued",
