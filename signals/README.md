@@ -64,10 +64,10 @@ error; event text is not logged.
 
 ## Interests
 
-`add NAME --scope TEXT [--tier immediate|digest|pull] [--source ID …|--all-sources] [--exact]`
+`add NAME --scope TEXT [--tier immediate|digest|pull] [--source ID …|--all-sources] [--object ID …|--all-objects] [--exact]`
 registers an interest of the calling thread. The same call with the same values keeps the revision.
 `update NAME --if-revision N` edits it; omitted fields stay. `history NAME` lists earlier revisions.
-`list`, `read [ID …]`, `ack ID …` and `remove NAME` act on the calling thread only.
+`list`, `read [ID …]`, `ack ID …`, `noise ID …`, `report` and `remove NAME` act on the calling thread only.
 
 - Immediate wakes the thread with the current matches. Digest waits 30 minutes. Pull never wakes;
   the thread reads matches when it returns to the task.
@@ -76,9 +76,21 @@ registers an interest of the calling thread. The same call with the same values 
 - File sources (`vault`, `files:NAME`) are always explicit and always pull, whatever the tier and
   `--exact` say. `--source files:*` names every added folder; the notes folder needs `--source vault`. A line `Paths: [[folder/file.md]] …` in the
   scope limits a file interest to those paths before any model call.
+- `--object` limits an interest to what it is about, in code and before any model call: one chat, one
+  issue, one repository. A value is an exact object, or a prefix when it ends with `*`
+  (`--object 'acme/tool/*'`). An interest in one chat is never asked about another chat. Each built-in
+  adapter says what its objects are; `read` and `report` show the object of every item.
 - `--exact` marks every item of the named non-file sources as a match without Jev.
+- `ack` says a signal was used; `noise` says it was not what the interest is for (it also corrects an
+  earlier `ack`). Both close the signal for this thread.
+- A match waiting to be read (pull tier and file sources) is closed after 14 days unread.
 
-`read` returns pending matches with `id`, `source`, `ref`, `brief`, `state`, `name`, `tier` and
+`report` prints, for each interest of the thread over the last 7 days: `judged`, `matched`, `acked`,
+`noise`, `waiting`, `expired`, the number of objects judged and matched, the three objects that matched
+most (with their titles) and the latest noise examples. `watch.py report --all` gives the operator the
+same numbers for every thread without texts, plus the sources and metrics.
+
+`read` returns pending matches with `id`, `source`, `ref`, `object`, `brief`, `state`, `name`, `tier` and
 `revision`. For a batch of file changes, `brief` holds the batch summary and the paths chosen for this
 subscription's interest, never another interest's evidence.
 
@@ -90,7 +102,7 @@ The plugin redeems the ticket through `watch.py redeem`, which returns
 `{thread, signals: [{ids, source, ref, quote, time, interests}]}` from the claimed rows only: one
 signal per object, with the matched items of that chat, issue or page in order and their shared
 title said once. The plugin sends one message from its hidden «Сигналы» sender thread, ending with
-the ready `bb signals ack …` command for every ID in it, with
+the ready `bb signals ack …` command for every ID in it and the `bb signals noise` form, with
 `queue-if-active`. The reply must carry the plugin and sender IDs plus the BB message sequence (`sent`)
 or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 
@@ -101,6 +113,16 @@ or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 - Archived or deleted subscriber threads lose their subscriptions only on positive evidence from BB.
 - A thread with a pending question, or the thread of a node marked `спит` in
   `MGR_HOME/registry.json`, is skipped until a later tick.
+
+### Weekly review
+
+After Monday 10:00 local time every thread with interests gets one message a week from the same
+sender, at most one thread a tick: for each interest the counts of `report`, and a hint when all
+matches came from one or two objects out of ten or more judged (limit the interest with `--object`),
+when much of what the thread answered was noise, or when pull matches wait unread. The message holds
+numbers, names and IDs only, never source text; the thread reads examples with `bb signals report`
+and tunes, limits or removes its interests. A thread whose interests judged nothing that week gets no
+message. A thread first seen this week gets its first review at the next Monday.
 
 ## Sources
 
@@ -113,7 +135,9 @@ plugin update moves the runtime; the path of a file inside the installed plugin 
 The command reads one JSON object from stdin (`cursor`, initially `null`; `now` in Unix seconds;
 `limit`) and prints `{cursor, events, more?, remoteRead?}`. Each event has a stable string `id`,
 `time` in seconds, `text`, an optional `ref` and an optional `object`: what the item belongs to, such
-as a chat or an issue (`ref` when absent). A source reports only what others did, never the owner's
+as a chat or an issue (`ref` when absent). An event with `"context": true` is the owner's own
+message: it is kept only as context for judging what the same object brings next, and is never
+judged, matched or delivered. A source reports only what others did, never the owner's
 or an agent's own actions; that is what keeps a wake from causing the next one. With `cursor: null` it records a starting position
 and returns no events. Re-registering the same command keeps the cursor; a different command needs a
 new name. Names of removed sources stay retired. File sources come from the Files settings only.
@@ -155,7 +179,8 @@ diagnostics.
 cursors, events, jobs, tickets, receipts and metrics. Schema version 5 adds file batch items, the tick
 record and pull-only status for every folder source; earlier versions migrate in place on first use
 without touching cursors, due times or receipts. Version 6 records the object of every event and ends
-the uncertain state: such matches of the last day are judged again, older ones are closed. `archive_registry.py` retires named sources and
+the uncertain state: such matches of the last day are judged again, older ones are closed. Version 7
+adds the objects of an interest, the owner's own messages and the weekly review times. `archive_registry.py` retires named sources and
 subscriptions under `runner.lock` and keeps their configuration, routes and receipts.
 
 ## Tests

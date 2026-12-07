@@ -218,6 +218,8 @@ class Recovery(unittest.TestCase):
                 db.executescript("""pragma user_version=3;
                     create table sources(name text,argv text,interval integer,cursor text,due integer,
                       healthy integer,error text,failures integer,owner text,explicit_only integer);
+                    create table sub_versions(sub integer,revision integer,at integer,scope text,sources text,
+                      tier text,exact integer);
                     insert into sources values('a','[]',14400,'41',64000,40000,'PRIVATE',1,'bb',1);
                     insert into sources values('b','[]',14400,'42',64001,49601,null,0,'bb',1);""")
             db.close()
