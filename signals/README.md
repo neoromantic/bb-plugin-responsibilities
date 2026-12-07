@@ -144,14 +144,33 @@ new name. Names of removed sources stay retired. File sources come from the File
 
 Built-in adapters:
 
-- `adapter.py tg ACCOUNT` (the `tg` CLI), `adapter.py wa STORE` (`wacli`), `adapter.py gmail ACCOUNT [CASES]`
-  (`gog`; `CASES` is an optional JSON file of case rules by account, see `gmail_context.py`).
-- `web.py URL`: visible text of one page with conditional requests.
+- `adapter.py tg ACCOUNT [CHAT_ID …]` (the `tg` CLI): new Telegram messages. Object: the chat ID.
+  - Without chat IDs it returns private chats, groups and channels that are not muted, messages that
+    mention the owner, and muted groups where the owner wrote in the last 14 days. The other messages
+    of muted groups and channels are skipped before any model call.
+  - With chat IDs it returns exactly those skipped messages of the listed chats, so the two kinds of
+    source never return the same message, unless the chat's mute state or the owner's activity changes
+    between their reads of it. Register it under its own name with `--explicit-only` and name it in
+    the subscription. A different list of chats needs a new source name.
+  - The owner's own messages pass the same filter with `"context": true`.
+  - An album is one item: the chat title, the captions of its messages and a marker such as
+    `[album: 3 photos, 1 video]`. Its `ref` leads to the message with the caption. An album is finished
+    when the `tg` cache has received no message of it for 30 seconds; until then the source waits
+    before the album's newest message, and the messages cached after it wait with it. A message or
+    caption that reaches the cache after the album was taken does not arrive.
+- `adapter.py wa STORE` (`wacli`): new WhatsApp messages; the owner's own carry `"context": true`.
+  Object: the chat JID.
+- `adapter.py gmail ACCOUNT [CASES]` (`gog`): new mail. `CASES` is an optional JSON file of case rules
+  by account, see `gmail_context.py`. Object: the thread ID.
+- `web.py URL`: visible text of one page with conditional requests. Object: the URL.
 - `project_sources/github_account.py LOGIN [REPOSITORY_LIST]`: the notifications of the `gh` account
   `LOGIN`, plus a weekly search of open work in the listed repositories (`owner/name`, whitespace
-  separated).
+  separated). Object: `owner/name/NUMBER` for an issue or a pull request, `owner/name/KIND` for
+  another notification, where `KIND` is GitHub's subject type such as `Release` or `CheckSuite`. All
+  items of one issue or pull request start with the same line.
 - `project_sources/linear.py TEAM_KEY VIEWER_EMAIL`: issue changes and new comments of one team, read
-  with `LINEAR_API_KEY`.
+  with `LINEAR_API_KEY`. Object: the issue identifier such as `ENG-12`. The first line of every item
+  is the issue: identifier, title, state and assignee.
 
 An adapter may exit non-zero with the single stderr line `bb-signal-error REASON`. `auth`, `config`,
 `schema` and `executable` show as errors at once; other reasons retry from 30 seconds, doubling up to

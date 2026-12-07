@@ -86,6 +86,64 @@ class AccountTest(unittest.TestCase):
         self.assertFalse(r["more"])
         self.assertIn("Please review", r["events"][0]["text"])
 
+    def test_object_is_the_issue_or_the_kind_within_the_repository(self):
+        pull = note(31, 150, "Add export", "PullRequest")
+        pull["subject"]["url"] = "https://api.github.com/repos/example/private/pulls/31"
+        release = note(32, 151, "v2.0", "Release")
+        release["subject"]["url"] = "https://api.github.com/repos/example/private/releases/900"
+        r, _ = self.tick([(200, {}, [note(30, 149), pull, release])])
+        self.assertEqual(
+            [(e["object"], e["ref"]) for e in r["events"]],
+            [
+                ("example/private/30", "https://github.com/example/private/issues/30"),
+                ("example/private/31", "https://github.com/example/private/pull/31"),
+                ("example/private/Release", "https://github.com/notifications?query=repo%3Aexample/private"),
+            ],
+        )
+        self.assertEqual(r["events"][1]["text"].split("\n")[0], "example/private · PullRequest · Add export")
+
+    def test_item_queued_before_objects_still_drains(self):
+        self.cursor["pending"] = [{"id": "notification/1/x", "time": 150, "ref": "https://github.com/example/private",
+                                   "text": "example/private · Release · v1", "comment": None, "issue": None}]
+        r, fetch = self.tick([])
+        fetch.assert_not_called()
+        self.assertEqual(r["events"], [{"id": "notification/1/x", "time": 150, "text": "example/private · Release · v1",
+                                        "ref": "https://github.com/example/private"}])
+
+    def test_weekly_item_shares_the_line_and_object_of_its_notifications(self):
+        repos = tempfile.NamedTemporaryFile("w", suffix=".txt")
+        self.addCleanup(repos.close)
+        repos.write("example/private")
+        repos.flush()
+        patcher = unittest.mock.patch.object(gh, "REPOS", Path(repos.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        pull = note(31, 150, "Add export", "PullRequest")
+        pull["subject"]["url"] = "https://api.github.com/repos/example/private/pulls/31"
+        seen, _ = self.tick([(200, {}, [pull])])
+        node = {
+            "number": 31, "title": "Add export", "url": "https://github.com/example/private/pull/31",
+            "createdAt": gh.iso(90), "bodyText": "", "author": {"login": "octo-owner"},
+            "repository": {"nameWithOwner": "example/private"},
+            "comments": {"nodes": [{"createdAt": gh.iso(gh.WEEK), "bodyText": "Any news?", "author": {"login": "writer"}}]},
+            "reviews": {"nodes": []},
+            "commits": {"nodes": [{"commit": {"oid": "abc", "statusCheckRollup": {"state": "FAILURE"}}}]},
+        }
+        search = {"data": {"viewer": {"login": "octo-owner"},
+                           "search": {"issueCount": 1, "pageInfo": {"hasNextPage": False}, "nodes": [node]}}}
+        weekly, _ = self.tick([(200, {}, search)], now=gh.WEEK + 150)
+        self.assertEqual(
+            weekly["events"],
+            [{"id": f"weekly/example/private/31/{gh.WEEK}/abc", "ref": node["url"], "object": "example/private/31",
+              "time": gh.WEEK + 150,
+              "text": "example/private · PullRequest · Add export\n"
+              "Недельная сверка #31: последнее обращение @writer: Any news? · проверки текущего коммита: FAILURE"}],
+        )
+        self.assertEqual(
+            {(e["object"], e["text"].split("\n")[0]) for e in seen["events"] + weekly["events"]},
+            {("example/private/31", "example/private · PullRequest · Add export")},
+        )
+
     def test_weekly_search_is_single_query_and_recovers_after_outage(self):
         repos = tempfile.NamedTemporaryFile("w", suffix=".txt")
         self.addCleanup(repos.close)

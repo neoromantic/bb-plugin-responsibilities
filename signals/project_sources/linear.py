@@ -87,16 +87,20 @@ def check(req):
     events = []
     for r in rows["nodes"]:
         issue = r["issue"] if comments else r
+        # The issue line comes first, so several updates of one issue show it once.
         detail = (
             f"{issue['identifier']} {issue['title']} · {issue['state']['name']} · "
-            f"{(issue.get('assignee') or {}).get('name','без владельца')}"
+            f"{(issue.get('assignee') or {}).get('name','без владельца')}\n"
         )
         if comments:
-            detail += f" · {(r.get('user') or {}).get('name','')}: {r['body'][:900]}"
+            detail += f"{(r.get('user') or {}).get('name','')}: {r['body'][:900]}"
+        else:
+            detail += "Задача обновлена"
         events.append(
             {
                 "id": r["id"] + "/" + r[date],
                 "ref": issue["url"],
+                "object": issue["identifier"],
                 "text": detail,
                 "time": int(
                     datetime.fromisoformat(r[date].replace("Z", "+00:00")).timestamp()
