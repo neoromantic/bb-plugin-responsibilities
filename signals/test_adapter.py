@@ -310,6 +310,35 @@ class Telegram(unittest.TestCase):
         self.assertEqual(adapter.telegram("1", first["cursor"], 1300, 64), late)
         self.assertEqual(adapter.telegram("1", late["cursor"], 1400, 64)["events"], [])
 
+    def test_a_late_thai_caption_on_another_page_joins_its_album_once(self):
+        thai = "บ้านให้เช่า เกาะพะงัน 2 ห้องนอน 25,000 บาท/เดือน"
+        cursor = self.start(at=1000, limit=2)
+        self.chat(-1001, "Flats")
+        self.message(-1001, 5, date=1001, text=None, kind="photo", album="77", cached=1001)
+        self.message(-1001, 6, date=1001, text=None, kind="photo", album="77", cached=1001)
+        first = adapter.telegram("1", cursor, 1100, 2)
+        self.assertEqual([(e["id"], e["text"]) for e in first["events"]],
+                         [("-1001/album/77", "Flats\n[album: 2 photos]")])
+        # The caption reaches the cache later, behind another message, so it lies on a later page.
+        self.message(-1001, 8, date=1150, text="after", cached=1150)
+        self.message(-1001, 7, date=1002, text=thai, kind="photo", album="77", cached=1200)
+        second = adapter.telegram("1", first["cursor"], 1300, 1)
+        self.assertEqual(([e["id"] for e in second["events"]], second["more"]), (["-1001/8"], True))
+        third = adapter.telegram("1", second["cursor"], 1300, 1)
+        self.assertEqual(
+            [(e["id"], e["ref"], e["text"], e["replace"]) for e in third["events"]],
+            [("-1001/album/77", "-1001/7", f"Flats\n{thai}\n[album: 3 photos]", True)],
+        )
+        # The same page again, a restart from the first cursor with any page size, and the next read: one album.
+        self.assertEqual(adapter.telegram("1", second["cursor"], 1300, 1), third)
+        for limit in (1, 2, 64):
+            page, seen = {"cursor": first["cursor"], "more": True}, []
+            while page["more"]:
+                page = adapter.telegram("1", page["cursor"], 1300, limit)
+                seen += [(e["id"], e["text"]) for e in page["events"]]
+            self.assertEqual(seen, [("-1001/8", "Flats\nafter"), ("-1001/album/77", f"Flats\n{thai}\n[album: 3 photos]")])
+        self.assertEqual(adapter.telegram("1", third["cursor"], 1400, 64)["events"], [])
+
     def test_a_caption_written_by_an_edit_is_found_behind_the_cursor(self):
         cursor = self.start(at=1000)
         self.chat(-1001, "Flats")
