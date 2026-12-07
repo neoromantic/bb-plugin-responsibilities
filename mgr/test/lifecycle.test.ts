@@ -84,6 +84,103 @@ test("E1: dispatch from a plain thread records the caller as the owner at spawn 
   );
 });
 
+test("--model replaces the role's model for one task; without it the role's model stays, and no role means no model", () => {
+  const w = world([thread("thr_owner", null)]);
+  w.put(join(w.home, "roles/researcher.md"), "---\nmodel: codex/role-model/high\n---\nИщи.\n");
+  const run = (flags: string[]) => {
+    const done = w.mgr(["dispatch", "--prompt", "x", ...flags], { thread: "thr_owner" });
+    expect(done.err).toBe("");
+    return {
+      model: JSON.parse(done.out).model,
+      spawn: w
+        .calls()
+        .filter((call) => call[1] === "spawn")
+        .at(-1)!,
+    };
+  };
+  const picked = ["--provider", "claude-code", "--model", "picked", "--reasoning-level", "xhigh"];
+
+  const role = run(["--as", "researcher"]);
+  expect(role.model).toBe("codex/role-model/high");
+  expect(role.spawn).toEqual(
+    expect.arrayContaining(["--provider", "codex", "--model", "role-model"]),
+  );
+
+  const hidden = run(["--as", "researcher", "--model", "claude-code/picked/xhigh", "--routine"]);
+  expect(hidden.model).toBe("claude-code/picked/xhigh");
+  expect(hidden.spawn).toEqual(expect.arrayContaining([...picked, "--visibility", "hidden"]));
+  expect(hidden.spawn).not.toContain("role-model");
+
+  const topic = run(["--model", "claude-code/picked/xhigh", "--topic"]);
+  expect(topic.spawn).toEqual(
+    expect.arrayContaining([...picked, "--parent-notifications", "stuck"]),
+  );
+
+  const plain = run([]);
+  expect(plain.model).toBeUndefined();
+  expect(plain.spawn).not.toContain("--model");
+
+  expect(w.mgr(["help", "dispatch"]).out).toContain("researcher codex/role-model/high");
+});
+
+test.each([
+  [["--model", "picked"], "provider/model/effort"],
+  [["--as", "developer", "--big", "--model", "claude-code/picked/high"], "--big"],
+  [["--as", "verifier", "--of", "codex", "--model", "codex/picked/high"], "--of"],
+  [["--fork", "--model", "claude-code/picked/high"], "a fork stays on the caller's provider codex"],
+])("dispatch %j starts nothing", (flags, reason) => {
+  const w = world([thread("thr_owner", null)]);
+  const done = w.mgr(["dispatch", "--prompt", "x", ...flags], { thread: "thr_owner" });
+  expect(done.code).toBe(1);
+  expect(JSON.parse(done.out).reason).toContain(reason);
+  expect(w.calls().some((call) => call[1] === "spawn" || call[1] === "fork")).toBe(false);
+});
+
+test("a fork gets its brief once it is idle and is told to send its verdict itself; a brief child is told to end its turn", () => {
+  const w = world([thread("thr_owner", null)]);
+  const done = w.mgr(
+    ["dispatch", "--prompt", "Собери отчёт", "--fork", "--model", "codex/picked/high"],
+    {
+      thread: "thr_owner",
+    },
+  );
+  expect(done.err).toBe("");
+  const fork = JSON.parse(done.out);
+  expect(fork).toMatchObject({ status: "spawned", mode: "fork", model: "codex/picked/high" });
+  const steps = w.calls().filter((call) => ["fork", "update", "wait", "tell"].includes(call[1]));
+  expect(steps.map((call) => call[1])).toEqual(["fork", "update", "wait", "tell"]);
+  expect(steps[3]).toEqual(expect.arrayContaining([fork.threadId, "--model", "picked"]));
+  expect(w.prompt(fork.threadId)).toContain("bb thread tell thr_owner --mode queue");
+  expect(w.prompt(fork.threadId)).not.toContain("он получит сам");
+  expect(w.json(join(w.home, "state/dispatched.json"))[fork.threadId].by).toBe("thr_owner");
+
+  const brief = dispatchedChild();
+  expect(brief.w.prompt(brief.id)).toContain("он получит сам");
+  expect(brief.w.prompt(brief.id)).not.toContain("bb thread tell");
+});
+
+test("a fork that never becomes idle gets no brief, and the error names it", () => {
+  const w = world([thread("thr_owner", null)]);
+  w.setState((state) => (state.neverIdle = true));
+  const done = w.mgr(["dispatch", "--prompt", "x", "--fork"], { thread: "thr_owner" });
+  expect(done.code).toBe(1);
+  expect(JSON.parse(done.out)).toMatchObject({
+    status: "error",
+    threadId: expect.stringMatching(/^thr_forked/),
+  });
+  expect(w.calls().some((call) => call[1] === "tell")).toBe(false);
+});
+
+test("ctx tells a node to archive a child it started without dispatch, and does not call it someone else's", () => {
+  const w = world();
+  tree(w);
+  const node = w.mgr(["thread", "root"]).out;
+  w.setState((state) => state.threads.push(thread("thr_direct", node)));
+  const ctx = w.mgr(["ctx", "root"]).out;
+  expect(ctx).toContain("bb thread archive thr_direct");
+  expect(ctx).not.toContain("не закрывать");
+});
+
 test("E1: a node's own thread must name the role", () => {
   const w = world();
   tree(w);
@@ -138,7 +235,7 @@ const refusals: [string, (w: World, id: string) => string | void, string, string
       w.setState((state) => state.threads.push(thread("thr_talk", "thr_owner")));
       return "thr_talk";
     },
-    "не запускал mgr dispatch",
+    "нет записи mgr dispatch, mgr close его не закрывает",
   ],
   [
     "a caller that did not start it",

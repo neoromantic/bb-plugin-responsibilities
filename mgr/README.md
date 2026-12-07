@@ -38,7 +38,8 @@ Overlays: a file in the data folder wins over the bundled one. `MANAGERS.md` rep
 `guarded-folders.txt` lists notes folders that `vault-note` edits only with `--zone-ok`. Frontmatter sets models:
 `model` and `asleep` (level «спит») in `MANAGERS.md` for responsibility threads, `model` in `roles/value.md` for value
 threads, `model`, `other` (verifier) and `fallback` (when the role's provider is out of quota) in a role. Without a
-model BB uses the project's remembered choice.
+model BB uses the project's remembered choice. `mgr dispatch --model provider/model/effort` replaces the role's model
+for one task; `mgr help dispatch` lists the roles with their models.
 
 ## Notes
 
@@ -94,6 +95,18 @@ executors, guides and other threads get nothing. The plugin returns the entry fo
 `mgr dispatch` works from any BB thread. It spawns the child with `--parent-thread <caller>` and
 `--parent-notifications auto` (`stuck` for `--topic`), and records `{by: caller, key: node or null}` in the ledger
 right after the spawn. A node's thread names a role with `--as`; a plain thread may omit it.
+
+`--model provider/model/effort` (the format of a role file) replaces the role's model for this task. With it the
+quota `fallback` is not applied, `--of` still refuses a model on the author's provider, `--big` is refused, and a
+`--fork` refuses a model of another provider.
+
+BB wakes the parent for every child except a fork (`originKind` set: `bb guide threads`, "only source-derived forks
+stay silent"). So the brief of a `--fork` tells it to send its verdict with `bb thread tell <caller> --mode queue`,
+and the brief of every other child tells it to end its turn. Check this against BB when it changes: if BB starts
+waking the parent for forks, that line makes two wakes.
+
+A child started with `bb thread spawn` has no ledger entry. `mgr close` refuses it and `mgr ctx` lists it as one the
+starter archives with `bb thread archive` after acceptance.
 
 `mgr close THREAD` archives a child only for the thread that dispatched it (or the node it worked for), and only when:
 it has a ledger entry, it is not a `--topic`, its status is `idle` with no queued messages, it has no pending
