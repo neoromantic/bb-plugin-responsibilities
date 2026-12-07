@@ -5,6 +5,7 @@ import { DAY, exportSchema, type Board, type Look } from "./board";
 import type { Threads } from "./duties";
 import { Index, UI, unfolded, type Request, type Ui } from "./nodes";
 import { ThreadSubscriptions } from "./monitoring";
+import { SCREEN_CSS } from "./screen-css";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
 
 const board: Board = {
@@ -509,6 +510,10 @@ test("«Ритмы»: the whole tree with each rhythm's label, its strip, the la
   }
   expect(sprout).not.toContain('class="m ');
   expect(asleep).not.toContain('class="m ');
+  expect(sprout).toStartWith(" sprout");
+  expect(asleep).toStartWith(" sleep");
+  expect(SCREEN_CSS).toContain("& .rr.sleep .ti, & .rr.sleep .gl { opacity: .48; }");
+  expect(SCREEN_CSS).toContain("& .rr.sprout .ti, & .rr.sprout .gl { color: var(--sprout); }");
 });
 
 test("«Ритмы»: a look whose turn has not begun leaves a bare due, and the grid is not drawn back past the day the node joined it", () => {
