@@ -49,6 +49,22 @@ else if (action === "spawn") {
   save();
   writeFileSync(process.env.BB_FIXTURE + "/prompt-" + thread.id + ".txt", await Bun.stdin.text());
   reply(thread);
+} else if (action === "fork") {
+  const source = find(third);
+  const thread = { id: "thr_forked" + state.threads.length, title: flag("--title"), status: "idle", parentThreadId: null, archivedAt: null, projectId: source.projectId, environmentId: source.environmentId };
+  state.threads.push(thread);
+  save();
+  reply(thread);
+} else if (action === "update") {
+  find(third).parentThreadId = flag("--parent-thread");
+  save();
+  reply({ ok: true });
+} else if (action === "wait") {
+  if (state.neverIdle) fail("Timed out waiting for " + third);
+  reply({ ok: true });
+} else if (action === "tell") {
+  writeFileSync(process.env.BB_FIXTURE + "/prompt-" + third + ".txt", await Bun.stdin.text());
+  reply({ ok: true });
 } else fail("unexpected: " + args.join(" "));
 `;
 

@@ -7,9 +7,18 @@ import { clip, MGR, OWNER_NAME, readFront, roleFile, roleNames, stamp } from "..
 import { ownerOf } from "../lib/node";
 
 export const name = "dispatch";
-export const summary = `[--as ROLE] (--prompt "task" | --prompt-file PATH|-) [--of codex|claude-code] [--big] [--topic | --routine] [--fork] [--title "…"] [--dry-run] — one task in a new child thread you own, from any BB thread (a node's thread needs --as; verifier needs --of); BB wakes you when it ends a turn, you accept the result and close it with mgr close (--routine: hidden worker; --topic: a conversation with the owner, wakes you only when stuck; --fork: a copy of your thread); one JSON line`;
-
 const PROVIDERS = ["codex", "claude-code"];
+const executorRoles = () => roleNames().filter((role) => role !== "guide" && role !== "value");
+const roleModels = (role: string) => {
+  const { front } = readFront(roleFile(role)!);
+  const models: string[] = [front.model, front.other].filter(Boolean);
+  return models;
+};
+
+export const summary = `[--as ROLE] (--prompt "task" | --prompt-file PATH|-) [--model provider/model/effort] [--of codex|claude-code] [--big] [--topic | --routine] [--fork] [--title "…"] [--dry-run] — one task in a new child thread you own, from any BB thread (a node's thread needs --as; verifier needs --of); --model replaces the role's model for this task; BB wakes you when it ends a turn, you accept the result and close it with mgr close (--routine: hidden worker; --topic: a conversation with the owner, wakes you only when stuck; --fork: a copy of your thread, it sends you its verdict with bb thread tell); one JSON line · roles and their models: ${executorRoles()
+  .map((role) => [role, roleModels(role).join(" | ")].filter(Boolean).join(" "))
+  .join(", ")}`;
+
 const POOLED: Record<string, string> = { codex: "codex", "claude-code": "claude" };
 const WORDS = { messages: 5, chars: 4000 };
 
@@ -43,6 +52,7 @@ async function dispatch(argv: string[], out: Out) {
       as: { type: "string" },
       big: { type: "boolean" },
       of: { type: "string" },
+      model: { type: "string" },
       title: { type: "string" },
       topic: { type: "boolean" },
       routine: { type: "boolean" },
@@ -67,7 +77,7 @@ async function dispatch(argv: string[], out: Out) {
     throw new Error(
       `${card.key} is a ${card.kind}: it does no work itself. Give the task to a node that affects it: bb thread tell $(mgr thread KEY)`,
     );
-  const roles = roleNames().filter((role) => role !== "guide" && role !== "value");
+  const roles = executorRoles();
   const role = values.as;
   if ((card || role) && (!role || !roles.includes(role)))
     throw new Error(`--as is one of: ${roles.join(", ")}`);
@@ -85,11 +95,17 @@ async function dispatch(argv: string[], out: Out) {
     throw new Error(`--of is ${PROVIDERS.join(" or ")}: the provider that did the work`);
   const developer = role === "developer";
   if (values.big && !developer) throw new Error("--big is only for developer");
+  if (values.model && !/^[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(values.model))
+    throw new Error(
+      "--model is provider/model/effort, as in a role file: claude-code/claude-fable-5-2/xhigh",
+    );
+  if (values.model && values.big)
+    throw new Error("--big sets the effort itself: give --big or --model, not both");
   if (values.fork && role === "verifier")
     throw new Error("a verifier is an independent check: it starts from a brief, never --fork");
 
   const { front, body } = role ? readFront(roleFile(role)!) : { front: {}, body: "" };
-  const models: string[] = [front.model, front.other].filter(Boolean);
+  const models = values.model ? [values.model] : role ? roleModels(role) : [];
   if (models.length > 1 && !values.of)
     throw new Error(
       `${role} needs --of ${PROVIDERS.join("|")}: the provider that did the work; it runs on the other one`,
@@ -97,10 +113,15 @@ async function dispatch(argv: string[], out: Out) {
   const chosen = values.of
     ? models.find((candidate) => !candidate.startsWith(`${values.of}/`))
     : models[0];
-  if (models.length && !chosen) throw new Error(`${role} has no model outside ${values.of}`);
+  if (models.length && !chosen)
+    throw new Error(
+      values.model
+        ? `--model is on ${values.of}, the provider that did the work (--of): the executor runs on the other one`
+        : `${role} has no model outside ${values.of}`,
+    );
   let model = chosen?.split("/");
 
-  if (model && front.fallback && !values.fork) {
+  if (model && front.fallback && !values.fork && !values.model) {
     const pool: {
       accounts: { provider: string; status: string }[];
       routing: Record<string, boolean>;
@@ -127,6 +148,10 @@ async function dispatch(argv: string[], out: Out) {
       `BB will not give ${callerId} a child thread (its hierarchy limit): do the task in this thread; never start it without a parent`,
     );
   out.mode = values.fork ? "fork" : "brief";
+  if (values.fork && values.model && model![0] !== thread.providerId)
+    throw new Error(
+      `a fork stays on the caller's provider ${thread.providerId}: give a ${thread.providerId} model or drop --fork`,
+    );
   if (values.fork && model && model[0] !== thread.providerId) {
     out.reason = [
       out.reason,
@@ -162,12 +187,18 @@ async function dispatch(argv: string[], out: Out) {
         : ["--environment", thread.environmentId];
 
   const head = `[исполнитель · ${role ?? "без роли"} · ${who}]`;
+  const tell = `\`bb thread tell ${callerId} --mode queue --message-file -\``;
+  const report = !values.fork
+    ? "Закончил или упёрся — просто заверши ход: твоё последнее сообщение (вердикт в 2–4 строки и путь к результату) он получит сам."
+    : values.topic
+      ? `BB не будит запустившего, когда ход заканчивает копия треда. Упёрся — напиши ему сам: ${tell} (текст на stdin), один раз, затем заверши ход.`
+      : `BB не будит запустившего, когда ход заканчивает копия треда. Закончил или упёрся — отправь ему вердикт (2–4 строки и путь к результату) сам: ${tell} (текст на stdin), один раз за ход, затем заверши ход.`;
   const tail = [
     `# Задача\n\n${task}\n\n# Кому и как отчитаться\n`,
     card
       ? `Ты работаешь на узел ${who}; тебя запустил ${owner!.depth === 0 ? "его тред" : "другой исполнитель,"} ${callerId}.`
       : `Тебя запустил тред ${callerId}: он принимает твой результат и закрывает тебя.`,
-    "Закончил или упёрся — просто заверши ход: твоё последнее сообщение (вердикт в 2–4 строки и путь к результату) он получит сам.",
+    report,
     ...(values.routine
       ? [
           `Это фоновая задача с заданным результатом. Если нужно решение, которое принимает ${OWNER_NAME}, выполни bb thread update --self --visibility visible перед вопросом.`,

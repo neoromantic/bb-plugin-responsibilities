@@ -46,7 +46,7 @@ export function ownership(
 ) {
   const entry = ledger[thread.id];
   if (!entry)
-    return "его не запускал mgr dispatch: это чей-то разговор или чужая работа, закрывает тот, кто его начал";
+    return "у него нет записи mgr dispatch, mgr close его не закрывает: запустил его сам через bb thread spawn — после приёмки bb thread archive; начал человек или другой тред — закрывает он";
   const node = entry.key ? cards.find((card) => card.key === entry.key)?.thread : undefined;
   if (caller !== entry.by && (!node || caller !== node))
     return `его запустил ${entry.by}${entry.key ? ` для узла ${entry.key}` : ""}: закрывает тот, кто запустил`;

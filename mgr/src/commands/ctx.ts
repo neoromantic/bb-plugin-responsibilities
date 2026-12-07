@@ -169,15 +169,22 @@ function briefing(card: Card, cards: Card[], executors: Executor[] | Error) {
 
   if (executors instanceof Error)
     out.push("", `## Дочерние треды: не удалось узнать (${clip(executors.message, 80)})`);
-  else if (executors.length)
+  else if (executors.length) {
+    const ledger = dispatched();
     out.push(
       "",
       `## Дочерние треды, открыты: ${executors.length}`,
       ...executors.slice(0, SHOWN.executors).map((thread) => {
-        const why = ownership(thread, card.thread, cards);
-        return `- ${thread.id} ${thread.status} — ${clip(thread.title ?? "", 50)} · ${why ? `не закрывать: ${clip(why, 90)}` : `если принял итог всей задачи — ${MGR} close ${thread.id}`}`;
+        const why = ownership(thread, card.thread, cards, ledger);
+        const next = !ledger[thread.id]
+          ? `без записи mgr dispatch: запустил сам — после приёмки bb thread archive ${thread.id}; иначе закрывает тот, кто начал`
+          : why
+            ? `не закрывать: ${clip(why, 90)}`
+            : `если принял итог всей задачи — ${MGR} close ${thread.id}`;
+        return `- ${thread.id} ${thread.status} — ${clip(thread.title ?? "", 50)} · ${next}`;
       }),
     );
+  }
   out.push("", value ? readFront(roleFile("value")!).body.trim() : readFront(RULES).body.trim());
   return out.join("\n");
 }
@@ -203,7 +210,7 @@ export async function run(argv: string[]) {
             .join("\n\n"),
           CARD,
         ),
-        `Закончил или упёрся — заверши ход вердиктом в 2–4 строки и путём к результату: тот, кто тебя запустил, получит его сам.\nВопрос, который решает ${OWNER_NAME}, — в своём треде, с вариантом по умолчанию.\nДеньги, сообщения людям, публичное и необратимое — только когда это разрешил ${OWNER_NAME}.`,
+        `Закончил или упёрся — отчитайся так, как сказано в твоём брифе: вердикт в 2–4 строки и путь к результату.\nВопрос, который решает ${OWNER_NAME}, — в своём треде, с вариантом по умолчанию.\nДеньги, сообщения людям, публичное и необратимое — только когда это разрешил ${OWNER_NAME}.`,
       ].join("\n\n"),
     );
     return;
