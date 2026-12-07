@@ -788,7 +788,9 @@ def review_text(rows):
         where = ", ".join(row["sources"]) or "общие источники"
         limit = f" · только {', '.join(row['objects'])}" if row["objects"] else ""
         lines.append(f"{row['name']} · {TIER_WORDS[row['tier']]} · {where}{limit}")
-        counts = [f"проверено {row['judged']}", f"совпало {row['matched']}"]
+        spread = row["judgedObjects"] > 1
+        counts = [f"проверено {row['judged']}" + (f" (объектов: {row['judgedObjects']})" if spread else ""),
+                  f"совпало {row['matched']}" + (f" (объектов: {row['matchedObjects']})" if spread else "")]
         counts += [f"{word} {row[key]}" for key, word in (("acked", "подтверждено"), ("noise", "шум"),
                                                            ("waiting", "ждут"), ("expired", "закрыто непрочитанными"))
                    if row[key]]

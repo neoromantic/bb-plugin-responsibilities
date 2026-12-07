@@ -506,7 +506,7 @@ class Routing(unittest.TestCase):
             watch.review(self.db, monday + watch.WEEK - 60)
         [claim] = sent
         self.assertEqual(claim["thread"], "thr_a")
-        self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12, совпало 3, ждут 3", claim["review"])
+        self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
         self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес ими (--object 1)",
                       claim["review"])
         self.assertNotIn("Секрет", claim["review"])
