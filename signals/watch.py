@@ -245,7 +245,8 @@ def adapter(src):
         return [sys.executable, "-B", str(HERE / "files" / "files.py"), "page", argv[1]]
     if argv[0] in BUNDLED:
         return [sys.executable, "-B", str(HERE / argv[0]), *argv[1:]]
-    return argv
+    # A command that supplies an environment, such as a login shell, may name a built-in adapter too.
+    return [str(HERE / arg) if arg in BUNDLED else arg for arg in argv]
 
 
 def snapshot(db, src, at):

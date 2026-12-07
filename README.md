@@ -16,10 +16,10 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.8.0 release:
+For the published 0.9.0 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.8.0 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.9.0 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.

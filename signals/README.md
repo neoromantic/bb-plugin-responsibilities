@@ -131,7 +131,10 @@ Register a command with arguments, without a shell:
 `mgr watch source …`). `COMMAND` is either the name of a built-in adapter below, which runs from the
 installed runtime with the runtime's Python, or the absolute path of your own executable, which runs as
 given. A source keeps the command as registered, so a built-in adapter's name keeps working after a
-plugin update moves the runtime; the path of a file inside the installed plugin does not.
+plugin update moves the runtime; the path of a file inside the installed plugin does not. A command of
+your own that supplies an environment, such as `/bin/zsh -c 'exec "$@"' NAME python3 -B
+project_sources/linear.py …` or `op run -- …`, may name a built-in adapter the same way: the name is
+replaced by its path in the current install.
 The command reads one JSON object from stdin (`cursor`, initially `null`; `now` in Unix seconds;
 `limit`) and prints `{cursor, events, more?, remoteRead?}`. Each event has a stable string `id`,
 `time` in seconds, `text`, an optional `ref` and an optional `object`: what the item belongs to, such

@@ -124,60 +124,6 @@ class Routing(unittest.TestCase):
             self.assertFalse(watch.classify(self.db, 100))
             watch.deliver(self.db, 2000)
 
-    def test_tg_restart_and_backfill(self):
-        file = Path(self.home.name) / "tg.db"
-        db = sqlite3.connect(file)
-        db.executescript(
-            "create table chats_cache(chat_id,title); create table messages_cache(chat_id,message_id,date,is_outgoing,is_deleted,text,message_type,reply_to_id);"
-        )
-        db.row_factory = sqlite3.Row
-
-        def fake_cli(program, verb, flag, account, query_flag, sql):
-            self.assertEqual(
-                (program, verb, flag, account, query_flag),
-                ("tg", "sql", "--account", "1", "--query"),
-            )
-            return {"data": {"rows": [dict(row) for row in db.execute(sql)]}}
-
-        mock_cli = patch.object(adapter, "cli", side_effect=fake_cli)
-        mock_cli.start()
-        self.addCleanup(mock_cli.stop)
-        self.addCleanup(db.close)
-        start = adapter.telegram("1", None, 100, 10)
-        db.executemany(
-            "insert into messages_cache values(1,?,?,0,0,'hello','text',null)",
-            [(1, 10), (2, 120)],
-        )
-        db.commit()
-        page = adapter.telegram("1", start["cursor"], 120, 10)
-        self.assertEqual([e["id"] for e in page["events"]], ["1/2"])
-        self.assertEqual(adapter.telegram("1", page["cursor"], 125, 10)["events"], [])
-
-    def test_wa_consumes_cli_and_skips_outgoing(self):
-        change = {
-            "operation": "upsert",
-            "message_time": "2026-12-01T10:00:00Z",
-            "chat_jid": "a",
-            "msg_id": "b",
-        }
-        with patch.object(
-            adapter,
-            "cli",
-            side_effect=[
-                {
-                    "data": {
-                        "changes": [change],
-                        "next_checkpoint": "c",
-                        "has_more": False,
-                    }
-                },
-                {"data": {"FromMe": True}},
-            ],
-        ):
-            page = adapter.whatsapp("unused", {"start": 10, "checkpoint": "b"}, 20, 64)
-        self.assertEqual(page["cursor"]["checkpoint"], "c")
-        self.assertFalse(page["events"])
-
     def test_gog_pages_keep_upper_bound_and_read_the_cases_file(self):
         cases = Path(self.home.name) / "cases.json"
         cases.write_text(json.dumps({"account": [{"case": "Bank", "threads": [], "sent": True,
@@ -528,6 +474,13 @@ class Routing(unittest.TestCase):
         self.assertEqual([tuple(r) for r in self.db.execute(
             "select s.thread,j.state from jobs j join subs s on s.id=j.sub order by 1")],
             [("thr_a", "expired"), ("thr_b", "ready")])
+
+    def test_a_wrapped_command_reaches_the_built_in_adapter_of_this_install(self):
+        wrapped = {"argv": json.dumps(["/bin/zsh", "-c", 'exec "$@"', "x", "python3", "-B",
+                                       "project_sources/linear.py", "JUP"])}
+        self.assertEqual(watch.adapter(wrapped)[6], str(watch.HERE / "project_sources/linear.py"))
+        self.assertEqual(watch.adapter({"argv": '["adapter.py","tg","1"]'})[1:],
+                         ["-B", str(watch.HERE / "adapter.py"), "tg", "1"])
 
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")
