@@ -117,6 +117,7 @@ class Routing(unittest.TestCase):
         self.subscribe("thr_a", "digest")
         self.page["events"] = []
         self.ingest()
+        (Path(self.home.name) / "registry.json").write_text("unreadable")
         with (
             patch.object(watch, "call", side_effect=AssertionError),
             patch.object(watch, "ask_jev", side_effect=AssertionError),
@@ -347,10 +348,11 @@ class Routing(unittest.TestCase):
             self.db.executemany("insert into events(id,source,native,ts,brief,ref) values(?,?,?,?,?,?)",
                                 [(1, "tg", "42/7", day - 3600, "new", "42/7"),
                                  (2, "linear", "c9/t", day - 90000, "old", "https://issue/1")])
-            self.db.executemany("insert into jobs values(?,1,'review',1)", [(1,), (2,)])
+            self.db.executemany("insert into jobs(event,sub,state,changed) values(?,1,'review',1)", [(1,), (2,)])
             for undo in ("drop index event_object", "alter table events drop column object",
                          "alter table events drop column own", "alter table subs drop column objects",
-                         "alter table sub_versions drop column objects", "drop table reviews"):
+                         "alter table sub_versions drop column objects", "drop table reviews",
+                         "alter table jobs drop column score", "drop table verdicts"):
                 self.db.execute(undo)
             self.db.execute("pragma user_version=5")
         with closing(watch.connect()) as db:
@@ -419,9 +421,15 @@ class Routing(unittest.TestCase):
         self.ingest()
         with self.db:
             self.db.execute("update jobs set changed=?", (watch.now(),))
+        said = StringIO()
         for action, ids in (("ack", ["1"]), ("noise", ["2"]), ("noise", ["1"])):
-            with patch.object(sys, "argv", ["watch", action, "--thread", "thr_a", *ids]):
+            with patch.object(sys, "argv", ["watch", action, "--thread", "thr_a", *ids]), redirect_stdout(said):
                 watch.main()
+        # Marking noise answers with the way to tune the interest at once.
+        self.assertIn("Отмечено шумом у подписки topic: 2.", said.getvalue())
+        self.assertIn('bb signals update topic --if-revision 1 --scope', said.getvalue())
+        self.assertEqual([tuple(r) for r in self.db.execute("select event,kind,score from verdicts order by event")],
+                         [(1, "noise", None), (2, "noise", None)])
         [row] = watch.report(self.db, "thr_a")
         self.assertEqual({k: row[k] for k in ("judged", "matched", "acked", "noise", "waiting")},
                          {"judged": 3, "matched": 3, "acked": 0, "noise": 2, "waiting": 1})
@@ -443,7 +451,7 @@ class Routing(unittest.TestCase):
                                                '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
 
         monday = watch.week_slot(watch.now())
-        with patch.object(watch, "recipients", return_value=({"thr_a": {}}, set())), \
+        with patch.object(watch, "recipients", return_value={"thr_a": {}}), \
                 patch.object(watch.subprocess, "run", side_effect=dispatch):
             watch.review(self.db, monday - 60)
             self.assertEqual(sent, [])
@@ -453,8 +461,11 @@ class Routing(unittest.TestCase):
         [claim] = sent
         self.assertEqual(claim["thread"], "thr_a")
         self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
-        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес ими (--object 1)",
+        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес: --object 1",
                       claim["review"])
+        # An item of a repository suggests the repository, so its next item still arrives; a bare link suggests nothing.
+        self.assertEqual([watch.limit_for(o) for o in ("-1001", "acme/tool/12", "https://example.org/pull/12")],
+                         ["-1001", "'acme/tool/*'", None])
         self.assertNotIn("Секрет", claim["review"])
         self.assertEqual(time.localtime(monday)[3:5] + (time.localtime(monday).tm_wday,), (10, 0, 0))
 
@@ -468,7 +479,7 @@ class Routing(unittest.TestCase):
             self.db.execute("update jobs set changed=?", (watch.now() - watch.UNREAD - 5,))
             self.db.execute("update sources set due=?", (watch.now() + 999,))
         waiting = {"thr_a": {}, "thr_b": {"hasPendingInteraction": True}}
-        with patch.object(watch, "recipients", return_value=(waiting, set())), \
+        with patch.object(watch, "recipients", return_value=waiting), \
                 patch.object(watch, "call", return_value=[{"id": "thr_a"}, {"id": "thr_b"}]):
             watch.collect(self.db, watch.now(), time.monotonic(), time.monotonic() + 200)
         self.assertEqual([tuple(r) for r in self.db.execute(
@@ -481,6 +492,92 @@ class Routing(unittest.TestCase):
         self.assertEqual(watch.adapter(wrapped)[6], str(watch.HERE / "project_sources/linear.py"))
         self.assertEqual(watch.adapter({"argv": '["adapter.py","tg","1"]'})[1:],
                          ["-B", str(watch.HERE / "adapter.py"), "tg", "1"])
+
+    def test_a_sleeping_owner_waits_without_bb_calls(self):
+        registry = Path(self.home.name) / "registry.json"
+        registry.write_text(json.dumps({"managers": [{"key": "home", "level": "спит", "threadId": "thr_a"}]}))
+        self.subscribe("thr_a", "immediate", 1)
+        self.ingest()
+        with patch.object(watch, "call", side_effect=AssertionError):
+            watch.deliver(self.db, 2000)
+        self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "ready")
+        registry.write_text(json.dumps({"managers": [{"key": "home", "level": "сам", "threadId": "thr_a"}]}))
+        with (
+            patch.object(watch, "call", return_value=[{"id": "thr_a"}]),
+            patch.object(watch, "deliver_thread") as sent,
+        ):
+            watch.deliver(self.db, 2001)
+        self.assertEqual(sent.call_args.args[2], "thr_a")
+
+    def test_a_later_version_is_asked_again_only_where_it_missed_and_never_wakes_twice(self):
+        for thread in ("thr_missed", "thr_got", "thr_two"):
+            self.subscribe(thread, "immediate")
+        with self.db:
+            self.db.execute(
+                "insert into subs(thread,name,scope,sources,tier,exact,since) values('thr_two','second','s','[]','immediate',0,50)")
+        album = {"id": "c/album/7", "object": "c", "text": "Flats\n[album: 2 photos]", "time": 100, "replace": True}
+        self.page["events"] = [album]
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set state='miss'")
+            self.db.execute("""update jobs set state='delivered' where sub in
+                               (select id from subs where thread='thr_got' or name='second')""")
+            self.db.executemany("insert into wake_receipts values(?,1)", [("thr_got",), ("thr_two",)])
+        states = lambda: [tuple(r) for r in self.db.execute(
+            "select s.thread,s.name,j.state from jobs j join subs s on s.id=j.sub order by s.id")]
+        self.ingest()
+        self.assertEqual({state for _, _, state in states()}, {"miss", "delivered"})
+        self.page = {"cursor": 18, "events": [{**album, "text": "Flats\nBy the pier\n[album: 2 photos]", "ref": "c/5"}]}
+        self.ingest()
+        self.assertEqual(states(), [("thr_missed", "topic", "new"), ("thr_got", "topic", "delivered"),
+                                    ("thr_two", "topic", "miss"), ("thr_two", "second", "delivered")])
+        self.assertEqual(tuple(self.db.execute("select brief,ref from events").fetchone()),
+                         ("Flats\nBy the pier\n[album: 2 photos]", "c/5"))
+        self.assertEqual(self.db.execute("select count(*) from wake_receipts").fetchone()[0], 2)
+        with self.db:
+            self.db.execute("update jobs set state='miss' where state='new'")
+        self.ingest()
+        self.assertEqual(states()[0], ("thr_missed", "topic", "miss"))
+        # An item without the mark stays as it first came.
+        self.page = {"cursor": 19, "events": [{"id": "c/album/7", "object": "c", "text": "other", "time": 100}]}
+        self.ingest()
+        self.assertEqual(self.db.execute("select brief from events").fetchone()[0], "Flats\nBy the pier\n[album: 2 photos]")
+
+    def test_a_threads_verdicts_raise_the_bar_of_its_interest_only_when_that_separates(self):
+        self.subscribe("thr_a", "pull")
+        sub = self.db.execute("select id from subs").fetchone()[0]
+
+        def verdicts(noise, acked):
+            with self.db:
+                self.db.execute("delete from verdicts")
+                self.db.executemany("insert into verdicts values(?,?,?,?,?)",
+                                    [(sub, n, kind, score, watch.now())
+                                     for n, (kind, score) in enumerate([("noise", s) for s in noise] + [("ack", s) for s in acked])])
+
+        wanted = [0.9, 0.95, 0.88, 0.92, 0.91, 0.97, 0.9, 0.93, 0.89, 0.96]
+        verdicts([0.62, 0.64, 0.66, 0.7], wanted)
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # four marks are not yet a pattern
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted[:9])
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # nine acked items do not yet show what is wanted
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted)
+        self.assertEqual(watch.bar(self.db, sub), 0.75)
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.96], wanted)
+        self.assertEqual(watch.bar(self.db, sub), 0.75)  # one loud miss in five is tolerated
+        verdicts([0.95, 0.96, 0.97, 0.94, 0.93], wanted)
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # noise scored as high as the wanted: no bar helps
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], [0.61, 0.6, *wanted[2:]])
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # a higher bar would lose two of ten wanted
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted)
+        self.page["events"] = [{"id": "a", "text": "x", "time": 100}, {"id": "b", "text": "y", "time": 100}]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.7}, "q1": {"noul": 0.8}}):
+            watch.classify(self.db, 200)
+        self.assertEqual([tuple(r) for r in self.db.execute("select event,state,score from jobs order by event")],
+                         [(1, "miss", 0.7), (2, "ready", 0.8)])
+        self.assertEqual(watch.report(self.db, "thr_a")[0]["bar"], 0.75)
+        with patch.object(sys, "argv", ["watch", "ack", "--thread", "thr_a", "2"]):
+            watch.main()
+        self.assertEqual(tuple(self.db.execute("select kind,score from verdicts where event=2").fetchone()), ("ack", 0.8))
 
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")

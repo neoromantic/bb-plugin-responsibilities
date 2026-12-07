@@ -24,7 +24,7 @@ class Telegram(unittest.TestCase):
         self.db.executescript(
             """create table chats_cache(chat_id text primary key,title,type,raw_json default '{}');
             create table messages_cache(chat_id integer,message_id,date,is_outgoing,is_deleted,text,message_type,
-              reply_to_id,raw_json,created_at);
+              reply_to_id,raw_json,created_at,is_edited default 0,updated_at default 0);
             create table group_participation(chat_id integer primary key,last_own_date,initialized_at);"""
         )
 
@@ -54,8 +54,17 @@ class Telegram(unittest.TestCase):
                 mentioned=False, album=None, cached=0):
         raw = {"mentioned": mentioned, **({"groupedId": album} if album else {})}
         self.db.execute(
-            "insert into messages_cache values(?,?,?,?,?,?,?,?,?,?)",
+            """insert into messages_cache(chat_id,message_id,date,is_outgoing,is_deleted,text,message_type,
+               reply_to_id,raw_json,created_at) values(?,?,?,?,?,?,?,?,?,?)""",
             (chat, message, date, out, deleted, text, kind, reply, json.dumps(raw), cached * 1000),
+        )
+        self.db.commit()
+
+    def edit(self, chat, message, text, at):
+        """An edit changes the cached row in place: same row position, new text and update time."""
+        self.db.execute(
+            "update messages_cache set text=?,is_edited=1,updated_at=? where chat_id=? and message_id=?",
+            (text, at * 1000, chat, message),
         )
         self.db.commit()
 
@@ -224,9 +233,9 @@ class Telegram(unittest.TestCase):
             [
                 # The caption sits on a later message of the album; the link leads to it.
                 {"id": "-1001/album/77", "ref": "-1001/6", "object": "-1001", "time": 120,
-                 "text": "Flats\nTwo rooms by the pier\n[album: 2 photos, 1 video]"},
+                 "text": "Flats\nTwo rooms by the pier\n[album: 2 photos, 1 video]", "replace": True},
                 {"id": "-1001/album/78", "ref": "-1001/8", "object": "-1001", "time": 120,
-                 "text": "Flats\n[album: 2 photos]"},
+                 "text": "Flats\n[album: 2 photos]", "replace": True},
             ],
         )
         self.assertEqual(page["cursor"]["pos"], 5)
@@ -282,6 +291,48 @@ class Telegram(unittest.TestCase):
         self.assertEqual(self.ids(late["cursor"], at=2000), [])
         # Read again from the first stored cursor after everything settled: still one album.
         self.assertEqual(self.ids(early["cursor"], at=2000), ["-1001/8", "-1001/album/77"])
+
+    def test_a_caption_cached_after_the_album_was_emitted_brings_it_again(self):
+        cursor = self.start(at=1000)
+        self.chat(-1001, "Flats")
+        self.message(-1001, 5, date=1001, text=None, kind="photo", album="77", cached=1001)
+        self.message(-1001, 6, date=1001, text=None, kind="photo", album="77", cached=1001)
+        first = adapter.telegram("1", cursor, 1100, 64)
+        self.assertEqual([(e["id"], e["text"]) for e in first["events"]],
+                         [("-1001/album/77", "Flats\n[album: 2 photos]")])
+        self.message(-1001, 7, date=1002, text="By the pier", kind="photo", album="77", cached=1200)
+        late = adapter.telegram("1", first["cursor"], 1300, 64)
+        self.assertEqual(
+            [(e["id"], e["ref"], e["text"], e["replace"]) for e in late["events"]],
+            [("-1001/album/77", "-1001/7", "Flats\nBy the pier\n[album: 3 photos]", True)],
+        )
+        # A repeated page and a restart give the same item; the collector takes the same text as nothing new.
+        self.assertEqual(adapter.telegram("1", first["cursor"], 1300, 64), late)
+        self.assertEqual(adapter.telegram("1", late["cursor"], 1400, 64)["events"], [])
+
+    def test_a_caption_written_by_an_edit_is_found_behind_the_cursor(self):
+        cursor = self.start(at=1000)
+        self.chat(-1001, "Flats")
+        self.message(-1001, 4, date=1001, text="plain", cached=1001)
+        self.message(-1001, 5, date=1001, text=None, kind="photo", album="77", cached=1001)
+        self.message(-1001, 6, date=1001, text=None, kind="photo", album="77", cached=1001)
+        first = adapter.telegram("1", cursor, 1100, 64)
+        self.assertEqual([e["id"] for e in first["events"]], ["-1001/4", "-1001/album/77"])
+        # The edits keep their rows: nothing new lies after the cursor.
+        self.edit(-1001, 5, "By the pier", at=1200)
+        self.edit(-1001, 4, "plain, edited", at=1200)
+        late = adapter.telegram("1", first["cursor"], 1300, 64)
+        self.assertEqual(
+            [(e["id"], e["ref"], e["text"], e["replace"]) for e in late["events"]],
+            [("-1001/album/77", "-1001/5", "Flats\nBy the pier\n[album: 2 photos]", True)],
+        )
+        self.assertEqual(late["cursor"]["pos"], first["cursor"]["pos"])
+        # The next read has moved past the edit; a restart from the earlier cursor finds it once more.
+        self.assertEqual(adapter.telegram("1", late["cursor"], 1400, 64)["events"], [])
+        self.assertEqual(adapter.telegram("1", first["cursor"], 1300, 64), late)
+        # An album the collector no longer keeps is not brought back by an edit.
+        self.edit(-1001, 6, "Still free", at=1001 + adapter.KEPT + 50)
+        self.assertEqual(adapter.telegram("1", late["cursor"], 1001 + adapter.KEPT + 60, 64)["events"], [])
 
     def test_album_follows_the_filter_as_a_whole(self):
         cursor = self.start()
