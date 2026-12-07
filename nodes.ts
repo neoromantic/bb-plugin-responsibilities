@@ -34,8 +34,8 @@ export const LEVELS: Record<Level, { duty: string; value: string }> = {
 const DAY = 86_400_000;
 const startOfDay = (time: number) => new Date(time).setHours(0, 0, 0, 0);
 /** Whole local days from `at` to `now`: 0 today, 1 yesterday. */
-export const daysAgo = (at: string, now: number) =>
-  Math.round((startOfDay(now) - startOfDay(Date.parse(at))) / DAY);
+export const daysAgo = (at: string | number, now: number) =>
+  Math.round((startOfDay(now) - startOfDay(new Date(at).getTime())) / DAY);
 /** "09:12" today, "вчера", "5 дн": how long ago, short. */
 export function ago(at: string, now: number) {
   const d = daysAgo(at, now);
@@ -155,11 +155,19 @@ export class Index {
 
 export type Ui = {
   lens: "values" | "duties";
+  /** «Ответственности»: the tree, or every node once by its thread's activity or by its card's last change. */
+  order: "tree" | "activity" | "changed";
   query: string;
   important: boolean;
   flipped: ReadonlySet<string>;
 };
-export const UI: Ui = { lens: "values", query: "", important: false, flipped: new Set() };
+export const UI: Ui = {
+  lens: "values",
+  order: "tree",
+  query: "",
+  important: false,
+  flipped: new Set(),
+};
 
 export type ValueRow = {
   id: string;
@@ -248,10 +256,9 @@ export type DutyRow = {
   sproutInside: boolean;
 };
 
-/** «Ответственности»: the tree of nodes. */
-export function dutyRows(ix: Index, ui: Ui, selected: string | null) {
+/** «Ответственности»: the tree of nodes. A branch is open when the root or flipped; a search or the filter opens every match. */
+export function dutyRows(ix: Index, ui: Ui) {
   const query = ui.query.trim().toLowerCase();
-  const reveal = new Set(ix.trail(selected ?? "").map((node) => node.key));
   type Item = { node: Node; kids: Item[] };
   const item: (node: Node) => Item = (node) => ({ node, kids: ix.duties(node.key).map(item) });
   const all: (it: Item) => Item[] = (it) => it.kids.flatMap((kid) => [kid, ...all(kid)]);
@@ -263,7 +270,7 @@ export function dutyRows(ix: Index, ui: Ui, selected: string | null) {
       : null;
   const walk: (it: Item, depth: number, path: string) => DutyRow[] = (it, depth, path) => {
     const id = `${path}/${it.node.key}`;
-    const opened = (depth === 0 || reveal.has(it.node.key)) !== ui.flipped.has(id);
+    const opened = (depth === 0) !== ui.flipped.has(id);
     const sub = keep || opened ? it.kids.flatMap((kid) => walk(kid, depth + 1, id)) : [];
     if (keep && !keep(it) && !sub.length) return [];
     const open = sub.length > 0;
@@ -283,6 +290,20 @@ export function dutyRows(ix: Index, ui: Ui, selected: string | null) {
     ];
   };
   return ix.duties(null).flatMap((node) => walk(item(node), 0, "r"));
+}
+
+/** `flipped` with every branch above the node open, so its row shows in the tree; the same set when it already does. */
+export function unfolded(ix: Index, flipped: ReadonlySet<string>, key: string) {
+  const next = new Set(flipped);
+  let id = "r";
+  let same = true;
+  ix.trail(key).forEach((parent, depth) => {
+    id += `/${parent.key}`;
+    if ((depth === 0) !== next.has(id)) return;
+    next[depth === 0 ? "delete" : "add"](id);
+    same = false;
+  });
+  return same ? flipped : next;
 }
 
 /** A thread where BB holds a question or an approval open. */

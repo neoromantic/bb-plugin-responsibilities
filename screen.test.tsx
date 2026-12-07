@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { exportSchema, type Board } from "./board";
-import { UI, type Request, type Ui } from "./nodes";
+import type { Threads } from "./duties";
+import { Index, UI, unfolded, type Request, type Ui } from "./nodes";
 import { ThreadSubscriptions } from "./monitoring";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
 
@@ -17,6 +18,13 @@ const board: Board = {
   collector: true,
 };
 const NOW = Date.parse("2026-11-13T08:00:00.000Z");
+const shown = (key: string, order: Ui["order"] = "tree") =>
+  ({
+    ...UI,
+    lens: "duties",
+    order,
+    flipped: unfolded(new Index(board, NOW), UI.flipped, key),
+  }) satisfies Ui;
 const nothing = async () => null;
 const actions: Actions = {
   go() {},
@@ -77,13 +85,23 @@ function render(
     ui = UI,
     data = board,
     requests = [],
-  }: { theme?: string; ui?: Ui; data?: Board; requests?: Request[] } = {},
+    threads = { status: "loading" },
+    now = NOW,
+  }: {
+    theme?: string;
+    ui?: Ui;
+    data?: Board;
+    requests?: Request[];
+    threads?: Threads;
+    now?: number;
+  } = {},
 ) {
   const side = renderToStaticMarkup(
     <Sidebar
       board={data}
       requests={requests}
-      now={NOW}
+      threads={threads}
+      now={now}
       ui={ui}
       setUi={() => {}}
       subPath={subPath}
@@ -94,7 +112,8 @@ function render(
     <Page
       board={data}
       requests={requests}
-      now={NOW}
+      threads={threads}
+      now={now}
       subPath={subPath}
       actions={actions}
       chat={chat}
@@ -130,13 +149,96 @@ test("the left panel: «Нужен ты» with its count, the journal of today, 
   expect(side).toContain("Жизнь целиком");
   expect(side).toContain('<span class="cnt soft">1 открыт</span>');
   expect(side).toContain('<div class="grp">Ограничения<span>2</span></div>');
-  const duties = render("duties", "n/parents", { ui: { ...UI, lens: "duties" } }).side;
+  const duties = render("duties", "n/parents", { ui: shown("parents") }).side;
   expect(duties).toContain('placeholder="Найти узел"');
-  expect(duties.match(/class="row[^"]*sel"/g)).toHaveLength(1);
+  expect(duties.match(/class="dl-row[^"]*sel"/g)).toHaveLength(1);
   expect(duties).toContain("Родители");
   expect(render("values-empty", "", { ui: { ...UI, query: "нет такого" } }).side).toContain(
     "Ничего не нашлось.",
   );
+});
+
+test("«Ответственности»: the tree with each thread's last moment, and every node once by activity or by its card's change", () => {
+  const now = new Date(2026, 11, 7, 5, 51).getTime();
+  const at = (day: number, hour: number, minute: number) =>
+    new Date(2026, 11, day, hour, minute).getTime();
+  const idle = {
+    parentThreadId: "thr_life",
+    status: "idle",
+    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
+    hasPendingInteraction: false,
+    queuedWork: "none",
+    isUnread: false,
+    lastReadAt: null,
+    latestAttentionAt: at(1, 9, 0),
+    indicator: "none",
+    createdAt: at(1, 9, 0),
+  } as const;
+  const threads = {
+    status: "ready",
+    byId: new Map([
+      ["thr_parents", { ...idle, id: "thr_parents" }],
+      ["thr_flat", { ...idle, id: "thr_flat", status: "error", latestAttentionAt: at(6, 23, 58) }],
+      ["thr_body", { ...idle, id: "thr_body", status: "active", hasPendingInteraction: true }],
+    ]),
+    attention: new Map([
+      [
+        "thr_parents",
+        {
+          threadId: "thr_parents",
+          resultAt: at(7, 4, 12),
+          quietAttentionAt: null,
+          seenAt: null,
+          recentHiddenAt: null,
+        },
+      ],
+    ]),
+  } satisfies Threads;
+  const duties = (order: Ui["order"], changes: Partial<Parameters<typeof render>[2]> = {}) =>
+    render(`duties-${order}`, "", {
+      ui: { ...UI, lens: "duties", order },
+      threads,
+      now,
+      ...changes,
+    });
+
+  for (const theme of ["", "dark"])
+    for (const order of ["tree", "activity", "changed"] as const)
+      render(`duties-${order}`, "n/parents", { theme, ui: shown("parents", order), threads, now });
+  const tree = duties("tree").side;
+  expect(tree).toContain('aria-pressed="true" title="Дерево ответственностей"');
+  expect(tree).not.toContain("Родители");
+  expect(tree).toContain('<span class="dl-ti">Дом</span><span class="dl-tw" role="button"');
+  expect(tree).toContain('<span class="dl-st">нет данных</span>');
+  const open = render("duties-open", "n/parents", { ui: shown("parents"), threads, now });
+  expect(open.side).toContain('style="--d:2"');
+  expect(open.side).toContain(
+    '<span class="dl-ti">Родители</span><span class="dl-mk"><span class="fxm" title="В фокусе">◎</span><span class="dl-th unread" title="не прочитано">•</span></span><span class="dl-st new">04:12</span>',
+  );
+  expect(open.side).toContain(
+    '<span class="dl-th failed" title="сбой">✕</span></span><span class="dl-st">вчера</span></span><span class="dl-st">23:58</span>',
+  );
+  expect(open.side).toContain('<span class="dl-th waiting" title="ждёт твоего ответа">?</span>');
+  expect(open.page).toContain(
+    "<h4>Активность</h4><p>Тред: последний ответ сегодня в 04:12, не прочитано</p><p>Карточка: время изменения неизвестно</p>",
+  );
+
+  const active = duties("activity").side;
+  expect(active.match(/class="grp">[^<]+/g)).toEqual([
+    'class="grp">Сегодня',
+    'class="grp">Вчера',
+    'class="grp">Без даты',
+  ]);
+  expect(active.match(/class="dl-row/g)).toHaveLength(10);
+  expect(active).toContain('<span class="dl-ti">Родители</span><span class="dl-br">Дом</span>');
+  expect(active).toContain('<span class="dl-st">нет треда</span>');
+  expect(duties("activity", { threads: { status: "loading" } }).side).toContain("Читаю треды…");
+  expect(duties("activity", { threads: { status: "error" } }).side).toContain(
+    "Не получилось прочитать треды BB",
+  );
+  const changed = duties("changed", { threads: { status: "error" } }).side;
+  expect(changed.match(/class="grp">[^<]+/g)).toEqual(['class="grp">Без даты']);
+  expect(changed.match(/class="dl-row/g)).toHaveLength(10);
 });
 
 test("«Нужен ты»: BB's open questions, the day's review and the due reviews; a first responsibility to create when there are no nodes", () => {
@@ -209,8 +311,7 @@ test("the journal: by day, with «Переиграть» for a principle and «�
 });
 
 test("a responsibility: its conversation with the bands over it, and its card", () => {
-  for (const theme of ["", "dark"])
-    render("duty", "n/parents", { theme, ui: { ...UI, lens: "duties" } });
+  for (const theme of ["", "dark"]) render("duty", "n/parents", { theme, ui: shown("parents") });
   const { page } = render("duty", "n/parents");
   expect(page).toContain('data-chat="thr_parents"');
   expect(page).toContain("Звонки, поездки и подарки родителям.");

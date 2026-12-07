@@ -29,3 +29,12 @@ Enable **Compact warm theme**, configure Release planning and Review the navigat
 - `nodes-values.png` shows **«Узлы» → Ценности → Жизнь целиком** after the first node was created from the screen, with three synthetic values, their assessments and two influences.
 
 Dark theme, 1440×900 CSS pixels at 2× scale; PNGs 2880×1800. No crop, resize or UI redraw.
+
+## Nodes, the list of responsibilities
+
+`nodes-duties.png` and `nodes-duties-activity.png` are unmodified screenshots of official BB 0.50.1 with Responsibilities from this change, installed from its source folder into an isolated disposable runtime with its own home and data folders, captured on 7 December 2026, a Monday. The nodes were created with the bundled `mgr`; their threads, the plugin's attention records and the times of the note files were written straight into that runtime's databases and files. All of it is synthetic. No provider credentials or real agent runs were used.
+
+- `nodes-duties.png` shows **«Узлы» → Ответственности → Дерево** with a node on the seventh level open and its card's **Активность**.
+- `nodes-duties-activity.png` shows **Активность** for the same data. The day was a Monday, so **На этой неделе** has no nodes.
+
+Dark theme, BB's default sidebar width, 1440×900 CSS pixels at 2× scale; PNGs 2880×1800. No crop, resize or UI redraw.
