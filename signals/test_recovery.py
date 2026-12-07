@@ -55,7 +55,7 @@ class Recovery(unittest.TestCase):
         def read(cmd, request, *args):
             if cmd[0] == "jev":
                 observed.append("model")
-                return {"q0": {"choice": "unrelated", "confidence": 1}}
+                return {"q0": {"noul": 0}}
             self.assertEqual(cmd, ["a"])
             observed.append(request["cursor"])
             self.wall += 9

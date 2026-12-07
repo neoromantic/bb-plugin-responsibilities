@@ -21,7 +21,7 @@ export function signalBoard() {
     const subscriptions = db
       .query<{ sources: string }, []>(
         `select s.thread, s.name, s.scope, s.tier, s.sources, s.revision, s.updated_at as updatedAt,
-          count(case when j.state in ('ready','review','sending') then 1 end) as pending
+          count(case when j.state in ('ready','sending') then 1 end) as pending
         from subs s left join jobs j on j.sub=s.id group by s.id order by s.thread,s.name`,
       )
       .all()

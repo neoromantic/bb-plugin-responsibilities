@@ -63,7 +63,7 @@ The page waits until the folder has been quiet for 90 seconds and then publishes
   rare matching file is found wherever it sits in the list. It keeps up to 8 files: the matching
   ones, closest first, then others spread over the batch. Jev gets the same files, limited by
   `jevContext`, in at most 1,800 characters per question: every chosen path, then excerpts in the
-  same order until the limit. One model call covers up to 12 questions of one folder.
+  same order until the limit. One model call covers up to 24 questions of one folder.
 - A folder busy for more than 10 minutes settles path by path, each after its own 90 quiet seconds.
 
 Change types come from the macOS flags and the stored revision of each file. A file seen before and

@@ -26,28 +26,38 @@ Environment:
 ## Jev command
 
 The tick runs `$JEV_CLI --compact raw` in `MGR_HOME/logs` with `JEV_TIMEOUT=5` in its environment and
-stops it after 7 seconds. One call carries up to 12 questions; file questions come from one folder
-and never share a call with other sources. The request is one JSON object on stdin:
+stops it after 7 seconds. One call carries up to 24 questions, one per item and interest; file
+questions come from one folder and never share a call with other sources. Items of one object (a
+chat, an issue, a page) are judged together: the request shows them side by side with up to six
+items the same object brought in the six hours before. The request is one JSON object on stdin:
 
 ```json
 {
-  "state": { "events": { "41.7": { "source": "files:reports", "text": "Папка: …" } } },
+  "state": {
+    "conversations": {
+      "c0": {
+        "source": "tg:1",
+        "earlier": ["Чат дома\nКто дома завтра утром?"],
+        "messages": { "41": "Чат дома\nВ 10 отключат воду", "42": "Чат дома\n[photo]" }
+      }
+    }
+  },
   "questions": {
     "q0": {
-      "type": "choice",
+      "type": "noul",
       "instructions": {
-        "question": "Does event 41.7 concern this listener's interest? …",
+        "question": "Does message 41 in `conversations.c0.messages` belong to this listener's interest? …",
         "interest": "…"
       },
-      "criteria": { "relevant": "…", "unrelated": "…", "uncertain": "…" }
+      "criteria": { "true": { "what": "…" }, "false": { "what": "…" } }
     }
   }
 }
 ```
 
 The command prints one JSON object on stdout with an answer for every question:
-`{"answers": {"q0": {"choice": "relevant", "confidence": 0.91}}}`. `relevant` makes the job a match,
-`uncertain` (or any choice below confidence 0.65) a match to review, `unrelated` drops it. No
+`{"answers": {"q0": {"noul": 0.91}}}`. At 0.6 or above the item is a match; below it is dropped.
+There is no third state. No
 answers, an `error` field, invalid JSON or a timeout leave the jobs waiting for a later tick. Each
 call adds one line to `MGR_HOME/logs/jev.jsonl` with the time, question keys, duration and answers or
 error; event text is not logged.
@@ -74,10 +84,13 @@ subscription's interest, never another interest's evidence.
 
 ## Delivery
 
-For each due thread the tick claims up to 10 events in SQLite (`sending`), stores a one-use ticket
-(SHA-256, 60 seconds) and runs `bb signals dispatch TICKET`. The plugin redeems the ticket through
-`watch.py redeem`, which returns `{thread, signals: [{id, source, ref, quote, interests}]}` from the
-claimed rows only, and sends one message from its hidden «Сигналы» sender thread with
+For each due thread the tick claims up to 30 matched items (about 12,000 characters) in SQLite
+(`sending`), stores a one-use ticket (SHA-256, 60 seconds) and runs `bb signals dispatch TICKET`.
+The plugin redeems the ticket through `watch.py redeem`, which returns
+`{thread, signals: [{ids, source, ref, quote, time, interests}]}` from the claimed rows only: one
+signal per object, with the matched items of that chat, issue or page in order and their shared
+title said once. The plugin sends one message from its hidden «Сигналы» sender thread, ending with
+the ready `bb signals ack …` command for every ID in it, with
 `queue-if-active`. The reply must carry the plugin and sender IDs plus the BB message sequence (`sent`)
 or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 
@@ -99,7 +112,9 @@ given. A source keeps the command as registered, so a built-in adapter's name ke
 plugin update moves the runtime; the path of a file inside the installed plugin does not.
 The command reads one JSON object from stdin (`cursor`, initially `null`; `now` in Unix seconds;
 `limit`) and prints `{cursor, events, more?, remoteRead?}`. Each event has a stable string `id`,
-`time` in seconds, `text` and an optional `ref`. With `cursor: null` it records a starting position
+`time` in seconds, `text`, an optional `ref` and an optional `object`: what the item belongs to, such
+as a chat or an issue (`ref` when absent). A source reports only what others did, never the owner's
+or an agent's own actions; that is what keeps a wake from causing the next one. With `cursor: null` it records a starting position
 and returns no events. Re-registering the same command keeps the cursor; a different command needs a
 new name. Names of removed sources stay retired. File sources come from the Files settings only.
 
@@ -139,7 +154,8 @@ diagnostics.
 `MGR_HOME/state/signals/events.sqlite` (WAL) holds subscriptions and their revisions, sources and
 cursors, events, jobs, tickets, receipts and metrics. Schema version 5 adds file batch items, the tick
 record and pull-only status for every folder source; earlier versions migrate in place on first use
-without touching cursors, due times or receipts. `archive_registry.py` retires named sources and
+without touching cursors, due times or receipts. Version 6 records the object of every event and ends
+the uncertain state: such matches of the last day are judged again, older ones are closed. `archive_registry.py` retires named sources and
 subscriptions under `runner.lock` and keeps their configuration, routes and receipts.
 
 ## Tests
