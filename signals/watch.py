@@ -840,12 +840,12 @@ def report(db, thread, examples=True, days=7):
     return rows
 
 
-def limit_for(obj):
-    """What to name in --object after matches from this object: a chat itself, the container of an item
-    such as owner/repo/12, so the next item of that repository still arrives; nothing for a bare link."""
-    if "://" in obj:
+def container_of(obj):
+    """The limit that also takes the next items of the same place: what stands before the last slash of
+    an item such as owner/repo/12. A flat ID or a bare link names nothing beyond what was already seen."""
+    if "://" in obj or "/" not in obj:
         return None
-    return f"'{obj.rpartition('/')[0]}/*'" if "/" in obj else obj
+    return f"'{obj.rpartition('/')[0]}/*'"
 
 
 def review_text(rows):
@@ -865,12 +865,18 @@ def review_text(rows):
                                                            ("waiting", "ждут"), ("expired", "закрыто непрочитанными"))
                    if row[key]]
         lines.append("  " + ", ".join(counts))
-        limits = [limit_for(top["object"]) for top in row["topObjects"]]
         if not row["exact"] and not row["objects"] and row["matched"] >= 3 and row["matchedObjects"] <= 2 \
-                and row["judgedObjects"] >= 10 and all(limits):
-            names = " ".join(f"--object {limit}" for limit in dict.fromkeys(limits))
-            lines.append(f"  все совпадения из {row['matchedObjects']} объектов при {row['judgedObjects']} проверенных: "
-                         f"ограничь интерес: {names}")
+                and row["judgedObjects"] >= 10:
+            # Where the matches came from is shown as what was seen, never as a ready limit for what comes next.
+            seen = ", ".join(top["object"][:80] for top in row["topObjects"])
+            lines.append(f"  все совпадения из {row['matchedObjects']} объектов при {row['judgedObjects']} проверенных: {seen}")
+            containers = [container_of(top["object"]) for top in row["topObjects"]]
+            if all(containers):
+                names = " ".join(f"--object {name}" for name in dict.fromkeys(containers))
+                lines.append(f"  чтобы и дальше получать всё из этого места, а не только виденное, ограничь интерес им: {names}")
+            else:
+                lines.append("  ограничивай интерес таким объектом, только если это постоянное место вроде чата, "
+                             "а не разовая задача, PR или письмо")
         if row["bar"] > MATCH:
             lines.append(f"  по твоим отметкам шума порог совпадения поднят с {MATCH} до {row['bar']}")
         elif row["noise"] >= 3 and row["noise"] * 10 >= (row["acked"] + row["noise"]) * 3:
