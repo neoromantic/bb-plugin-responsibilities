@@ -19,7 +19,7 @@ Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb p
 For the published 0.9.4 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.9.4 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.10.0 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.
