@@ -551,17 +551,20 @@ class Routing(unittest.TestCase):
                                     [(sub, n, kind, score, watch.now())
                                      for n, (kind, score) in enumerate([("noise", s) for s in noise] + [("ack", s) for s in acked])])
 
-        verdicts([0.62, 0.64, 0.66, 0.7], [0.9])
+        wanted = [0.9, 0.95, 0.88, 0.92, 0.91, 0.97, 0.9, 0.93, 0.89, 0.96]
+        verdicts([0.62, 0.64, 0.66, 0.7], wanted)
         self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # four marks are not yet a pattern
-        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], [0.9, 0.95, 0.88])
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted[:9])
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # nine acked items do not yet show what is wanted
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted)
         self.assertEqual(watch.bar(self.db, sub), 0.75)
-        verdicts([0.62, 0.64, 0.66, 0.7, 0.96], [0.9, 0.95, 0.88])
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.96], wanted)
         self.assertEqual(watch.bar(self.db, sub), 0.75)  # one loud miss in five is tolerated
-        verdicts([0.95, 0.96, 0.97, 0.94, 0.93], [0.9, 0.95])
+        verdicts([0.95, 0.96, 0.97, 0.94, 0.93], wanted)
         self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # noise scored as high as the wanted: no bar helps
-        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], [0.61, 0.9, 0.95])
-        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # a higher bar would lose the wanted
-        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], [0.9, 0.95, 0.88])
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], [0.61, 0.6, *wanted[2:]])
+        self.assertEqual(watch.bar(self.db, sub), watch.MATCH)  # a higher bar would lose two of ten wanted
+        verdicts([0.62, 0.64, 0.66, 0.7, 0.71], wanted)
         self.page["events"] = [{"id": "a", "text": "x", "time": 100}, {"id": "b", "text": "y", "time": 100}]
         self.ingest()
         with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.7}, "q1": {"noul": 0.8}}):

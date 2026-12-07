@@ -253,13 +253,14 @@ def within(sub, obj):
 
 def bar(db, sub):
     """The bar of one interest: MATCH, raised while the thread's own verdicts show that a higher one
-    drops four of five items it called noise and keeps nine of ten it acked."""
+    drops four of five items it called noise and keeps nine of ten it acked. The judge's answers for
+    wanted items vary, so the bar moves only on ten acked items and five noise ones."""
     scores = {"ack": [], "noise": []}
     for kind, score in db.execute(
             "select kind,score from verdicts where sub=? and at>=? and score is not null", (sub, now() - VERDICTS)):
         scores[kind].append(score)
     noise, acked = scores["noise"], scores["ack"]
-    if len(noise) >= 5:
+    if len(noise) >= 5 and len(acked) >= 10:
         for higher in BARS:
             if sum(s >= higher for s in noise) * 5 <= len(noise) and sum(s >= higher for s in acked) * 10 >= len(acked) * 9:
                 return higher
