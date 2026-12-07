@@ -491,7 +491,10 @@ export default function plugin(bb: BbPluginApi) {
     if (current.setup) bb.status.needsConfiguration(current.setup);
     if (home) {
       if (kind(home.home) === null) mkdirSync(home.home);
-      const nodeEnv = runtimeEnv(home, next, bbCli);
+      const nodeEnv = {
+        ...runtimeEnv(home, next, bbCli),
+        ...(next.jevCli ? { JEV_CLI: expand(next.jevCli) } : {}),
+      };
       for (const name of ["mgr", "vault-note"])
         writeAtomic(
           join(home.home, "bin", name),
@@ -669,9 +672,10 @@ export default function plugin(bb: BbPluginApi) {
           };
     },
   );
-  const addUsage = "bb signals add NAME --scope TEXT [--source ID] [--tier immediate|digest|pull]";
+  const addUsage =
+    "bb signals add NAME --scope TEXT [--source ID …] [--object ID|PREFIX* …] [--tier immediate|digest|pull]";
   const updateUsage =
-    "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--tier immediate|digest|pull] [--if-revision N]";
+    "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--object ID|PREFIX* … | --all-objects] [--tier immediate|digest|pull] [--if-revision N]";
   const historyUsage = "bb signals history NAME";
   bb.cli.register({
     name: "signals",
@@ -690,6 +694,16 @@ export default function plugin(bb: BbPluginApi) {
         summary: "Deliver a claimed scheduler wake",
         usage: "bb signals dispatch TICKET",
       },
+      {
+        name: "noise",
+        summary: "Mark delivered signals as not what the interest is for",
+        usage: "bb signals noise ID…",
+      },
+      {
+        name: "report",
+        summary: "This thread’s interests over the last week: judged, matched, acked, noise",
+        usage: "bb signals report",
+      },
       ...["list", "ack", "remove", "sources"].map((name) => ({
         name,
         summary: name,
@@ -704,7 +718,7 @@ export default function plugin(bb: BbPluginApi) {
             addUsage,
             updateUsage,
             historyUsage,
-            "bb signals list | read [ID…] | ack ID… | remove NAME | sources",
+            "bb signals list | read [ID…] | ack ID… | noise ID… | report | remove NAME | sources",
           ].join("\n"),
         };
       }
@@ -728,17 +742,23 @@ export default function plugin(bb: BbPluginApi) {
       if (
         !ctx.threadId ||
         !verb ||
-        !["add", "update", "history", "remove", "list", "read", "ack"].includes(verb)
+        !["add", "update", "history", "remove", "list", "read", "ack", "noise", "report"].includes(
+          verb,
+        )
       ) {
         return {
           exitCode: 1,
           stderr:
-            "Call bb signals from a thread: add, update, history, remove, list, read, ack or sources.",
+            "Call bb signals from a thread: add, update, history, remove, list, read, ack, noise, report or sources.",
         };
       }
       const ownerOverride = args.some((arg) => {
         const option = arg.split("=", 1)[0]!;
-        return option.startsWith("--") && option.length > 2 && "--thread".startsWith(option);
+        return (
+          option.startsWith("--") &&
+          option.length > 2 &&
+          ("--thread".startsWith(option) || (verb === "report" && option === "--all"))
+        );
       });
       if (ownerOverride) return { exitCode: 1, stderr: "The subscriber is the invoking thread" };
       try {

@@ -127,7 +127,8 @@ class Routing(Home):
             ("thr_photos", "files:photos", "new"), ("thr_reports", "files:reports", "new"),
         ])
         args = type("Args", (), dict(action="update", thread="thr_all", name="all", scope=None, source=["files:*", "mail"],
-                                     all_sources=False, tier=None, exact=None, if_revision=None))
+                                     all_sources=False, tier=None, exact=None, if_revision=None,
+                                     object=None, all_objects=False))
         with self.db:
             watch.save_subscription(self.db, args)
         self.assertNotIn("retired", {state for thread, _, state in self.jobs() if thread == "thr_all"})

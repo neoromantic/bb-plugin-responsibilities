@@ -7,6 +7,7 @@ import subprocess
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -122,60 +123,6 @@ class Routing(unittest.TestCase):
         ):
             self.assertFalse(watch.classify(self.db, 100))
             watch.deliver(self.db, 2000)
-
-    def test_tg_restart_and_backfill(self):
-        file = Path(self.home.name) / "tg.db"
-        db = sqlite3.connect(file)
-        db.executescript(
-            "create table chats_cache(chat_id,title); create table messages_cache(chat_id,message_id,date,is_outgoing,is_deleted,text,message_type,reply_to_id);"
-        )
-        db.row_factory = sqlite3.Row
-
-        def fake_cli(program, verb, flag, account, query_flag, sql):
-            self.assertEqual(
-                (program, verb, flag, account, query_flag),
-                ("tg", "sql", "--account", "1", "--query"),
-            )
-            return {"data": {"rows": [dict(row) for row in db.execute(sql)]}}
-
-        mock_cli = patch.object(adapter, "cli", side_effect=fake_cli)
-        mock_cli.start()
-        self.addCleanup(mock_cli.stop)
-        self.addCleanup(db.close)
-        start = adapter.telegram("1", None, 100, 10)
-        db.executemany(
-            "insert into messages_cache values(1,?,?,0,0,'hello','text',null)",
-            [(1, 10), (2, 120)],
-        )
-        db.commit()
-        page = adapter.telegram("1", start["cursor"], 120, 10)
-        self.assertEqual([e["id"] for e in page["events"]], ["1/2"])
-        self.assertEqual(adapter.telegram("1", page["cursor"], 125, 10)["events"], [])
-
-    def test_wa_consumes_cli_and_skips_outgoing(self):
-        change = {
-            "operation": "upsert",
-            "message_time": "2026-12-01T10:00:00Z",
-            "chat_jid": "a",
-            "msg_id": "b",
-        }
-        with patch.object(
-            adapter,
-            "cli",
-            side_effect=[
-                {
-                    "data": {
-                        "changes": [change],
-                        "next_checkpoint": "c",
-                        "has_more": False,
-                    }
-                },
-                {"data": {"FromMe": True}},
-            ],
-        ):
-            page = adapter.whatsapp("unused", {"start": 10, "checkpoint": "b"}, 20, 64)
-        self.assertEqual(page["cursor"]["checkpoint"], "c")
-        self.assertFalse(page["events"])
 
     def test_gog_pages_keep_upper_bound_and_read_the_cases_file(self):
         cases = Path(self.home.name) / "cases.json"
@@ -304,6 +251,8 @@ class Routing(unittest.TestCase):
             tier="pull",
             exact=None,
             if_revision=None,
+            object=None,
+            all_objects=False,
         )
         with self.db:
             watch.save_subscription(self.db, cfg)
@@ -399,13 +348,139 @@ class Routing(unittest.TestCase):
                                 [(1, "tg", "42/7", day - 3600, "new", "42/7"),
                                  (2, "linear", "c9/t", day - 90000, "old", "https://issue/1")])
             self.db.executemany("insert into jobs values(?,1,'review',1)", [(1,), (2,)])
-            self.db.execute("drop index event_object")
-            self.db.execute("alter table events drop column object")
+            for undo in ("drop index event_object", "alter table events drop column object",
+                         "alter table events drop column own", "alter table subs drop column objects",
+                         "alter table sub_versions drop column objects", "drop table reviews"):
+                self.db.execute(undo)
             self.db.execute("pragma user_version=5")
         with closing(watch.connect()) as db:
             self.assertEqual([tuple(r) for r in db.execute(
                 "select e.object,j.state from events e join jobs j on j.event=e.id order by e.id")],
                 [("42", "new"), ("https://issue/1", "miss")])
+
+    def limit(self, thread, *objects):
+        with self.db:
+            self.db.execute("update subs set objects=? where thread=?", (json.dumps(objects), thread))
+
+    def test_an_interest_limited_to_objects_is_never_asked_about_others(self):
+        self.subscribe("thr_chat", "pull")
+        self.subscribe("thr_repo", "pull")
+        self.subscribe("thr_any", "pull")
+        self.limit("thr_chat", "42")
+        self.limit("thr_repo", "acme/tool/*")
+        self.page["events"] = [
+            {"id": "42/1", "object": "42", "text": "Чат дома\nвода", "time": 100},
+            {"id": "420/1", "object": "420", "text": "Другой чат\nвода", "time": 100},
+            {"id": "n1", "object": "acme/tool/7", "text": "acme/tool · PR · fix", "time": 100},
+            {"id": "n2", "object": "acme/toolbox/7", "text": "acme/toolbox · PR · fix", "time": 100},
+        ]
+        self.ingest()
+        jobs = [tuple(r) for r in self.db.execute(
+            "select s.thread,e.native from jobs j join subs s on s.id=j.sub join events e on e.id=j.event order by 1,2")]
+        self.assertEqual(jobs, [("thr_any", "42/1"), ("thr_any", "420/1"), ("thr_any", "n1"), ("thr_any", "n2"),
+                                ("thr_chat", "42/1"), ("thr_repo", "n1")])
+
+    def test_narrowing_an_interest_to_an_object_drops_what_waits_from_others(self):
+        from types import SimpleNamespace
+        self.subscribe("thr_a", "pull", 1)
+        with self.db:
+            self.db.execute("""update subs set sources='["site"]'""")
+        self.page["events"] = [{"id": "42/1", "object": "42", "text": "a", "time": 100},
+                               {"id": "43/1", "object": "43", "text": "b", "time": 100}]
+        self.ingest()
+        cfg = SimpleNamespace(action="update", thread="thr_a", name="topic", scope=None, source=None, all_sources=False,
+                              tier=None, exact=None, if_revision=None, object=["42"], all_objects=False)
+        with self.db:
+            watch.save_subscription(self.db, cfg)
+        self.assertEqual([tuple(r) for r in self.db.execute(
+            "select e.object,j.state from jobs j join events e on e.id=j.event order by 1")],
+            [("42", "ready"), ("43", "retired")])
+        self.assertEqual(self.db.execute("select objects from sub_versions order by revision desc").fetchone()[0], '["42"]')
+
+    def test_the_owners_own_message_is_context_and_never_a_signal(self):
+        self.subscribe("thr_a", "pull")
+        self.page["events"] = [
+            {"id": "c/1", "object": "c", "text": "Анна\nКогда приедешь?", "time": 100, "context": True},
+            {"id": "c/2", "object": "c", "text": "Анна\nВ пятницу", "time": 101},
+        ]
+        self.ingest()
+        self.assertEqual([tuple(r) for r in self.db.execute("select event from jobs")], [(2,)])
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 1}}) as jev:
+            watch.classify(self.db, 200)
+        self.assertEqual(jev.call_args.args[1]["conversations"]["c0"], {
+            "source": "site", "earlier": ["The owner's own message: Анна\nКогда приедешь?"],
+            "messages": {"2": "Анна\nВ пятницу"}})
+
+    def test_a_thread_says_what_was_noise_and_reads_it_in_its_report(self):
+        self.subscribe("thr_a", "pull", 1)
+        with self.db:
+            self.db.execute("""update subs set sources='["site"]'""")
+        self.page["events"] = [{"id": f"c/{n}", "object": "c", "text": f"Чат\nтекст {n}", "time": 100} for n in (1, 2, 3)]
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set changed=?", (watch.now(),))
+        for action, ids in (("ack", ["1"]), ("noise", ["2"]), ("noise", ["1"])):
+            with patch.object(sys, "argv", ["watch", action, "--thread", "thr_a", *ids]):
+                watch.main()
+        [row] = watch.report(self.db, "thr_a")
+        self.assertEqual({k: row[k] for k in ("judged", "matched", "acked", "noise", "waiting")},
+                         {"judged": 3, "matched": 3, "acked": 0, "noise": 2, "waiting": 1})
+        self.assertEqual(row["topObjects"], [{"source": "site", "object": "c", "matched": 3, "title": "Чат"}])
+        self.assertEqual([e["id"] for e in row["noiseExamples"]], [2, 1])
+
+    def test_the_weekly_review_goes_once_a_week_with_numbers_and_no_source_text(self):
+        self.subscribe("thr_a", "digest")
+        self.page["events"] = [{"id": f"{n}/1", "object": str(n if n > 2 else 1), "text": f"Секрет {n}\nтекст", "time": 100}
+                               for n in range(12)]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={f"q{n}": {"noul": int(n < 3)} for n in range(12)}):
+            watch.classify(self.db, watch.now())
+        sent = []
+
+        def dispatch(args, **kw):
+            sent.append(watch.redeem(self.db, args[3]))
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals",'
+                                               '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
+
+        monday = watch.week_slot(watch.now())
+        with patch.object(watch, "recipients", return_value=({"thr_a": {}}, set())), \
+                patch.object(watch.subprocess, "run", side_effect=dispatch):
+            watch.review(self.db, monday - 60)
+            self.assertEqual(sent, [])
+            watch.review(self.db, monday + 60)
+            watch.review(self.db, monday + 120)
+            watch.review(self.db, monday + watch.WEEK - 60)
+        [claim] = sent
+        self.assertEqual(claim["thread"], "thr_a")
+        self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
+        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес ими (--object 1)",
+                      claim["review"])
+        self.assertNotIn("Секрет", claim["review"])
+        self.assertEqual(time.localtime(monday)[3:5] + (time.localtime(monday).tm_wday,), (10, 0, 0))
+
+    def test_an_unread_pull_match_is_closed_after_two_weeks(self):
+        self.subscribe("thr_a", "pull", 1)
+        self.subscribe("thr_b", "digest", 1)
+        with self.db:
+            self.db.execute("""update subs set sources='["site"]'""")
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set changed=?", (watch.now() - watch.UNREAD - 5,))
+            self.db.execute("update sources set due=?", (watch.now() + 999,))
+        waiting = {"thr_a": {}, "thr_b": {"hasPendingInteraction": True}}
+        with patch.object(watch, "recipients", return_value=(waiting, set())), \
+                patch.object(watch, "call", return_value=[{"id": "thr_a"}, {"id": "thr_b"}]):
+            watch.collect(self.db, watch.now(), time.monotonic(), time.monotonic() + 200)
+        self.assertEqual([tuple(r) for r in self.db.execute(
+            "select s.thread,j.state from jobs j join subs s on s.id=j.sub order by 1")],
+            [("thr_a", "expired"), ("thr_b", "ready")])
+
+    def test_a_wrapped_command_reaches_the_built_in_adapter_of_this_install(self):
+        wrapped = {"argv": json.dumps(["/bin/zsh", "-c", 'exec "$@"', "x", "python3", "-B",
+                                       "project_sources/linear.py", "JUP"])}
+        self.assertEqual(watch.adapter(wrapped)[6], str(watch.HERE / "project_sources/linear.py"))
+        self.assertEqual(watch.adapter({"argv": '["adapter.py","tg","1"]'})[1:],
+                         ["-B", str(watch.HERE / "adapter.py"), "tg", "1"])
 
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")

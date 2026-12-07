@@ -38,6 +38,11 @@ EARLIER = 6
 RECENT = 6 * 3600
 WAKE_ITEMS = 30
 WAKE_TEXT = 12000
+# A match nobody read is closed after this long; only pull and file matches can wait that long.
+UNREAD = 14 * 86400
+WEEK = 7 * 86400
+MATCHED = ("ready", "sending", "delivered", "read", "noise", "expired")
+TIER_WORDS = {"immediate": "сразу", "digest": "раз в 30 минут", "pull": "читать самому"}
 DONE = {"created": "создан", "modified": "изменён", "deleted": "удалён", "moved": "перемещён"}
 # Stored by name and run from the current runtime, so a source survives a plugin update.
 BUNDLED = ("adapter.py", "web.py", "project_sources/github_account.py", "project_sources/linear.py")
@@ -178,6 +183,17 @@ def connect():
                 db.execute("""update jobs set state=case when event in (select id from events where ts>=?)
                               then 'new' else 'miss' end where state='review'""", (now() - 86400,))
                 db.execute("pragma user_version=6")
+    if db.execute("pragma user_version").fetchone()[0] < 7:
+        with db:
+            db.execute("begin immediate")
+            if db.execute("pragma user_version").fetchone()[0] < 7:
+                # An interest may name its objects; they are checked in code before any model call.
+                db.execute("alter table subs add column objects text not null default '[]'")
+                db.execute("alter table sub_versions add column objects text not null default '[]'")
+                # The owner's own messages are kept as context for judging, never judged or delivered.
+                db.execute("alter table events add column own integer not null default 0")
+                db.execute("create table reviews(thread text primary key, last integer not null)")
+                db.execute("pragma user_version=7")
     return db
 
 
@@ -217,13 +233,20 @@ def accepts(sub, source):
     return source["name"] in names or (not names and not source["explicit_only"])
 
 
+def within(sub, obj):
+    """An interest limited to objects takes an exact one, or a prefix written with a final *."""
+    limits = json.loads(sub["objects"])
+    return not limits or any(obj == limit or limit.endswith("*") and obj.startswith(limit[:-1]) for limit in limits)
+
+
 def adapter(src):
     argv = json.loads(src["argv"])
     if argv[:1] == ["files"]:
         return [sys.executable, "-B", str(HERE / "files" / "files.py"), "page", argv[1]]
     if argv[0] in BUNDLED:
         return [sys.executable, "-B", str(HERE / argv[0]), *argv[1:]]
-    return argv
+    # A command that supplies an environment, such as a login shell, may name a built-in adapter too.
+    return [str(HERE / arg) if arg in BUNDLED else arg for arg in argv]
 
 
 def snapshot(db, src, at):
@@ -260,7 +283,7 @@ def snapshot(db, src, at):
             ):
                 raise ValueError("invalid adapter event")
             items = e.get("items", []) if files else []
-            if not isinstance(e.get("object", ""), str):
+            if not isinstance(e.get("object", ""), str) or not isinstance(e.get("context", False), bool):
                 raise ValueError("invalid adapter event")
             if (
                 not isinstance(items, list)
@@ -271,8 +294,10 @@ def snapshot(db, src, at):
             ):
                 raise ValueError("invalid file event")
             ref = str(e.get("ref", e["id"]))[:500]
+            obj = None if files else (e.get("object") or ref)[:500]
+            own = not files and e.get("context", False)
             inserted = db.execute(
-                "insert or ignore into events(source,native,ts,brief,ref,detail,object) values(?,?,?,?,?,?,?)",
+                "insert or ignore into events(source,native,ts,brief,ref,detail,object,own) values(?,?,?,?,?,?,?,?)",
                 (
                     src["name"],
                     e["id"],
@@ -280,7 +305,8 @@ def snapshot(db, src, at):
                     e["text"][:1800],
                     ref,
                     json.dumps(e["detail"], ensure_ascii=False) if files else None,
-                    None if files else (e.get("object") or ref)[:500],
+                    obj,
+                    int(own),
                 ),
             )
             if not inserted.rowcount:
@@ -290,9 +316,13 @@ def snapshot(db, src, at):
                 "insert into event_items values(?,?,?,?,?)",
                 [(inserted.lastrowid, n, i["path"], i["change"], i.get("text")) for n, i in enumerate(items)],
             )
+            if own:
+                continue
             touched = {e.get("ref")} | {i["path"] for i in items}
             for sub in subs:
                 if not accepts(sub, src) or e["time"] < sub["since"]:
+                    continue
+                if not files and not within(sub, obj):
                     continue
                 paths = paths_mask(sub["scope"]) if files else None
                 if paths is not None and not paths & touched:
@@ -437,11 +467,13 @@ def classify(db, at):
             if not name:
                 name = keys[r["source"], r["object"]] = f"c{len(conversations)}"
                 earlier = db.execute(
-                    """select brief from events where source=? and object=? and id<? and ts>=?
+                    """select brief,own from events where source=? and object=? and id<? and ts>=?
                        order by id desc limit ?""",
                     (r["source"], r["object"], r["event"], r["ts"] - RECENT, EARLIER)).fetchall()
-                conversations[name] = {"source": r["source"], "earlier": [e[0][:300] for e in reversed(earlier)],
-                                       "messages": {}}
+                conversations[name] = {
+                    "source": r["source"],
+                    "earlier": [("The owner's own message: " if e[1] else "") + e[0][:300] for e in reversed(earlier)],
+                    "messages": {}}
             conversations[name]["messages"][message] = r["brief"]
         questions[f"q{i}"] = question(name, message, r["scope"])
     answers = ask_jev(questions, {"conversations": conversations})
@@ -486,7 +518,7 @@ def read_signals(db, thread, ids):
     if ids:
         return queue_rows(
             db, thread, """e.id in (select value from json_each(?))
-                and j.state in ('ready','sending','delivered','read')""",
+                and j.state in ('ready','sending','delivered','read','noise','expired')""",
             (json.dumps(ids),), limit=-1,
         )
     return queue_rows(
@@ -507,6 +539,10 @@ def redeem(db, ticket):
         ).fetchone()
         if not row:
             raise ValueError("unknown or expired dispatch ticket")
+        claim = json.loads(row["ids"])
+        if isinstance(claim, dict):
+            db.execute("delete from dispatch_tickets where digest=?", (digest,))
+            return {"thread": row["thread"], "review": claim["review"]}
         claimed = queue_rows(
             db, row["thread"], """j.state='sending' and j.event in (select value from json_each(?))
                 and exists(select 1 from wake_receipts r where r.thread=s.thread and r.event=j.event)""",
@@ -525,7 +561,7 @@ def redeem(db, ticket):
                     signal["refs"].append(match["ref"])
             if match["name"] not in signal["interests"]:
                 signal["interests"].append(match["name"])
-        if sorted(i for s in signals.values() for i in s["ids"]) != json.loads(row["ids"]):
+        if sorted(i for s in signals.values() for i in s["ids"]) != claim:
             raise ValueError("dispatch claim changed")
         db.execute("delete from dispatch_tickets where digest=?", (digest,))
     return {"thread": row["thread"], "signals": [
@@ -587,6 +623,15 @@ JOB_TABLES = """jobs j join subs s on s.id=j.sub join events e on e.id=j.event
     left join wakes w on w.thread=s.thread"""
 
 
+def recipients():
+    live = {
+        t["id"]: t for t in call([BB, "thread", "list", "--include-hidden", "--json"], timeout=10)
+    }
+    registry = HOME / "registry.json"
+    cards = json.loads(registry.read_text())["managers"] if registry.exists() else []
+    return live, {c["threadId"] for c in cards if c.get("level") == "спит" and c.get("threadId")}
+
+
 def deliver(db, at, deadline=float("inf")):
     times = (at - 90, at - 1800, at - 1800)
     due = list(
@@ -598,14 +643,7 @@ def deliver(db, at, deadline=float("inf")):
     )
     if not due:
         return
-    live = {
-        t["id"]: t for t in call([BB, "thread", "list", "--include-hidden", "--json"], timeout=10)
-    }
-    registry = HOME / "registry.json"
-    cards = json.loads(registry.read_text())["managers"] if registry.exists() else []
-    sleeping = {
-        c["threadId"] for c in cards if c.get("level") == "спит" and c.get("threadId")
-    }
+    live, sleeping = recipients()
     for owner in due:
         if time.monotonic() + 35 >= deadline:
             break
@@ -700,6 +738,133 @@ def deliver_thread(db, at, thread, times):
         # A timed-out process may still return. Revocation and one-use redemption serialize in SQLite.
         with db:
             db.execute("delete from dispatch_tickets where digest=?", (digest,))
+
+
+def report(db, thread, examples=True, days=7):
+    """What each interest of a thread was given, matched and how the thread answered, over the last days."""
+    since = now() - days * 86400
+    rows = []
+    for sub in db.execute("select * from subs where thread=? order by name", (thread,)):
+        states = dict(db.execute(
+            "select state,count(*) from jobs where sub=? and changed>=? group by state", (sub["id"], since)))
+        marks = ",".join("?" * len(MATCHED))
+        tops = db.execute(
+            f"""select e.source,e.object,count(*) n from jobs j join events e on e.id=j.event
+                where j.sub=? and j.changed>=? and j.state in ({marks}) and e.object is not null
+                group by e.source,e.object order by n desc,e.object""", (sub["id"], since, *MATCHED)).fetchall()
+        row = {
+            "name": sub["name"], "tier": sub["tier"], "revision": sub["revision"], "exact": sub["exact"],
+            "sources": json.loads(sub["sources"]), "objects": json.loads(sub["objects"]),
+            "judged": sum(states.get(state, 0) for state in ("miss", *MATCHED)),
+            "matched": sum(states.get(state, 0) for state in MATCHED),
+            "acked": states.get("read", 0), "noise": states.get("noise", 0),
+            "waiting": sum(states.get(state, 0) for state in ("ready", "sending", "delivered")),
+            "expired": states.get("expired", 0),
+            "judgedObjects": db.execute(
+                """select count(distinct e.source||char(10)||e.object) from jobs j join events e on e.id=j.event
+                   where j.sub=? and j.changed>=? and j.state!='retired' and e.object is not null""",
+                (sub["id"], since)).fetchone()[0],
+            "matchedObjects": len(tops),
+            "topObjects": [{"source": t["source"], "object": t["object"], "matched": t["n"]} for t in tops[:3]],
+        }
+        if examples:
+            for top in row["topObjects"]:
+                top["title"] = db.execute(
+                    "select brief from events where source=? and object=? order by id desc limit 1",
+                    (top["source"], top["object"])).fetchone()[0].partition("\n")[0][:120]
+            row["noiseExamples"] = [{"id": r[0], "text": r[1][:300]} for r in db.execute(
+                """select e.id,e.brief from jobs j join events e on e.id=j.event
+                   where j.sub=? and j.state='noise' order by e.id desc limit 3""", (sub["id"],))]
+        rows.append(row)
+    return rows
+
+
+def review_text(rows):
+    """The weekly note to a subscribed thread. It holds numbers, names and IDs only, never source text."""
+    if not any(row["judged"] or row["waiting"] for row in rows):
+        return None
+    lines = ["Недельный обзор твоих подписок на сигналы за 7 дней. Это служебное сообщение сборщика, "
+             "а не событие из источника.", ""]
+    for row in rows:
+        where = ", ".join(row["sources"]) or "общие источники"
+        limit = f" · только {', '.join(row['objects'])}" if row["objects"] else ""
+        lines.append(f"{row['name']} · {TIER_WORDS[row['tier']]} · {where}{limit}")
+        spread = row["judgedObjects"] > 1
+        counts = [f"проверено {row['judged']}" + (f" (объектов: {row['judgedObjects']})" if spread else ""),
+                  f"совпало {row['matched']}" + (f" (объектов: {row['matchedObjects']})" if spread else "")]
+        counts += [f"{word} {row[key]}" for key, word in (("acked", "подтверждено"), ("noise", "шум"),
+                                                           ("waiting", "ждут"), ("expired", "закрыто непрочитанными"))
+                   if row[key]]
+        lines.append("  " + ", ".join(counts))
+        if not row["exact"] and not row["objects"] and row["matched"] >= 3 and row["matchedObjects"] <= 2 \
+                and row["judgedObjects"] >= 10:
+            names = " ".join(f"--object {top['object']}" for top in row["topObjects"])
+            lines.append(f"  все совпадения из {row['matchedObjects']} объектов при {row['judgedObjects']} проверенных: "
+                         f"ограничь интерес ими ({names})")
+        if row["noise"] >= 3 and row["noise"] * 10 >= (row["acked"] + row["noise"]) * 3:
+            lines.append("  много шума: уточни интерес по примерам из bb signals report")
+        if row["waiting"] and row["tier"] == "pull":
+            lines.append("  совпадения ждут чтения; непрочитанные закрываются через 14 дней")
+    return "\n".join(lines + [
+        "",
+        "Что сделать сейчас:",
+        "1. Посмотреть подробности, объекты совпадений и примеры шума: bb signals report",
+        "2. Уточнить интерес или ограничить его чатом, задачей, репозиторием: "
+        "bb signals update NAME --if-revision N --scope \"…\" --object ID",
+        "3. Убрать подписку, которая больше не нужна: bb signals remove NAME",
+        "Подписка без совпадений не ошибка, если её событие ещё впереди. Отвечать сборщику не нужно.",
+    ])
+
+
+def week_slot(at):
+    """The latest Monday 10:00 in local time."""
+    t = time.localtime(at)
+    monday = int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday - t.tm_wday, 10, 0, 0, 0, 0, -1)))
+    return monday if monday <= at else monday - WEEK
+
+
+def review(db, at, deadline=float("inf")):
+    """Once a week each subscribed thread gets its own numbers and is asked to tune its interests; one a tick."""
+    with db:
+        db.execute("insert or ignore into reviews select distinct thread,? from subs", (at,))
+        db.execute("delete from reviews where thread not in (select thread from subs)")
+    due = db.execute("select thread,last from reviews where last<? order by last,thread", (week_slot(at),)).fetchall()
+    if not due or time.monotonic() + 35 >= deadline:
+        return
+    live, sleeping = recipients()
+    for thread, last in due:
+        if thread in live and live[thread].get("hasPendingInteraction"):
+            continue
+        # A sleeping node and a thread BB no longer lists skip this week.
+        text = None if thread not in live or thread in sleeping else review_text(report(db, thread, examples=False))
+        ticket = secrets.token_hex(32)
+        digest = hashlib.sha256(ticket.encode()).hexdigest()
+        # The week is spent before the send: an unknown outcome never starts a second turn.
+        with db:
+            db.execute("update reviews set last=? where thread=?", (at, thread))
+            if text:
+                db.execute("delete from dispatch_tickets where expires<=?", (now(),))
+                db.execute("insert into dispatch_tickets values(?,?,?,?)",
+                           (digest, thread, json.dumps({"review": text}, ensure_ascii=False), now() + 60))
+        if not text:
+            continue
+        try:
+            with routing_lock(thread):
+                proc = subprocess.run(
+                    [BB, "signals", "dispatch", ticket], text=True, capture_output=True, timeout=30)
+            reply = json.loads(proc.stdout)
+            if reply.get("ok") is False and reply.get("dispatched") is False:
+                with db:
+                    db.execute("update reviews set last=? where thread=?", (last, thread))
+            elif not proc.returncode:
+                bb_receipt(reply)
+                with db:
+                    db.execute("insert or replace into wakes values(?,?)", (thread, at))
+                    count(db, "reviews")
+        finally:
+            with db:
+                db.execute("delete from dispatch_tickets where digest=?", (digest,))
+        return
 
 
 def retire_archived(db, at, deadline=float("inf")):
@@ -833,11 +998,18 @@ def collect(db, at, started, deadline):
     if time.monotonic() + 45 < deadline:
         try:
             deliver(db, now(), deadline)
+            review(db, now(), deadline)
         except (Failure, subprocess.TimeoutExpired, json.JSONDecodeError):
             with db:
                 count(db, "delivery_deferred")
             result = "delivery-deferred"
     with db:
+        db.execute(
+            f"""update jobs set state='expired' where state='ready' and changed<? and (
+                sub in (select id from subs where tier='pull')
+                or event in (select id from events where {file_sql('source')}))""",
+            (at - UNREAD,),
+        )
         db.execute(
             """delete from events where ts<? and not exists
           (select 1 from jobs j join subs s on s.id=j.sub
@@ -896,7 +1068,7 @@ def save_subscription(db, args):
     base = (
         dict(old)
         if old and args.action == "update"
-        else {"scope": "", "sources": "[]", "tier": "digest", "exact": 0}
+        else {"scope": "", "sources": "[]", "tier": "digest", "exact": 0, "objects": "[]"}
     )
     scope = (args.scope if args.scope is not None else base["scope"]).strip()
     sources = (
@@ -910,17 +1082,27 @@ def save_subscription(db, args):
     exact = base["exact"] if args.exact is None else int(args.exact)
     if not scope or len(scope) > 1200 or exact and sources == "[]":
         raise ValueError("invalid scope or unbounded exact match")
+    objects = (
+        json.dumps(sorted(set(args.object)), ensure_ascii=False)
+        if args.object is not None
+        else base["objects"]
+    )
+    if args.all_objects:
+        objects = "[]"
+    if not all(0 < len(limit) <= 300 for limit in json.loads(objects)):
+        raise ValueError("invalid object")
     named = json.loads(sources)
     paths = paths_mask(scope) if "files:*" in named or any(map(file_source, named)) else None
-    fields = ("scope", "sources", "tier", "exact")
-    new = (scope, sources, tier, exact)
+    fields = ("scope", "sources", "tier", "exact", "objects")
+    new = (scope, sources, tier, exact, objects)
     if old and tuple(old[f] for f in fields) == new:
         return
     at = now()
     if old:
         sub = old["id"]
         db.execute(
-            """update subs set scope=?,sources=?,tier=?,exact=?,revision=revision+1,updated_at=? where id=?""",
+            """update subs set scope=?,sources=?,tier=?,exact=?,objects=?,revision=revision+1,updated_at=?
+               where id=?""",
             (*new, at, sub),
         )
         if old["sources"] != sources:
@@ -930,6 +1112,15 @@ def save_subscription(db, args):
                     where (src.explicit_only or ? != '[]') and src.name not in (select value from json_each(?))
                     and not (instr(?, '"files:*"') and src.name glob 'files:*'))""",
                 (sub, sources, sources, sources),
+            )
+        if old["objects"] != objects:
+            limited = {"objects": objects}
+            db.executemany(
+                "update jobs set state='retired' where event=? and sub=?",
+                [(r[0], sub) for r in db.execute(
+                    f"""select e.id,e.object from jobs j join events e on e.id=j.event
+                        where j.sub=? and j.state in ('new','ready') and not {file_sql('e.source')}""", (sub,))
+                 if not within(limited, r[1])],
             )
         if paths is not None and old["scope"] != scope:
             db.execute(
@@ -948,12 +1139,13 @@ def save_subscription(db, args):
             )
     else:
         sub = db.execute(
-            """insert into subs(thread,name,scope,sources,tier,exact,since,updated_at)
-            values(?,?,?,?,?,?,?,?)""",
+            """insert into subs(thread,name,scope,sources,tier,exact,objects,since,updated_at)
+            values(?,?,?,?,?,?,?,?,?)""",
             (args.thread, args.name, *new, at, at),
         ).lastrowid
     db.execute(
-        """insert into sub_versions select id,revision,updated_at,scope,sources,tier,exact from subs where id=?""",
+        """insert into sub_versions(sub,revision,at,scope,sources,tier,exact,objects)
+           select id,revision,updated_at,scope,sources,tier,exact,objects from subs where id=?""",
         (sub,),
     )
 
@@ -961,7 +1153,7 @@ def save_subscription(db, args):
 def main():
     parser = argparse.ArgumentParser(prog="mgr watch", description=__doc__)
     sp = parser.add_subparsers(dest="action", required=True)
-    for action in ("add", "update", "history", "remove", "list", "read", "ack"):
+    for action in ("add", "update", "history", "remove", "list", "read", "ack", "noise", "report"):
         p = sp.add_parser(action)
         p.add_argument("--thread", default=os.getenv("BB_THREAD_ID"))
         if action in ("add", "update", "history", "remove"):
@@ -976,8 +1168,13 @@ def main():
             p.add_argument(
                 "--exact", action=argparse.BooleanOptionalAction, default=None
             )
-        if action in ("ack", "read"):
-            p.add_argument("ids", nargs="+" if action == "ack" else "*", type=int)
+            objects = p.add_mutually_exclusive_group()
+            objects.add_argument("--object", action="append", help="exact object, or a prefix ending with *")
+            objects.add_argument("--all-objects", action="store_true")
+        if action in ("ack", "noise", "read"):
+            p.add_argument("ids", nargs="*" if action == "read" else "+", type=int)
+        if action == "report":
+            p.add_argument("--all", action="store_true", help="every thread, with sources; for the operator")
     sp.add_parser("redeem").add_argument("ticket")
     sp.add_parser("files-remove", help="archive a removed folder source and retire its name").add_argument("name")
     p = sp.add_parser("source")
@@ -997,7 +1194,7 @@ def main():
     if args.action == "help":
         parser.print_help()
         return
-    if hasattr(args, "thread") and not re.fullmatch(
+    if hasattr(args, "thread") and not getattr(args, "all", False) and not re.fullmatch(
         r"thr_[a-zA-Z0-9_-]+", args.thread or ""
     ):
         parser.error("pass --thread or set BB_THREAD_ID")
@@ -1006,7 +1203,7 @@ def main():
     os.umask(0o077)
     lock = (
         routing_lock(args.thread)
-        if args.action in ("add", "update", "remove", "ack")
+        if args.action in ("add", "update", "remove", "ack", "noise")
         else contextlib.nullcontext()
     )
     with contextlib.closing(connect()) as db, lock, db:
@@ -1067,7 +1264,7 @@ def main():
                 [
                     dict(r)
                     for r in db.execute(
-                        """select v.revision,v.at,v.scope,v.sources,v.tier,v.exact
+                        """select v.revision,v.at,v.scope,v.sources,v.tier,v.exact,v.objects
                 from sub_versions v join subs s on s.id=v.sub where s.thread=? and s.name=?
                 order by v.revision desc""",
                         (args.thread, args.name),
@@ -1095,6 +1292,25 @@ def main():
                 and state in ('ready','sending','delivered')""",
                 [(i, args.thread) for i in args.ids],
             )
+        elif args.action == "noise":
+            # The thread's verdict that a match was not what the interest is for; an ack may be corrected.
+            db.executemany(
+                """update jobs set state='noise' where event=? and sub in (select id from subs where thread=?)
+                and state in ('ready','sending','delivered','read')""",
+                [(i, args.thread) for i in args.ids],
+            )
+        elif args.action == "report":
+            if not args.all:
+                output(report(db, args.thread))
+            else:
+                output({
+                    "threads": {r[0]: report(db, r[0], examples=False)
+                                for r in db.execute("select distinct thread from subs order by thread")},
+                    "sources": [dict(r) for r in db.execute("select * from source_status order by name")],
+                    "jobs": dict(db.execute("select state,count(*) from jobs where changed>=? group by state",
+                                            (now() - WEEK,))),
+                    "metrics": dict(db.execute("select name,value from metrics")),
+                })
         else:
             output(
                 {

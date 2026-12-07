@@ -25,6 +25,7 @@ function fixture() {
     target: "thr_owner",
     receipt: { ok: true, delivery: "sent", messageSequence: 4 } as object,
     metadata: { purpose: "signal-delivery" },
+    review: null as string | null,
   };
   const api = {
     pluginId: "responsibilities",
@@ -46,6 +47,7 @@ function fixture() {
   const redeem = async (token: string) => {
     if (seen.has(token)) throw new Error("No live claim");
     seen.add(token);
+    if (state.review) return JSON.stringify({ thread: state.target, review: state.review });
     return JSON.stringify({
       thread: state.target,
       signals: [
@@ -125,7 +127,9 @@ test("concurrent claims create one hidden sender in the configured project and r
   expect(text).toContain("Сигнал #17\n\n    Новый рейс\n    ```\n    # строка источника");
   expect(text).toContain("Сигнал #18 #19\n\n    Ещё одно сообщение");
   expect(text).toContain("    Источник: telegram · 06.12 14:02–14:09");
-  expect(text).toContain("После обработки: bb signals ack 17 18 19");
+  expect(text).toContain(
+    "После обработки: bb signals ack 17 18 19\nЧто оказалось не по твоему интересу, отметь вместо этого: bb signals noise ID …",
+  );
   expect(text).toContain("    Подписки: tickets, route");
   expect(text).toContain("    Ссылка или ID: chat/18 chat/19");
   state.receipt = {
@@ -141,6 +145,15 @@ test("concurrent claims create one hidden sender in the configured project and r
     originPluginId: "responsibilities",
   });
   expect(calls.spawn).toHaveLength(1);
+});
+
+test("a weekly review reaches the thread as the collector wrote it", async () => {
+  const { calls, state, dispatch } = fixture();
+  state.review =
+    "Недельный обзор твоих подписок\n\ntickets · сразу · mail\n  проверено 12, совпало 3";
+  expect(await dispatch([ticket])).toMatchObject({ ok: true, delivery: "sent" });
+  const [{ text }] = calls.send[0]!.input as [{ text: string }];
+  expect(text).toBe(state.review);
 });
 
 test("an existing registered sender is reused as is and never replaced or revived", async () => {

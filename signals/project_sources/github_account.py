@@ -105,6 +105,8 @@ def notification(row):
         "id": f"notification/{row['id']}/{row['updated_at']}",
         "time": stamp(row["updated_at"]),
         "ref": ref,
+        # An issue or pull request by its number, anything else by its kind: `owner/repo/*` is one repository.
+        "object": f"{repo}/{item[2] if item else subject['type']}",
         "text": f"{repo} · {subject['type']} · {title}\nПричина уведомления GitHub: {row['reason']}.",
         "comment": comment[1] if comment else None,
         "issue": ref if item else None,
@@ -120,7 +122,8 @@ def drain(c, limit, fetch):
         if item["comment"] and lookups >= 3:
             break
         remaining.pop(0)
-        e = {k: item[k] for k in ("id", "time", "ref", "text")}
+        # An item queued by an earlier version has no object.
+        e = {k: item[k] for k in ("id", "time", "ref", "object", "text") if k in item}
         if item["comment"]:
             lookups += 1
             try:
@@ -249,20 +252,21 @@ def open_work(c, req, fetch):
         if not (unseen or failed):
             continue
         repo = r["repository"]["nameWithOwner"]
-        detail = (
-            f"Последнее обращение @{actor}: " + (activity.get("bodyText") or "")[:750]
-            if unseen
-            else ""
-        )
+        detail = []
+        if unseen:
+            detail.append(f"последнее обращение @{actor}: " + (activity.get("bodyText") or "")[:750])
         if failed:
-            detail += " · проверки текущего коммита: " + checks
+            detail.append("проверки текущего коммита: " + checks)
         key = f"{repo}/{r['number']}/{when if unseen else ''}/{commit.get('oid','') if failed else ''}"
         events.append(
             {
                 "id": "weekly/" + key,
                 "ref": r["url"],
+                "object": f"{repo}/{r['number']}",
                 "time": now,
-                "text": f"Недельная сверка: {repo} #{r['number']} · {r['title']}\n{detail}",
+                # The first line matches the notifications of the same issue or pull request.
+                "text": f"{repo} · {'PullRequest' if 'reviews' in r else 'Issue'} · {r['title']}\n"
+                f"Недельная сверка #{r['number']}: " + " · ".join(detail),
             }
         )
     if result["pageInfo"]["hasNextPage"]:
