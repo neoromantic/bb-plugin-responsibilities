@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-responsibilities",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "Shows which threads need you, highlights manager threads, filters the BB thread list, adds New child thread, and optionally runs nodes of responsibilities with signal subscriptions.",
   "license": "MIT",
   "repository": {
@@ -15,6 +15,8 @@
     "child-thread.ts",
     "child.tsx",
     "contract.ts",
+    "duties.ts",
+    "duty-list.tsx",
     "files.ts",
     "filter.ts",
     "instructions.ts",
@@ -53,6 +55,8 @@
     "assets/compact-theme-light.png",
     "assets/nodes-settings.png",
     "assets/nodes-values.png",
+    "assets/nodes-duties.png",
+    "assets/nodes-duties-activity.png",
     "assets/nodes-rhythms.png",
     "assets/README.md",
     "THIRD_PARTY_NOTICES"

@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import { goalState, readMeasures } from "../keeper/state";
 import {
   type Card,
@@ -12,6 +14,7 @@ import {
   STRENGTHS,
   valueRoot,
 } from "../lib/cards";
+import { VAULT } from "../lib/home";
 import { entries } from "../lib/journal";
 import { dayCard, due, rhythms } from "../lib/reviews";
 import { signalBoard } from "../lib/subscriptions";
@@ -112,6 +115,7 @@ export function run(argv: string[]) {
           : valueSide(card)),
         ...(card.kind === "goal" ? goalState(card, measures) : {}),
         now: card.now,
+        changedAt: Math.floor(statSync(join(VAULT, card.note)).mtimeMs),
         measure: card.measure ? { good: card.measure.good, unit: card.measure.unit ?? null } : null,
         sprout: card.sprout ? { by: card.parent ?? null, at: card.sprout } : null,
         asleep: card.asleep ? { by: responsibilities?.key ?? null, at: card.asleep } : null,

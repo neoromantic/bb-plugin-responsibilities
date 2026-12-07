@@ -15,6 +15,7 @@ import {
   sheet,
   trial,
   UI,
+  unfolded,
   unnamed,
   valueRows,
   watch,
@@ -119,14 +120,15 @@ test("the funnel keeps values below «ровно», in focus, with an open dispu
   ]);
 });
 
-test("«Ответственности»: the tree with sprouts raised onto closed branches; the funnel keeps sprouts and focus", () => {
-  const rows = dutyRows(ix, UI, null);
+test("«Ответственности»: the tree with sprouts raised onto closed branches; a selected node opens its branch and no other closes; the funnel keeps sprouts and focus", () => {
+  const rows = dutyRows(ix, UI);
   expect(rows.map((row) => row.title)).toEqual(["Всё", "Дом", "Продукты", "Сауна"]);
   expect(rows.find((row) => row.title === "Дом")!).toMatchObject({
     open: false,
     sproutInside: true,
   });
-  expect(dutyRows(ix, UI, "parents").map((row) => row.title)).toEqual([
+  const home = unfolded(ix, UI.flipped, "parents");
+  expect(dutyRows(ix, { ...UI, flipped: home }).map((row) => row.title)).toEqual([
     "Всё",
     "Дом",
     "Квартира",
@@ -136,7 +138,24 @@ test("«Ответственности»: the tree with sprouts raised onto clos
     "Продукты",
     "Сауна",
   ]);
-  expect(dutyRows(ix, { ...UI, important: true }, null).map((row) => row.title)).toEqual([
+  expect(unfolded(ix, home, "flat")).toBe(home);
+  const both = unfolded(ix, home, "notes-app");
+  expect(dutyRows(ix, { ...UI, flipped: both }).map((row) => row.title)).toEqual([
+    "Всё",
+    "Дом",
+    "Квартира",
+    "Родители",
+    "Спорт",
+    "Ужины",
+    "Продукты",
+    "Заметки",
+    "Сайт",
+    "Сауна",
+  ]);
+  const closed = new Set(["r/everything"]);
+  expect(dutyRows(ix, { ...UI, flipped: closed }).map((row) => row.title)).toEqual(["Всё"]);
+  expect([...unfolded(ix, closed, "household")]).toEqual([]);
+  expect(dutyRows(ix, { ...UI, important: true }).map((row) => row.title)).toEqual([
     "Всё",
     "Дом",
     "Родители",
@@ -256,7 +275,7 @@ test("the dues of a strip: behind now the answered ones and the grid since the n
 test("«Ритмы»: a mark only for a look whose turn began, dues only where the plugin wakes the node, and one reason in place of the next due", () => {
   const rows = rowsOf(live);
   expect(Object.keys(rows)).toEqual(
-    dutyRows(new Index(live, NOW), open, null).map((row) => row.node.key),
+    dutyRows(new Index(live, NOW), open).map((row) => row.node.key),
   );
   expect(Object.values(rows).map((row) => [row.title, row.by, row.off, row.next.text])).toEqual([
     ["Всё", "owner", false, "вт 17 ноя"],

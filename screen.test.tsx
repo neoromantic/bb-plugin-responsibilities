@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DAY, exportSchema, type Board, type Look } from "./board";
-import { UI, type Request, type Ui } from "./nodes";
+import type { Threads } from "./duties";
+import { Index, UI, unfolded, type Request, type Ui } from "./nodes";
 import { ThreadSubscriptions } from "./monitoring";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
 
@@ -85,7 +86,7 @@ const rhythms: Board = {
     { from: NOW - 7.25 * DAY, to: null },
   ],
 };
-const unfolded: Ui = {
+const opened: Ui = {
   ...UI,
   lens: "duties",
   flipped: new Set(["r/everything/household", "r/everything/products"]),
@@ -94,6 +95,13 @@ const rowOf = (page: string, title: string) =>
   page.split('class="row rr').find((row) => row.includes(`<span class="ti">${title}</span>`))!;
 const strip = (row: string, side: "sw" | "sn") =>
   row.split(`class="strip ${side}"`)[1]!.split("</svg>")[0]!;
+const shown = (key: string, order: Ui["order"] = "tree") =>
+  ({
+    ...UI,
+    lens: "duties",
+    order,
+    flipped: unfolded(new Index(board, NOW), UI.flipped, key),
+  }) satisfies Ui;
 const nothing = async () => null;
 const actions: Actions = {
   go() {},
@@ -155,13 +163,23 @@ function render(
     ui = UI,
     data = board,
     requests = [],
-  }: { theme?: string; ui?: Ui; data?: Board; requests?: Request[] } = {},
+    threads = { status: "loading" },
+    now = NOW,
+  }: {
+    theme?: string;
+    ui?: Ui;
+    data?: Board;
+    requests?: Request[];
+    threads?: Threads;
+    now?: number;
+  } = {},
 ) {
   const side = renderToStaticMarkup(
     <Sidebar
       board={data}
       requests={requests}
-      now={NOW}
+      threads={threads}
+      now={now}
       ui={ui}
       setUi={() => {}}
       subPath={subPath}
@@ -172,7 +190,8 @@ function render(
     <Page
       board={data}
       requests={requests}
-      now={NOW}
+      threads={threads}
+      now={now}
       subPath={subPath}
       actions={actions}
       chat={chat}
@@ -210,13 +229,100 @@ test("the left panel: «Нужен ты» with its count, the journal of today, 
   expect(side).toContain("Жизнь целиком");
   expect(side).toContain('<span class="cnt soft">1 открыт</span>');
   expect(side).toContain('<div class="grp">Ограничения<span>2</span></div>');
-  const duties = render("duties", "n/parents", { ui: { ...UI, lens: "duties" } }).side;
+  const duties = render("duties", "n/parents", { ui: shown("parents") }).side;
   expect(duties).toContain('placeholder="Найти узел"');
-  expect(duties.match(/class="row[^"]*sel"/g)).toHaveLength(1);
+  expect(duties.match(/class="dl-row[^"]*sel"/g)).toHaveLength(1);
   expect(duties).toContain("Родители");
   expect(render("values-empty", "", { ui: { ...UI, query: "нет такого" } }).side).toContain(
     "Ничего не нашлось.",
   );
+});
+
+test("«Ответственности»: the tree with each thread's last moment, and every node once by activity or by its card's change", () => {
+  const now = new Date(2026, 11, 7, 5, 51).getTime();
+  const at = (day: number, hour: number, minute: number) =>
+    new Date(2026, 11, day, hour, minute).getTime();
+  const idle = {
+    parentThreadId: "thr_life",
+    status: "idle",
+    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
+    hasPendingInteraction: false,
+    queuedWork: "none",
+    isUnread: false,
+    lastReadAt: null,
+    latestAttentionAt: at(1, 9, 0),
+    indicator: "none",
+    createdAt: at(1, 9, 0),
+  } as const;
+  const threads = {
+    status: "ready",
+    byId: new Map([
+      ["thr_parents", { ...idle, id: "thr_parents" }],
+      ["thr_flat", { ...idle, id: "thr_flat", status: "error", latestAttentionAt: at(6, 23, 58) }],
+      ["thr_body", { ...idle, id: "thr_body", status: "active", hasPendingInteraction: true }],
+    ]),
+    attention: new Map([
+      [
+        "thr_parents",
+        {
+          threadId: "thr_parents",
+          resultAt: at(7, 4, 12),
+          quietAttentionAt: null,
+          seenAt: null,
+          recentHiddenAt: null,
+        },
+      ],
+    ]),
+  } satisfies Threads;
+  const duties = (order: Ui["order"], changes: Partial<Parameters<typeof render>[2]> = {}) =>
+    render(`duties-${order}`, "", {
+      ui: { ...UI, lens: "duties", order },
+      threads,
+      now,
+      ...changes,
+    });
+
+  for (const theme of ["", "dark"])
+    for (const order of ["tree", "activity", "changed"] as const)
+      render(`duties-${order}`, "n/parents", { theme, ui: shown("parents", order), threads, now });
+  const tree = duties("tree").side;
+  expect(tree).toContain('aria-pressed="true" title="Дерево ответственностей"');
+  expect(tree).toContain(
+    '<select aria-label="Порядок списка"><option value="tree" selected="">Дерево</option><option value="activity">Активность</option><option value="changed">Изменения</option></select>',
+  );
+  expect(tree).not.toContain("Родители");
+  expect(tree).toContain('<span class="dl-ti">Дом</span><span class="dl-tw" role="button"');
+  expect(tree).toContain('<span class="dl-st">нет данных</span>');
+  const open = render("duties-open", "n/parents", { ui: shown("parents"), threads, now });
+  expect(open.side).toContain('style="--d:2"');
+  expect(open.side).toContain(
+    '<span class="dl-ti">Родители</span><span class="dl-mk"><span class="fxm" title="В фокусе">◎</span><span class="dl-th unread" title="не прочитано">•</span></span><span class="dl-st new">04:12</span>',
+  );
+  expect(open.side).toContain(
+    '<span class="dl-th failed" title="сбой">✕</span></span><span class="dl-st">вчера</span></span><span class="dl-st">23:58</span>',
+  );
+  expect(open.side).toContain('<span class="dl-th waiting" title="ждёт твоего ответа">?</span>');
+  expect(open.page).toContain(
+    "<h4>Активность</h4><p>Тред: последний ответ сегодня в 04:12, не прочитано</p><p>Карточка: время изменения неизвестно</p>",
+  );
+
+  const active = duties("activity").side;
+  expect(active).toContain('<option value="activity" selected="">Активность</option>');
+  expect(active.match(/class="grp">[^<]+/g)).toEqual([
+    'class="grp">Сегодня',
+    'class="grp">Вчера',
+    'class="grp">Без даты',
+  ]);
+  expect(active.match(/class="dl-row/g)).toHaveLength(10);
+  expect(active).toContain('<span class="dl-ti">Родители</span><span class="dl-br">Дом</span>');
+  expect(active).toContain('<span class="dl-st">нет треда</span>');
+  expect(duties("activity", { threads: { status: "loading" } }).side).toContain("Читаю треды…");
+  expect(duties("activity", { threads: { status: "error" } }).side).toContain(
+    "Не получилось прочитать треды BB",
+  );
+  const changed = duties("changed", { threads: { status: "error" } }).side;
+  expect(changed.match(/class="grp">[^<]+/g)).toEqual(['class="grp">Без даты']);
+  expect(changed.match(/class="dl-row/g)).toHaveLength(10);
 });
 
 test("«Нужен ты»: BB's open questions, the day's review and the due reviews; a first responsibility to create when there are no nodes", () => {
@@ -289,8 +395,7 @@ test("the journal: by day, with «Переиграть» for a principle and «�
 });
 
 test("a responsibility: its conversation with the bands over it, and its card", () => {
-  for (const theme of ["", "dark"])
-    render("duty", "n/parents", { theme, ui: { ...UI, lens: "duties" } });
+  for (const theme of ["", "dark"]) render("duty", "n/parents", { theme, ui: shown("parents") });
   const { page } = render("duty", "n/parents");
   expect(page).toContain('data-chat="thr_parents"');
   expect(page).toContain("Звонки, поездки и подарки родителям.");
@@ -312,24 +417,15 @@ test("a responsibility: its conversation with the bands over it, and its card", 
 
 test("«Ритмы»: the whole tree with each rhythm's label, its strip, the last look and the next due", () => {
   for (const theme of ["", "dark"])
-    render("rhythms", "rhythms", { theme, ui: unfolded, data: rhythms });
-  const { side, page } = render("rhythms", "rhythms", { ui: unfolded, data: rhythms });
+    render("rhythms", "rhythms", { theme, ui: opened, data: rhythms });
+  const { side, page } = render("rhythms", "rhythms", { ui: opened, data: rhythms });
   expect(route("rhythms")).toEqual({ page: "rhythms" });
   expect(side).toContain('class="pin sel"');
   expect(side.indexOf("<span>Журнал</span>")).toBeLessThan(side.indexOf("<span>Ритмы</span>"));
   expect(side.indexOf("<span>Ритмы</span>")).toBeLessThan(side.indexOf("<span>Мониторинг</span>"));
-  expect(side.match(/class="rt"[^>]*>([^<]*)</g)!.map((tag) => tag.split(">")[1])).toEqual([
-    "н<",
-    "н<",
-    "м<",
-    "2н<",
-    "д<",
-    "м<",
-    "соб<",
-    "н<",
-    "н<",
-    "—<",
-  ]);
+  expect(side).toContain("Всё — сам\nРитм: неделя\n");
+  expect(side).toContain("Родители — советуется\nРитм: 2 недели\n");
+  expect(side).not.toContain("Сауна — сам\nРитм");
   expect(page).toContain("по выбранным ритмам </span>≈ 1,4 взгляда в день");
   expect(page).not.toContain("Взгляды выключены");
   for (const label of [
@@ -351,7 +447,7 @@ test("«Ритмы»: the whole tree with each rhythm's label, its strip, the la
   expect(page).not.toContain("черновик");
   expect(page.match(/class="row rr/g)).toHaveLength(10);
   expect(page.match(/<span class="ti">([^<]+)</g)!.map((title) => title.slice(17, -1))).toEqual(
-    side.match(/<span class="ti">([^<]+)</g)!.map((title) => title.slice(17, -1)),
+    side.match(/<span class="dl-ti">([^<]+)</g)!.map((title) => title.slice(20, -1)),
   );
 
   const root = rowOf(page, "Всё");
@@ -428,7 +524,7 @@ test("«Ритмы»: a look whose turn has not begun leaves a bare due, and the
     ],
   };
   const sport = strip(
-    rowOf(render("rhythms-bare", "rhythms", { ui: unfolded, data }).page, "Спорт"),
+    rowOf(render("rhythms-bare", "rhythms", { ui: opened, data }).page, "Спорт"),
     "sw",
   );
   expect(sport.match(/class="m now"/g)).toHaveLength(2);
@@ -438,7 +534,7 @@ test("«Ритмы»: a look whose turn has not begun leaves a bare due, and the
 });
 
 test("«Ритмы»: a stretch without the plugin is a band and a break in the line, never silence", () => {
-  const { page } = render("rhythms", "rhythms", { ui: unfolded, data: rhythms });
+  const { page } = render("rhythms", "rhythms", { ui: opened, data: rhythms });
   const wide = strip(rowOf(page, "Сауна"), "sw");
   expect(wide).toContain("<title>Нет наблюдений · 4 ноя – 6 ноя</title>");
   expect(wide).toContain("<title>Нет наблюдений · 2 окт – 8 окт</title>");
@@ -447,7 +543,7 @@ test("«Ритмы»: a stretch without the plugin is a band and a break in the 
   expect(strip(rowOf(page, "Сауна"), "sn").match(/class="gap"/g)).toHaveLength(1);
   expect(page.split('class="rr hd"')[1]!.split("</svg>")[0]).toContain("нет наблюдений");
   const blind = render("rhythms-blind", "rhythms", {
-    ui: unfolded,
+    ui: opened,
     data: { ...rhythms, observed: [] },
   }).page;
   expect(strip(rowOf(blind, "Сауна"), "sw")).toContain('class="ax" d=""');
@@ -455,7 +551,7 @@ test("«Ритмы»: a stretch without the plugin is a band and a break in the 
 
 test("«Ритмы» with «Looks» off says so once: the rows keep their marks and answered dues and lose the ones ahead", () => {
   const { page } = render("rhythms-off", "rhythms", {
-    ui: unfolded,
+    ui: opened,
     data: { ...rhythms, looksOn: false, grid: {} },
   });
   expect(page.match(/Взгляды выключены: ритмы выбраны, но никого не будят\./g)).toHaveLength(1);
@@ -479,7 +575,7 @@ test("«Ритмы» with «Looks» off says so once: the rows keep their marks 
 
 test("the card's «Ритм»: the buttons, who chose it, and what the rhythm is doing now", () => {
   for (const theme of ["", "dark"])
-    render("rhythm-card", "n/household", { theme, ui: unfolded, data: rhythms });
+    render("rhythm-card", "n/household", { theme, ui: opened, data: rhythms });
   const card = (key: string, data = rhythms) =>
     render(`rhythm-card-${key}`, `n/${key}`, { data }).page.split("<h4>Ритм")[1]!.split("</p>")[0]!;
   expect(card("household")).toStartWith("<span>по поручению</span></h4>");

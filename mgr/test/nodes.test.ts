@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { thread, tree, world } from "./world.test-utils";
 
@@ -107,6 +108,18 @@ test("init grows a working tree from empty folders: values, relations, focus, re
   ]);
   expect(board).not.toHaveProperty("pendingInteractions");
   expect(board).not.toHaveProperty("asks");
+
+  const card = join(w.notes, "Жизнь целиком/Здоровье/Здоровье.md");
+  const written = new Date(2026, 10, 3, 9, 30);
+  utimesSync(card, written, written);
+  const changedAt = () =>
+    JSON.parse(ok(["export", "--json"])).nodes.find(
+      (node: { key: string }) => node.key === "zdorove",
+    ).changedAt;
+  ok(["index"]);
+  expect(changedAt()).toBe(written.getTime());
+  ok(["card", "set", "zdorove", "Что это", "Тело и сон в порядке"]);
+  expect(changedAt()).toBeGreaterThan(written.getTime());
 
   ok(["dispute", "reopen", "zdorove~rabota-dopozdna"]);
   expect(ok(["principle", "list", "zdorove"])).toBe("принципов пока нет");
