@@ -1,18 +1,23 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { exportSchema, questions, type Board } from "./board";
+import { DAY, exportSchema, questions, rhythmName, standing, type Board } from "./board";
 import {
+  dueTicks,
   dutyRows,
   Index,
   journalLine,
   journalToday,
   levers,
+  looksPerDay,
   needCount,
+  rhythmLabels,
+  rhythmRows,
   sheet,
   trial,
   UI,
   unnamed,
   valueRows,
+  watch,
   lanes,
   activity,
   measureLine,
@@ -27,6 +32,13 @@ const board: Board = {
   owner: { id: "owner", name: "" },
   notes: { root: "/notes", obsidian: true },
   collector: true,
+  looksOn: false,
+  asking: [],
+  automations: {},
+  grid: {},
+  looks: [],
+  runs: [],
+  observed: [],
 };
 const NOW = Date.parse("2026-11-13T08:00:00.000Z");
 const ix = new Index(board, NOW);
@@ -130,6 +142,211 @@ test("«Ответственности»: the tree with sprouts raised onto clos
     "Родители",
     "Ужины",
   ]);
+});
+
+test("a rhythm's labels at three lengths; the short one is д, н, 2н, м, 10д, соб, «своё» for a BB schedule's label, or a dash", () => {
+  expect(
+    (["события", "день", "неделя", "месяц", 14, 10, "дважды в день", null] as const).map(
+      (rhythm) => rhythmLabels(rhythm).short,
+    ),
+  ).toEqual(["соб", "д", "н", "м", "2н", "10д", "своё", "—"]);
+  expect(rhythmLabels(14)).toEqual({ full: "2 недели", mid: "2 нед", short: "2н" });
+  expect(rhythmLabels(10)).toEqual({ full: "10 дн.", mid: "10 дн", short: "10д" });
+  expect(rhythmLabels("месяц")).toEqual({ full: "месяц", mid: "мес", short: "м" });
+  expect([7, 21, 3].map(rhythmName)).toEqual(["1 неделя", "3 недели", "3 дн."]);
+});
+
+test("one reason, the first that holds, says why the plugin does not wake a node", () => {
+  const node = { level: "сам", sprout: null, threadId: "thr", rhythm: "неделя" } as const;
+  expect(standing(node)).toBeNull();
+  expect(standing({ ...node, rhythm: 14 })).toBeNull();
+  expect(standing({ ...node, sprout: { by: "root", at: "" }, level: "спит" })).toBe(
+    "после «Оставить»",
+  );
+  expect(standing({ ...node, level: "спит", threadId: null })).toBe("спит");
+  expect(standing({ ...node, level: null })).toBe("спит");
+  expect(standing({ ...node, threadId: null, rhythm: null })).toBe("нет треда");
+  expect(standing({ ...node, rhythm: null })).toBe("ритм не выбран");
+  expect(standing({ ...node, rhythm: "события" })).toBe("по событию");
+  const bound = { ...node, rhythm: "дважды в день", rhythmAutomation: "auto_1" };
+  expect(standing(bound, { auto_1: "on" })).toBe("своё расписание BB");
+  expect(standing(bound, { auto_1: "paused" })).toBe("своё расписание на паузе");
+  expect(standing(bound)).toBe("своё расписание недоступно");
+});
+
+const at = (days: number) => NOW + days * DAY;
+const look = (
+  key: string,
+  due: number,
+  result: Board["looks"][number]["result"],
+  started: number | null = due,
+  ended: number | null = started,
+) => ({
+  key,
+  due: at(due),
+  sentAt: at(due),
+  startedAt: started === null ? null : at(started),
+  endedAt: ended === null ? null : at(ended),
+  result,
+});
+const live: Board = {
+  ...board,
+  looksOn: true,
+  asking: ["thr_flat"],
+  automations: { auto_notes: "on" },
+  grid: {
+    everything: { since: at(-12), due: at(4) },
+    household: { since: at(-30), due: at(2) },
+    fitness: { since: at(-1.7), due: at(-0.5) },
+    parents: { since: at(-30), due: at(13) },
+    flat: { since: at(-40), due: at(5) },
+  },
+  looks: [
+    look("everything", -17, "same", -16.5),
+    look("everything", -3, "now"),
+    look("household", -5, "unfinished"),
+    look("household", 0, null, null, null),
+    look("flat", -2, "asked"),
+    look("parents", -1, null, -1, null),
+  ],
+  runs: [
+    { key: "everything", at: at(-9) },
+    { key: "notes-app", at: at(-4) },
+  ],
+  observed: [
+    { from: at(-10), to: at(-5) },
+    { from: at(-3), to: null },
+  ],
+};
+const open = { ...UI, flipped: new Set(["r/everything/household", "r/everything/products"]) };
+const rowsOf = (data: Board) =>
+  Object.fromEntries(rhythmRows(new Index(data, NOW), open).map((row) => [row.node.key, row]));
+
+test("the dues of a strip: behind now the answered ones and the grid since the node joined it, ahead the grid unless the rhythm stands", () => {
+  const grid = { period: 7 * DAY, since: at(-13), due: at(2), ahead: true };
+  expect(dueTicks({ dues: [at(-26)], grid }, at(-42), at(10), NOW)).toEqual({
+    past: [at(-26), at(-12), at(-5)],
+    next: at(2),
+    ahead: [at(9)],
+  });
+  expect(dueTicks({ dues: [at(-26)], grid }, at(-21), at(1), NOW)).toEqual({
+    past: [at(-12), at(-5)],
+    next: null,
+    ahead: [],
+  });
+  expect(dueTicks({ dues: [], grid: { ...grid, ahead: false } }, at(-42), at(10), NOW)).toEqual({
+    past: [at(-12), at(-5)],
+    next: null,
+    ahead: [],
+  });
+  expect(
+    dueTicks({ dues: [at(-5)], grid: { ...grid, due: at(-5) } }, at(-42), at(10), NOW),
+  ).toEqual({
+    past: [at(-12)],
+    next: at(-5),
+    ahead: [at(2), at(9)],
+  });
+  expect(dueTicks({ dues: [at(-3)], grid: null }, at(-42), at(10), NOW)).toEqual({
+    past: [at(-3)],
+    next: null,
+    ahead: [],
+  });
+});
+
+test("«Ритмы»: a mark only for a look whose turn began, dues only where the plugin wakes the node, and one reason in place of the next due", () => {
+  const rows = rowsOf(live);
+  expect(Object.keys(rows)).toEqual(
+    dutyRows(new Index(live, NOW), open, null).map((row) => row.node.key),
+  );
+  expect(Object.values(rows).map((row) => [row.title, row.by, row.off, row.next.text])).toEqual([
+    ["Всё", "owner", false, "вт 17 ноя"],
+    ["Дом", "delegated", false, "вс 15 ноя"],
+    ["Квартира", "delegated", false, "ждёт твоего ответа"],
+    ["Родители", "owner", false, "идёт сейчас"],
+    ["Спорт", "owner", false, "вчера"],
+    ["Ужины", "owner", true, "после «Оставить»"],
+    ["Продукты", "owner", false, "по событию"],
+    ["Заметки", "owner", true, "своё расписание BB"],
+    ["Сайт", "owner", true, "спит"],
+    ["Сауна", "none", false, "ритм не выбран"],
+  ]);
+  expect(rows.everything!.marks).toEqual([
+    { at: at(-16.5), kind: "same" },
+    { at: at(-3), kind: "now" },
+    { at: at(-9), kind: "run" },
+  ]);
+  expect(rows.everything!.dues).toEqual([at(-17), at(-3)]);
+  expect(rows.household!.marks).toEqual([{ at: at(-5), kind: "unfinished" }]);
+  expect(rows.household!.dues).toEqual([at(-5), at(0)]);
+  expect(rows.fitness!.marks).toEqual([]);
+  expect(rows.fitness!.last).toBeNull();
+  expect(rows.parents!.marks).toEqual([{ at: at(-1), kind: "going" }]);
+  expect(rows["notes-app"]!.marks).toEqual([{ at: at(-4), kind: "run" }]);
+  expect(rows.everything!.grid).toEqual({
+    period: 7 * DAY,
+    since: at(-12),
+    due: at(4),
+    ahead: true,
+  });
+  expect(rows.flat!.grid).toMatchObject({ period: 30 * DAY, ahead: false });
+  for (const key of ["dinners", "products", "notes-app", "site", "sauna"])
+    expect(rows[key]!.grid).toBeNull();
+  expect(rows.everything!.last).toEqual({
+    day: "10 ноя",
+    result: "обновил «Сейчас»",
+    now: "План на декабрь собран.",
+  });
+  expect(rows.household!.last).toEqual({ day: "8 ноя", result: "ход не завершился", now: "" });
+  expect(rows.flat!.last).toEqual({ day: "11 ноя", result: "спросил тебя", now: "" });
+
+  const paused = rowsOf({ ...live, automations: { auto_notes: "paused" } });
+  expect(paused["notes-app"]!.next).toEqual({ text: "своё расписание на паузе", why: true });
+  expect(rowsOf({ ...live, automations: {} })["notes-app"]!.next.text).toBe(
+    "своё расписание недоступно",
+  );
+  expect(rowsOf({ ...live, grid: {} }).everything!.next.text).toBe("срок назначается");
+
+  const off = rowsOf({ ...live, looksOn: false });
+  expect(Object.values(off).map((row) => row.grid)).toEqual(Array(10).fill(null));
+  expect(Object.values(off).map((row) => row.next.text)).toEqual([
+    "—",
+    "—",
+    "—",
+    "—",
+    "—",
+    "после «Оставить»",
+    "по событию",
+    "своё расписание BB",
+    "спит",
+    "ритм не выбран",
+  ]);
+  expect(off.everything!.off).toBe(true);
+  expect(off.everything!.marks).toHaveLength(3);
+  expect(off.everything!.dues).toEqual([at(-17), at(-3)]);
+});
+
+test("a stretch the plugin did not run in is told apart from a quiet one: before it first ran, and between its runs", () => {
+  expect(watch(live, at(-21), NOW)).toEqual({
+    gaps: [
+      { from: at(-21), to: at(-10) },
+      { from: at(-5), to: at(-3) },
+    ],
+    seen: [
+      { from: at(-10), to: at(-5) },
+      { from: at(-3), to: NOW },
+    ],
+  });
+  expect(watch(live, at(-4), NOW)).toEqual({
+    gaps: [{ from: at(-4), to: at(-3) }],
+    seen: [{ from: at(-3), to: NOW }],
+  });
+  expect(watch(board, at(-21), NOW)).toEqual({ gaps: [{ from: at(-21), to: NOW }], seen: [] });
+});
+
+test("the looks a day: the periods of the nodes the plugin wakes, whatever the switch says", () => {
+  expect(looksPerDay(new Index(live, NOW))).toBe("1,4 взгляда");
+  expect(looksPerDay(new Index({ ...live, looksOn: false, grid: {} }, NOW))).toBe("1,4 взгляда");
+  expect(looksPerDay(new Index(board, NOW))).toBe("1,4 взгляда");
 });
 
 test("«Нужен ты» counts BB's open questions and the day's review while it waits", () => {

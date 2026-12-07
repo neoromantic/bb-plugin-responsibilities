@@ -3,9 +3,11 @@ import { join } from "node:path";
 import {
   FIELDS,
   guarded,
+  isRhythm,
   levelOf,
   loadCards,
   PRINCIPLES,
+  RHYTHM_HELP,
   saveCard,
   sectionOrder,
   WIRES,
@@ -45,8 +47,12 @@ export async function run(argv: string[]) {
     );
   if (field === "level" && card.thread && card.thread === process.env.BB_THREAD_ID)
     throw new Error(`свой уровень узел не меняет: это решает ${OWNER_NAME}`);
+  if (field === "rhythm" && card.thread && card.thread === process.env.BB_THREAD_ID)
+    throw new Error(`свой ритм узел не меняет: это решает ${OWNER_NAME}`);
   const file = join(VAULT, card.note);
   const parsed = [...WIRES, "horizon"].includes(field) ? value || undefined : Bun.YAML.parse(value);
+  if (field === "rhythm" && parsed != null && !isRhythm(parsed))
+    throw new Error(`rhythm: нужно ${RHYTHM_HELP}`);
   guarded([file, WIRING], () => {
     if (parts.includes(field))
       write(
@@ -61,6 +67,7 @@ export async function run(argv: string[]) {
           ...card,
           [field]: parsed,
           ...(field === "level" ? { asleep: undefined } : {}),
+          ...(field === "rhythm" ? { rhythm_by: undefined, rhythm_automation: undefined } : {}),
           ...(field === "title" ? { draft: undefined } : {}),
         },
         cards,

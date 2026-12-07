@@ -103,7 +103,13 @@ export function run(argv: string[]) {
           Object.entries(sections(card.body)).filter(([heading]) => heading !== PRINCIPLES),
         ),
         principles: principles(card),
-        ...(card.kind === "responsibility" ? {} : valueSide(card)),
+        ...(card.kind === "responsibility"
+          ? {
+              rhythm: card.rhythm ?? null,
+              rhythmBy: card.rhythm_by ?? null,
+              rhythmAutomation: card.rhythm_automation ?? null,
+            }
+          : valueSide(card)),
         ...(card.kind === "goal" ? goalState(card, measures) : {}),
         now: card.now,
         measure: card.measure ? { good: card.measure.good, unit: card.measure.unit ?? null } : null,

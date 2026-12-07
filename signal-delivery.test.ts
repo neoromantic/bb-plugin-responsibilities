@@ -1,7 +1,12 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { SIGNAL_SENDER_TABLE, savedSignalSender, signalDelivery } from "./signal-delivery";
+import {
+  SIGNAL_SENDER_TABLE,
+  savedSignalSender,
+  signalDelivery,
+  Undelivered,
+} from "./signal-delivery";
 
 const sender = {
   id: "thr_sender",
@@ -26,6 +31,7 @@ function fixture() {
     receipt: { ok: true, delivery: "sent", messageSequence: 4 } as object,
     metadata: { purpose: "signal-delivery" },
     review: null as string | null,
+    look: null as string | null,
   };
   const api = {
     pluginId: "responsibilities",
@@ -74,14 +80,20 @@ function fixture() {
     projectId: "proj_signals",
     environment: { type: "project-default" as const },
   });
-  const load = () =>
+  const joined: object[] = [];
+  const delivery = () =>
     signalDelivery(
       api,
       db as unknown as ReturnType<BbPluginApi["storage"]["database"]>,
       redeem,
       home,
+      async (thread) =>
+        state.look && thread === state.target
+          ? { text: state.look, receipt: (got) => joined.push(got) }
+          : null,
     );
-  return { calls, state, load, dispatch: load(), seen, db };
+  const load = () => delivery().dispatch;
+  return { calls, state, load, dispatch: load(), send: delivery().send, joined, seen, db };
 }
 
 test("only a single-use runner ticket can dispatch, never a caller's target or body", async () => {
@@ -190,5 +202,46 @@ test("uncertain redemption and lost receipts never authorize a retry; self and f
     dispatched: false,
     redeemed: true,
   });
+  expect(calls.send).toHaveLength(1);
+});
+
+test("a look due for the thread a signal goes to leads the same message and takes the same receipt", async () => {
+  const { dispatch, calls, state, joined } = fixture();
+  state.look = "Плановый взгляд по ритму «неделя». Прошлый: не было.";
+  const result = await dispatch([ticket]);
+  expect(calls.send).toHaveLength(1);
+  const text = (calls.send[0]!.input as { text: string }[])[0]!.text;
+  expect(text.startsWith(`${state.look}\n\nЦитаты из источников`)).toBe(true);
+  expect(text).toContain("bb signals ack 17 18 19");
+  expect(result).toMatchObject({ ok: true, delivery: "sent", messageSequence: 4 });
+  expect(joined).toEqual([{ ok: true, delivery: "sent", messageSequence: 4 }]);
+});
+
+test("a weekly review takes no look along, and a failed send gives the look no receipt", async () => {
+  const { dispatch, calls, state, joined } = fixture();
+  state.look = "Плановый взгляд";
+  state.review = "Обзор интересов";
+  await dispatch([ticket]);
+  expect((calls.send[0]!.input as { text: string }[])[0]!.text).toBe("Обзор интересов");
+  state.review = null;
+  state.receipt = { ok: false };
+  expect(await dispatch(["b".repeat(64)])).toMatchObject({ ok: false, uncertain: true });
+  expect(joined).toEqual([]);
+});
+
+test("the plugin's own message goes from the same sender, and says so when it never reached BB", async () => {
+  const { send, calls, state } = fixture();
+  expect(await send("thr_owner", "Плановый взгляд")).toEqual({
+    ok: true,
+    delivery: "sent",
+    messageSequence: 4,
+  });
+  expect(calls.send[0]).toMatchObject({
+    threadId: "thr_owner",
+    senderThreadId: "thr_sender",
+    mode: "queue-if-active",
+  });
+  state.sender.archivedAt = 1;
+  await expect(send("thr_owner", "Плановый взгляд")).rejects.toBeInstanceOf(Undelivered);
   expect(calls.send).toHaveLength(1);
 });

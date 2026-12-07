@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { exportSchema, type Board } from "./board";
+import { DAY, exportSchema, type Board, type Look } from "./board";
 import { UI, type Request, type Ui } from "./nodes";
 import { ThreadSubscriptions } from "./monitoring";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
@@ -15,8 +15,85 @@ const board: Board = {
   owner: { id: "owner", name: "" },
   notes: { root: "/notes", obsidian: true },
   collector: true,
+  looksOn: false,
+  asking: [],
+  automations: {},
+  grid: {},
+  looks: [],
+  runs: [],
+  observed: [],
 };
 const NOW = Date.parse("2026-11-13T08:00:00.000Z");
+const looked = (key: string, result: Look["result"], daysAgo: number[]) =>
+  daysAgo.map((days) => ({
+    key,
+    due: NOW - days * DAY,
+    sentAt: NOW - days * DAY,
+    startedAt: NOW - days * DAY,
+    endedAt: NOW - days * DAY + 180_000,
+    result,
+  }));
+const ran = (key: string, daysAgo: number[]) =>
+  daysAgo.map((days) => ({ key, at: NOW - days * DAY }));
+const daily = Array.from({ length: 36 }, (_, index) => index).filter(
+  (days) => days !== 8 && days !== 9 && days !== 6,
+);
+const since = NOW - 36 * DAY;
+const rhythms: Board = {
+  ...board,
+  looksOn: true,
+  asking: ["thr_flat"],
+  automations: { auto_notes: "on" },
+  grid: {
+    everything: { since, due: NOW + 4 * DAY },
+    household: { since, due: NOW + 2 * DAY },
+    fitness: { since, due: NOW + DAY },
+    parents: { since, due: NOW + 7 * DAY },
+    flat: { since, due: NOW + 28 * DAY },
+  },
+  looks: [
+    ...looked("everything", "now", [31, 24, 10, 3]),
+    ...looked("everything", "same", [17]),
+    ...looked("household", "now", [33, 5]),
+    ...looked("household", "same", [26]),
+    ...looked("household", "asked", [19]),
+    ...looked(
+      "fitness",
+      "now",
+      daily.filter((days) => days % 4 !== 1),
+    ),
+    ...looked(
+      "fitness",
+      "same",
+      daily.filter((days) => days % 4 === 1),
+    ),
+    ...looked("fitness", "unfinished", [6]),
+    ...looked("parents", "now", [21, 7]),
+    ...looked("flat", "same", [32]),
+    ...looked("flat", "asked", [2]),
+  ].toSorted((a, b) => a.sentAt - b.sentAt),
+  runs: [
+    ...ran("everything", [29, 22, 15]),
+    ...ran("household", [10]),
+    ...ran("parents", [30, 15]),
+    ...ran("products", [33, 27, 26, 18, 17, 4]),
+    ...ran("notes-app", [32, 25, 18, 11, 4]),
+    ...ran("sauna", [30]),
+  ].toSorted((a, b) => a.at - b.at),
+  observed: [
+    { from: since, to: NOW - 9.25 * DAY },
+    { from: NOW - 7.25 * DAY, to: null },
+  ],
+};
+const unfolded: Ui = {
+  ...UI,
+  lens: "duties",
+  flipped: new Set(["r/everything/household", "r/everything/products"]),
+};
+const rowOf = (page: string, title: string) =>
+  page.split('class="row rr').find((row) => row.includes(`<span class="ti">${title}</span>`))!;
+const strip = (row: string, side: "sw" | "sn") =>
+  row.split(`class="strip ${side}"`)[1]!.split("</svg>")[0]!;
 const nothing = async () => null;
 const actions: Actions = {
   go() {},
@@ -26,6 +103,7 @@ const actions: Actions = {
   createRoot: nothing,
   undo: nothing,
   setLevel: nothing,
+  setRhythm: nothing,
   keepSprout: nothing,
   removeSprout: nothing,
   talk: nothing,
@@ -98,6 +176,8 @@ function render(
       subPath={subPath}
       actions={actions}
       chat={chat}
+      ui={ui}
+      setUi={() => {}}
     />,
   );
   const dir = process.env.BOARD_RENDER_DIR;
@@ -228,6 +308,211 @@ test("a responsibility: its conversation with the bands over it, and its card", 
   const sprout = render("duty-sprout", "n/dinners").page;
   expect(sprout).toContain("<b>Росток.</b> Создан узлом «Дом» 13 ноября.");
   expect(render("gone", "n/gone").page).toContain("Такого узла больше нет.");
+});
+
+test("«Ритмы»: the whole tree with each rhythm's label, its strip, the last look and the next due", () => {
+  for (const theme of ["", "dark"])
+    render("rhythms", "rhythms", { theme, ui: unfolded, data: rhythms });
+  const { side, page } = render("rhythms", "rhythms", { ui: unfolded, data: rhythms });
+  expect(route("rhythms")).toEqual({ page: "rhythms" });
+  expect(side).toContain('class="pin sel"');
+  expect(side.indexOf("<span>Журнал</span>")).toBeLessThan(side.indexOf("<span>Ритмы</span>"));
+  expect(side.indexOf("<span>Ритмы</span>")).toBeLessThan(side.indexOf("<span>Мониторинг</span>"));
+  expect(side.match(/class="rt"[^>]*>([^<]*)</g)!.map((tag) => tag.split(">")[1])).toEqual([
+    "н<",
+    "н<",
+    "м<",
+    "2н<",
+    "д<",
+    "м<",
+    "соб<",
+    "н<",
+    "н<",
+    "—<",
+  ]);
+  expect(page).toContain("по выбранным ритмам </span>≈ 1,4 взгляда в день");
+  expect(page).not.toContain("Взгляды выключены");
+  for (const label of [
+    "подтверждён тобой",
+    "выбран по поручению",
+    "взгляд: обновил «Сейчас»",
+    "взгляд: карточка не менялась",
+    "взгляд: спросил тебя",
+    "взгляд не завершён",
+    "другой ход — причина плагину не видна",
+    "срок по ритму",
+    "нет наблюдений",
+    "карточка та же",
+    "вопрос тебе",
+    "Последний взгляд",
+    "Следующий",
+  ])
+    expect(page).toContain(label);
+  expect(page).not.toContain("черновик");
+  expect(page.match(/class="row rr/g)).toHaveLength(10);
+  expect(page.match(/<span class="ti">([^<]+)</g)!.map((title) => title.slice(17, -1))).toEqual(
+    side.match(/<span class="ti">([^<]+)</g)!.map((title) => title.slice(17, -1)),
+  );
+
+  const root = rowOf(page, "Всё");
+  expect(root).toContain('<span class="chip owner"><span class="cf">неделя</span>');
+  expect(root).toContain("10 ноя · обновил «Сейчас»<em> — План на декабрь собран.</em>");
+  expect(root).toContain('<span class="next">вт 17 ноя</span>');
+  expect(root).toContain("<title>Ближайший срок · вт 17 ноя</title>");
+  expect(root).toContain("<title>Взгляд по ритму — карточка не менялась · вт 27 окт</title>");
+  expect(strip(root, "sw").match(/class="m now"/g)).toHaveLength(4);
+  expect(strip(root, "sw").match(/class="m run"/g)).toHaveLength(3);
+  expect(strip(root, "sn").match(/class="m (now|run)"/g)).toHaveLength(2 + 1);
+
+  const home = rowOf(page, "Дом");
+  expect(home).toContain('<span class="chip delegated">');
+  expect(home).toContain("<title>Взгляд по ритму — спросил тебя · вс 25 окт</title>");
+  expect(home).toContain('<span class="next">вс 15 ноя</span>');
+
+  const sport = rowOf(page, "Спорт");
+  expect(sport).toContain('<span class="cf">день</span><span class="cm">день</span>');
+  expect(sport).toContain("сегодня · обновил «Сейчас»");
+  expect(sport).toContain('<span class="next">завтра</span>');
+  expect(sport).toContain("<title>Взгляд начат — ход не завершился · сб 7 ноя</title>");
+  expect(sport).not.toContain("чт 5 ноя");
+  expect(sport).not.toContain("ср 4 ноя");
+
+  const parents = rowOf(page, "Родители");
+  expect(parents).toContain('<span class="cf">2 недели</span><span class="cm">2 нед</span>');
+  expect(strip(parents, "sw").match(/class="m run"/g)).toHaveLength(2);
+  expect(parents).toContain("<title>Другой ход — причина плагину не видна · чт 29 окт</title>");
+
+  const flat = rowOf(page, "Квартира");
+  expect(flat).toContain('<span class="chip delegated">');
+  expect(flat).toContain("11 ноя · спросил тебя</span>");
+  expect(flat).toContain('<span class="next why">ждёт твоего ответа</span>');
+  expect(flat).not.toContain("tk nx");
+  expect(flat).not.toContain("tk f");
+
+  const sprout = rowOf(page, "Ужины");
+  expect(sprout).toContain('<span class="chip owner off"><span class="cf">месяц</span>');
+  expect(sprout).toContain('<span class="next why">после «Оставить»</span>');
+  const events = rowOf(page, "Продукты");
+  expect(events).toContain('<span class="cf">события</span><span class="cm">соб</span>');
+  expect(events).toContain('<span class="next why">по событию</span>');
+  expect(strip(events, "sw").match(/class="m run"/g)).toHaveLength(6);
+  const own = rowOf(page, "Заметки");
+  expect(own).toContain('<span class="chip owner off">');
+  expect(own).toContain('<span class="next why">своё расписание BB</span>');
+  expect(strip(own, "sw").match(/class="m run"/g)).toHaveLength(5);
+  const asleep = rowOf(page, "Сайт");
+  expect(asleep).toContain('<span class="chip owner off">');
+  expect(asleep).toContain('<span class="next why">спит</span>');
+  const bare = rowOf(page, "Сауна");
+  expect(bare).toContain('<span class="chip none">');
+  expect(bare).toContain('<span class="next why">ритм не выбран</span>');
+  for (const row of [sprout, events, own, asleep, bare]) {
+    expect(row).toContain('<span class="last none">—</span>');
+    expect(row).not.toContain('class="tk');
+    expect(row).not.toContain('class="m now"');
+  }
+  expect(sprout).not.toContain('class="m ');
+  expect(asleep).not.toContain('class="m ');
+});
+
+test("«Ритмы»: a look whose turn has not begun leaves a bare due, and the grid is not drawn back past the day the node joined it", () => {
+  const joined = NOW - 9.5 * DAY;
+  const data: Board = {
+    ...rhythms,
+    grid: { ...rhythms.grid, fitness: { since: joined, due: NOW + DAY } },
+    looks: [
+      ...looked("fitness", "now", [9, 8]),
+      { ...looked("fitness", null, [3])[0]!, startedAt: null, endedAt: null },
+      { ...looked("fitness", null, [2])[0]!, startedAt: null },
+      { ...looked("fitness", null, [0.2])[0]!, endedAt: null },
+    ],
+  };
+  const sport = strip(
+    rowOf(render("rhythms-bare", "rhythms", { ui: unfolded, data }).page, "Спорт"),
+    "sw",
+  );
+  expect(sport.match(/class="m now"/g)).toHaveLength(2);
+  expect(sport.match(/class="m going"/g)).toHaveLength(1);
+  expect(sport.match(/class="m /g)).toHaveLength(3);
+  expect(sport.match(/class="tk" d="([^"]+)"/)![1]!.match(/M/g)).toHaveLength(10 + 1);
+});
+
+test("«Ритмы»: a stretch without the plugin is a band and a break in the line, never silence", () => {
+  const { page } = render("rhythms", "rhythms", { ui: unfolded, data: rhythms });
+  const wide = strip(rowOf(page, "Сауна"), "sw");
+  expect(wide).toContain("<title>Нет наблюдений · 4 ноя – 6 ноя</title>");
+  expect(wide).toContain("<title>Нет наблюдений · 2 окт – 8 окт</title>");
+  expect(wide.match(/class="gap"/g)).toHaveLength(2);
+  expect(wide.match(/class="ax" d="([^"]+)"/)![1]!.match(/M/g)).toHaveLength(2);
+  expect(strip(rowOf(page, "Сауна"), "sn").match(/class="gap"/g)).toHaveLength(1);
+  expect(page.split('class="rr hd"')[1]!.split("</svg>")[0]).toContain("нет наблюдений");
+  const blind = render("rhythms-blind", "rhythms", {
+    ui: unfolded,
+    data: { ...rhythms, observed: [] },
+  }).page;
+  expect(strip(rowOf(blind, "Сауна"), "sw")).toContain('class="ax" d=""');
+});
+
+test("«Ритмы» with «Looks» off says so once: the rows keep their marks and answered dues and lose the ones ahead", () => {
+  const { page } = render("rhythms-off", "rhythms", {
+    ui: unfolded,
+    data: { ...rhythms, looksOn: false, grid: {} },
+  });
+  expect(page.match(/Взгляды выключены: ритмы выбраны, но никого не будят\./g)).toHaveLength(1);
+  const root = rowOf(page, "Всё");
+  expect(root).toContain('<span class="chip owner off">');
+  expect(root).toContain('<span class="next why">—</span>');
+  expect(root).not.toContain("tk nx");
+  expect(root).not.toContain("tk f");
+  expect(
+    strip(root, "sw")
+      .match(/class="tk" d="([^"]+)"/)![1]!
+      .match(/M/g),
+  ).toHaveLength(5);
+  expect(strip(root, "sw").match(/class="m now"/g)).toHaveLength(4);
+  expect(rowOf(page, "Продукты")).toContain('<span class="next why">по событию</span>');
+  expect(rowOf(page, "Заметки")).toContain(">своё расписание BB</span>");
+  const empty = render("rhythms-empty", "rhythms", { data: { ...board, nodes: [] } }).page;
+  expect(empty).toContain("≈ 0 взглядов в день");
+  expect(empty).toContain("Ответственностей пока нет.");
+});
+
+test("the card's «Ритм»: the buttons, who chose it, and what the rhythm is doing now", () => {
+  for (const theme of ["", "dark"])
+    render("rhythm-card", "n/household", { theme, ui: unfolded, data: rhythms });
+  const card = (key: string, data = rhythms) =>
+    render(`rhythm-card-${key}`, `n/${key}`, { data }).page.split("<h4>Ритм")[1]!.split("</p>")[0]!;
+  expect(card("household")).toStartWith("<span>по поручению</span></h4>");
+  expect(card("household")).toContain('aria-checked="true" class="on">неделя</button>');
+  expect(card("household")).toContain(
+    "Следующий взгляд — 15 ноября. Прошлый — 8 ноября: обновил «Сейчас».",
+  );
+  expect(card("everything")).toStartWith("</h4>");
+  expect(card("parents")).toContain('class="on">2 недели</button>');
+  expect(card("flat")).toContain("Ждёт твоего ответа: взгляды стоят.");
+  expect(card("dinners")).toContain("Начнёт действовать, когда оставишь росток.");
+  expect(card("products")).toContain("Только события: будят подписки и ты.");
+  expect(card("notes-app")).toContain("Выбран. Будит своё расписание BB.");
+  expect(card("notes-app", { ...rhythms, automations: { auto_notes: "paused" } })).toContain(
+    "Своё расписание BB на паузе.",
+  );
+  expect(card("notes-app", { ...rhythms, automations: {} })).toContain(
+    "Своё расписание BB недоступно.",
+  );
+  const labelled = {
+    ...rhythms,
+    nodes: rhythms.nodes.map((node) =>
+      node.key === "notes-app" ? { ...node, rhythm: "дважды в день" } : node,
+    ),
+  };
+  expect(card("notes-app", labelled)).toContain('class="on">дважды в день</button>');
+  expect(card("site")).toContain("Выбран, но узел спит.");
+  expect(card("sauna")).toContain("Не выбран: сам узел не просыпается.");
+  expect(card("sauna")).not.toContain('class="on"');
+  expect(card("everything", { ...rhythms, looksOn: false })).toContain(
+    "Выбран. Взгляды выключены в настройках.",
+  );
+  expect(card("everything", { ...rhythms, grid: {} })).toContain("Срок назначается.");
 });
 
 test("«Жизнь целиком»: the scheme with blocks, arrows, the loop, the shelf and the hint; the card opens by its button", () => {

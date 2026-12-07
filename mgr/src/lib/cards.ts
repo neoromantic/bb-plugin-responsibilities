@@ -36,6 +36,8 @@ export const ONTOLOGY = [
   "state",
   "horizon",
   "rhythm",
+  "rhythm_by",
+  "rhythm_automation",
   "watch",
   "measure",
   "model",
@@ -47,6 +49,13 @@ export const FIELDS = [...ONTOLOGY.slice(1), ...WIRES];
 export const WIRING = at("state/wiring.json");
 const THREAD_CONTEXT = at("state/thread-context.json");
 const LEVELS = ["спит", "советуется", "сам"] as const;
+export const RHYTHMS = ["события", "день", "неделя", "месяц"] as const;
+export const RHYTHM_HELP = `${RHYTHMS.join(", ")} или число дней от 1 до 90`;
+/** A rhythm the plugin can keep itself: one of the words or a whole number of days. */
+export const isRhythm = (value: unknown) =>
+  typeof value === "number"
+    ? Number.isInteger(value) && value >= 1 && value <= 90
+    : (RHYTHMS as readonly unknown[]).includes(value);
 export type Level = (typeof LEVELS)[number];
 export const levelOf = (card: Card) => card.level ?? LEVELS[0];
 export const KIND_NAMES = {
@@ -120,7 +129,9 @@ export type Card = {
   project?: string;
   env?: string;
   model?: string;
-  rhythm?: string;
+  rhythm?: string | number;
+  rhythm_by?: "delegated";
+  rhythm_automation?: string;
   watch?: string[];
   measure?: { cmd: string; good: string; unit?: string; inputs?: string[] } | null;
   sprout?: string;
@@ -737,8 +748,15 @@ function check(card: Card, all: Map<string, Card>) {
     bad(`тред ${card.thread} записан ещё у одного узла`);
   if (card.model && String(card.model).split("/").length !== 3)
     bad("model: нужно provider/model/effort");
-  if (card.rhythm && String(card.rhythm).trim().split(/\s+/).length !== 5)
-    bad("rhythm: нужен cron из пяти полей");
+  if (card.rhythm != null && !responsibility) bad("rhythm бывает только у ответственности");
+  else if (card.rhythm != null && !isRhythm(card.rhythm) && !card.rhythm_automation)
+    bad(`rhythm: нужно ${RHYTHM_HELP}; другое значение — только подпись при rhythm_automation`);
+  if (card.rhythm_by != null && card.rhythm_by !== "delegated")
+    bad("rhythm_by: только delegated — ритм выбран по поручению");
+  if (card.rhythm_automation != null && typeof card.rhythm_automation !== "string")
+    bad("rhythm_automation: id расписания BB");
+  if ((card.rhythm_by != null || card.rhythm_automation != null) && card.rhythm == null)
+    bad("rhythm_by и rhythm_automation бывают только при rhythm");
 
   const found = sections(card.body);
   const { required, optional } = SECTIONS[responsibility ? "responsibility" : "value"];

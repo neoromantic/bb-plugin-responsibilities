@@ -8,8 +8,14 @@ import {
   type Dispute,
   type Entry,
   type Influence,
+  DAY,
   type Level,
+  looksADay,
   type Node,
+  plural,
+  rhythmDays,
+  rhythmName,
+  standing,
   type ValueEvent,
 } from "./board";
 
@@ -31,8 +37,7 @@ export const LEVELS: Record<Level, { duty: string; value: string }> = {
   },
 };
 
-const DAY = 86_400_000;
-const startOfDay = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+export const startOfDay = (time: number) => new Date(time).setHours(0, 0, 0, 0);
 /** Whole local days from `at` to `now`: 0 today, 1 yesterday. */
 export const daysAgo = (at: string, now: number) =>
   Math.round((startOfDay(now) - startOfDay(Date.parse(at))) / DAY);
@@ -309,6 +314,203 @@ export type JournalLine = {
   words: boolean;
   undone: { words: string | null } | null;
 };
+
+const LOOK_RESULTS = {
+  now: "обновил «Сейчас»",
+  same: "без изменений в карточке",
+  asked: "спросил тебя",
+  unfinished: "ход не завершился",
+};
+const startedLooks = (ix: Index, key: string) =>
+  ix.board.looks.filter((look) => look.key === key && look.startedAt !== null);
+
+/** The line under the rhythm buttons of a card: what the chosen rhythm does now. */
+export function rhythmLine(ix: Index, node: Node) {
+  const { looksOn, automations, asking, grid } = ix.board;
+  if (node.rhythm == null) return "Не выбран: сам узел не просыпается.";
+  if (node.rhythm === "события") return "Только события: будят подписки и ты.";
+  if (node.rhythmAutomation)
+    return {
+      on: "Выбран. Будит своё расписание BB.",
+      paused: "Своё расписание BB на паузе.",
+      unavailable: "Своё расписание BB недоступно.",
+    }[automations[node.rhythmAutomation] ?? "unavailable"];
+  if (!looksOn) return "Выбран. Взгляды выключены в настройках.";
+  if (node.sprout) return "Начнёт действовать, когда оставишь росток.";
+  if (node.level !== "сам" && node.level !== "советуется") return "Выбран, но узел спит.";
+  if (!node.threadId) return "Выбран. У узла пока нет треда.";
+  if (asking.includes(node.threadId)) return "Ждёт твоего ответа: взгляды стоят.";
+  const last = startedLooks(ix, node.key).at(-1);
+  const next = !grid[node.key]
+    ? "Срок назначается."
+    : last && last.endedAt === null
+      ? "Взгляд идёт сейчас."
+      : `Следующий взгляд — ${days.format(grid[node.key]!.due)}.`;
+  return `${next} ${last ? `Прошлый — ${days.format(last.startedAt!)}${last.result ? `: ${LOOK_RESULTS[last.result]}` : ""}.` : "Прошлого ещё не было."}`;
+}
+
+const MONTHS = "янв фев мар апр мая июн июл авг сен окт ноя дек".split(" ");
+const WEEKDAYS = "вс пн вт ср чт пт сб".split(" ");
+/** "4 дек". */
+export const shortDay = (at: number) =>
+  `${new Date(at).getDate()} ${MONTHS[new Date(at).getMonth()]}`;
+/** "пт 4 дек". */
+export const weekDay = (at: number) => `${WEEKDAYS[new Date(at).getDay()]} ${shortDay(at)}`;
+
+/** A rhythm at three lengths: «2 недели», «2 нед», «2н»; the label of a BB schedule is «своё» when short; a dash when there is none. */
+export function rhythmLabels(rhythm: Node["rhythm"]) {
+  if (rhythm == null) return { full: "—", mid: "—", short: "—" };
+  if (typeof rhythm === "number")
+    return rhythm % 7
+      ? { full: rhythmName(rhythm), mid: `${rhythm} дн`, short: `${rhythm}д` }
+      : { full: rhythmName(rhythm), mid: `${rhythm / 7} нед`, short: `${rhythm / 7}н` };
+  const [mid, short] = (
+    {
+      события: ["соб", "соб"],
+      день: ["день", "д"],
+      неделя: ["нед", "н"],
+      месяц: ["мес", "м"],
+    } as Record<string, [string, string]>
+  )[rhythm] ?? ["своё", "своё"];
+  return { full: rhythm, mid, short };
+}
+
+export type Mark = {
+  at: number;
+  kind: "now" | "same" | "asked" | "unfinished" | "going" | "run";
+};
+export const MARKS: Record<Mark["kind"], string> = {
+  now: "Взгляд по ритму — обновил «Сейчас»",
+  same: "Взгляд по ритму — карточка не менялась",
+  asked: "Взгляд по ритму — спросил тебя",
+  unfinished: "Взгляд начат — ход не завершился",
+  going: "Взгляд по ритму — идёт сейчас",
+  run: "Другой ход — причина плагину не видна",
+};
+const LAST_LOOK = {
+  now: "обновил «Сейчас»",
+  same: "карточка не менялась",
+  asked: "спросил тебя",
+  unfinished: "ход не завершился",
+};
+
+export type RhythmRow = DutyRow & {
+  label: { full: string; mid: string; short: string };
+  by: "owner" | "delegated" | "none";
+  off: boolean;
+  /** The dues the plugin answered, and the node's grid while the plugin wakes it. */
+  dues: number[];
+  grid: { period: number; since: number; due: number; ahead: boolean } | null;
+  marks: Mark[];
+  last: { day: string; result: string | null; now: string } | null;
+  next: { text: string; why: boolean };
+};
+
+/** «Ритмы»: the tree of the left panel with each node's rhythm, its dues, what its thread did and what comes next. */
+export function rhythmRows(ix: Index, ui: Ui) {
+  const { looksOn, grid, asking, automations } = ix.board;
+  const looks = Map.groupBy(ix.board.looks, (look) => look.key);
+  const runs = Map.groupBy(ix.board.runs, (run) => run.key);
+  const day = (at: number) => {
+    const d = Math.round((startOfDay(at) - startOfDay(ix.now)) / DAY);
+    return d === 0 ? "сегодня" : d === -1 ? "вчера" : d === 1 ? "завтра" : null;
+  };
+  return dutyRows(ix, { ...ui, query: "", important: false }, null).map((row) => {
+    const node = row.node;
+    const period = rhythmDays(node.rhythm);
+    const stands = standing(node, automations);
+    const waits = !!node.threadId && asking.includes(node.threadId);
+    const on = !stands && looksOn ? grid[node.key] : undefined;
+    const started = (looks.get(node.key) ?? []).filter((look) => look.startedAt !== null);
+    const last = started.at(-1);
+    const why =
+      stands ??
+      (!looksOn
+        ? "—"
+        : waits
+          ? "ждёт твоего ответа"
+          : !on
+            ? "срок назначается"
+            : last && last.endedAt === null
+              ? "идёт сейчас"
+              : null);
+    return {
+      ...row,
+      label: rhythmLabels(node.rhythm),
+      by: node.rhythm == null ? "none" : node.rhythmBy ? "delegated" : "owner",
+      off: node.rhythm != null && node.rhythm !== "события" && !on,
+      dues: (looks.get(node.key) ?? []).map((look) => look.due),
+      grid: on ? { period: period! * DAY, since: on.since, due: on.due, ahead: !waits } : null,
+      marks: [
+        ...started.map((look) => ({
+          at: look.startedAt!,
+          kind: look.result ?? ("going" as const),
+        })),
+        ...(runs.get(node.key) ?? []).map((run) => ({ at: run.at, kind: "run" as const })),
+      ],
+      last: last
+        ? {
+            day: day(last.startedAt!) ?? shortDay(last.startedAt!),
+            result: last.result && LAST_LOOK[last.result],
+            now:
+              last.result === "now" || last.result === "same"
+                ? (node.now.trim().split("\n")[0] ?? "")
+                : "",
+          }
+        : null,
+      next: { text: why ?? day(on!.due) ?? weekDay(on!.due), why: why !== null },
+    } satisfies RhythmRow;
+  });
+}
+
+/**
+ * The dues to draw in a window. Behind now: the dues that were answered and the grid's points since the
+ * node joined it, nothing earlier. Ahead: the nearest due and the ones after it, unless the rhythm stands.
+ */
+export function dueTicks(
+  row: Pick<RhythmRow, "dues" | "grid">,
+  from: number,
+  to: number,
+  now: number,
+) {
+  const { grid } = row;
+  const points = new Set(row.dues);
+  if (grid) {
+    const first =
+      grid.due + Math.ceil((Math.max(from, grid.since) - grid.due) / grid.period) * grid.period;
+    for (let at = first; at <= (grid.ahead ? to : now); at += grid.period) points.add(at);
+  }
+  const shown = [...points].filter((at) => at >= from && at <= to).toSorted((a, b) => a - b);
+  const next = grid?.ahead && grid.due <= to ? grid.due : null;
+  return {
+    past: shown.filter((at) => at !== next && at <= now),
+    next,
+    ahead: shown.filter((at) => at !== next && at > now),
+  };
+}
+
+/** A window up to now, split by whether the plugin was running: the stretches it was not, and the ones it was. */
+export function watch(board: Board, from: number, now: number) {
+  const seen = board.observed
+    .map((part) => ({ from: Math.max(part.from, from), to: Math.min(part.to ?? now, now) }))
+    .filter((part) => part.from < part.to);
+  const gaps: { from: number; to: number }[] = [];
+  let at = from;
+  for (const part of seen) {
+    if (part.from > at) gaps.push({ from: at, to: part.from });
+    at = Math.max(at, part.to);
+  }
+  if (at < now) gaps.push({ from: at, to: now });
+  return { gaps, seen };
+}
+
+/** "1,4 взгляда": what the chosen rhythms come to in a day, over the nodes a look wakes. */
+export function looksPerDay(ix: Index) {
+  const shown =
+    Math.round(looksADay(ix.board.nodes.filter((node) => node.kind === "responsibility")) * 10) /
+    10;
+  return `${shown.toLocaleString("ru")} ${Number.isInteger(shown) ? plural(shown, "взгляд", "взгляда", "взглядов") : "взгляда"}`;
+}
 
 export function journalLine(ix: Index, entry: Entry) {
   const node = ix.node(entry.node) ?? null;

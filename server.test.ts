@@ -1,9 +1,11 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DAY, type Board } from "./board";
+import { gridAfter, LOOK_TABLES } from "./looks";
 import plugin from "./server";
 
 type Page = object[];
@@ -17,25 +19,33 @@ const OFF = {
   ownerName: "",
   ownerId: "owner",
   collector: false,
+  looks: false,
   jevCli: "",
   senderProject: "",
 };
 
 function load(
-  list: (args: { beforeSeq?: string }) => Promise<Page>,
-  { dataDir = "/nonexistent", threads = [] as object[], settings = {} as Partial<typeof OFF> } = {},
+  list: (args: { beforeSeq?: string; types?: string[] }) => Promise<Page>,
+  {
+    dataDir = "/nonexistent",
+    threads = [] as object[],
+    settings = {} as Partial<typeof OFF>,
+    sdk = {},
+  } = {},
 ) {
   const db = new Database(":memory:");
   const values = { ...OFF, ...settings };
   const migrations: string[] = [];
   const setup: string[] = [];
   const schedules: Record<string, () => Promise<void>> = {};
-  let cli!: {
+  type Cli = {
+    name: string;
     run(
       argv: string[],
       ctx: object,
     ): Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
   };
+  const clis: Record<string, Cli> = {};
   let instructions!: (ctx: { threadId: string; projectId: string }) => string | null;
   const events: Record<string, (payload: { thread: object }) => Promise<void> | void> = {};
   let rpc!: Rpc;
@@ -44,6 +54,7 @@ function load(
   const invalidated: string[][] = [];
   const logged = Promise.withResolvers<void>();
   plugin({
+    pluginId: "responsibilities",
     settings: { define: () => ({ get: async () => values, onChange() {} }) },
     storage: {
       database: () => db,
@@ -51,7 +62,7 @@ function load(
         statements.forEach((sql) => (migrations.push(sql), db.run(sql))),
     },
     status: { needsConfiguration: (message: string) => setup.push(message) },
-    cli: { register: (registration: typeof cli) => (cli = registration) },
+    cli: { register: (registration: Cli) => (clis[registration.name] = registration) },
     agents: {
       contributeInstructions: (provider: typeof instructions) => (instructions = provider),
     },
@@ -83,6 +94,7 @@ function load(
         experimental_listAncestors: async () => ({ threads: [{ threadId: "t", ancestorIds: [] }] }),
         list: async ({ archived }: { archived: boolean }) => (archived ? [] : threads),
         events: { list },
+        ...sdk,
       },
       projects: {
         list: async ({ includePersonal = false } = {}) =>
@@ -118,7 +130,7 @@ function load(
     migrations,
     setup,
     schedules,
-    cli: () => cli,
+    cli: (name = "signals") => clis[name]!,
     instructions: () => instructions,
     start,
   };
@@ -318,7 +330,7 @@ test("REPRO: a thread hidden from Recent comes back when a run starts, ends quie
   }
 });
 
-test("the migration list keeps v0.4.0's statements byte for byte, then the layout, the sender slot and the Files folders", () => {
+test("the migration list keeps v0.4.0's statements byte for byte, then the layout, the sender slot, the Files folders and the looks", () => {
   expect(load(async () => []).migrations).toEqual([
     "CREATE TABLE attention (thread_id TEXT PRIMARY KEY, result_at INTEGER, quiet_attention_at INTEGER, seen_at INTEGER)",
     "CREATE TABLE migration (source TEXT PRIMARY KEY, scanned_version REAL)",
@@ -326,6 +338,7 @@ test("the migration list keeps v0.4.0's statements byte for byte, then the layou
     "CREATE TABLE layout (key TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL)",
     "CREATE TABLE signal_sender (slot INTEGER PRIMARY KEY CHECK (slot = 1), thread TEXT NOT NULL)",
     "CREATE TABLE files (source TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT, enabled INTEGER NOT NULL, types TEXT NOT NULL, changes TEXT NOT NULL, jev_context TEXT NOT NULL, removed_at INTEGER)",
+    ...LOOK_TABLES,
   ]);
 });
 
@@ -428,5 +441,137 @@ test("REPRO: the first responsibility is filed under BB's personal project, whic
   });
   const wiring = JSON.parse(readFileSync(join(root, "data/state/wiring.json"), "utf8"));
   expect([wiring.root.project, wiring.whole.project]).toEqual(["proj_home", "proj_home"]);
+  await stop();
+});
+
+test("with the collector off Looks wakes a node at its due through the hidden sender, once, and its turn's end becomes a journal line", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-looks-"));
+  mkdirSync(join(root, "notes"));
+  const sent: { threadId: string; senderThreadId: string; text: string }[] = [];
+  const log: object[] = [];
+  const node = {
+    id: "thr_root",
+    title: "Дом",
+    status: "idle",
+    queuedWork: "none",
+    hasPendingInteraction: false,
+    archivedAt: null,
+  };
+  const sender = { id: "thr_sender", title: "Сигналы", originPluginId: "responsibilities" };
+  const plugin = load(
+    async ({ types }: { types?: string[] }) =>
+      log.filter((event) => types?.includes((event as { type: string }).type)).toReversed(),
+    {
+      threads: [node],
+      settings: {
+        nodes: true,
+        looks: true,
+        dataFolder: join(root, "data"),
+        notesFolder: join(root, "notes"),
+      },
+      sdk: {
+        spawn: async () => sender,
+        get: async () => ({ ...sender, deletedAt: null, archivedAt: null }),
+        getPluginMetadata: async () => ({ purpose: "signal-delivery" }),
+        queuedMessages: { list: async () => [] },
+        send: async (args: {
+          threadId: string;
+          senderThreadId: string;
+          input: { text: string }[];
+        }) => {
+          sent.push({ ...args, text: args.input[0]!.text });
+          log.push(
+            {
+              seq: 7,
+              type: "client/turn/requested",
+              createdAt: Date.now(),
+              scope: { kind: "thread" },
+              data: { requestId: "creq_1", target: { kind: "new-turn" } },
+            },
+            {
+              seq: 8,
+              type: "turn/input/accepted",
+              createdAt: Date.now(),
+              scope: { kind: "turn", turnId: "turn_1" },
+              data: { clientRequestId: "creq_1" },
+            },
+          );
+          return { ok: true, delivery: "sent", messageSequence: 7 };
+        },
+      },
+    },
+  );
+  const tick = () => plugin.schedules["signals-tick"]!();
+  const board = async () =>
+    ((await plugin.rpc.setLevel!({ key: "root", level: "сам" } as never)) as { board: Board })
+      .board;
+  const stop = plugin.start();
+  const start = Date.UTC(2026, 0, 5);
+  setSystemTime(new Date(start));
+  expect(await plugin.rpc.board!({} as never)).toMatchObject({ state: "ready" });
+  await plugin.rpc.createRoot!({ title: "Дом" } as never);
+  const wiring = join(root, "data/state/wiring.json");
+  const wires = JSON.parse(readFileSync(wiring, "utf8"));
+  writeFileSync(wiring, JSON.stringify({ ...wires, root: { ...wires.root, thread: "thr_root" } }));
+  await plugin.rpc.setRhythm!({ key: "root", rhythm: "день" } as never);
+  expect((await board()).nodes.find((each) => each.key === "root")).toMatchObject({
+    rhythm: "день",
+    threadId: "thr_root",
+  });
+
+  await tick();
+  const due = gridAfter("root", DAY, start);
+  expect((await board()).grid).toEqual({ root: { since: start, due } });
+  expect(await plugin.cli("looks").run(["due"], {})).toMatchObject({
+    exitCode: 0,
+    stdout: expect.stringContaining("Сейчас взгляд никому не положен.\nroot · день · срок "),
+  });
+  setSystemTime(new Date(due - 60_000));
+  await tick();
+  expect(sent).toHaveLength(0);
+
+  setSystemTime(new Date(due + 1000));
+  expect((await plugin.cli("looks").run(["due"], {})).stdout).toContain(
+    "Сейчас взгляд получит root.",
+  );
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ threadId: "thr_root", senderThreadId: "thr_sender" });
+  expect(sent[0]!.text).toStartWith("Плановый взгляд по ритму «день». Прошлый: не было.");
+  node.status = "active";
+  setSystemTime(new Date(due + 61_000));
+  await tick();
+  expect(sent).toHaveLength(1);
+  expect((await board()).looks).toEqual([
+    { key: "root", due, sentAt: due + 1000, startedAt: due + 1000, endedAt: null, result: null },
+  ]);
+
+  setSystemTime(new Date(due + 180_000));
+  log.push({
+    seq: 9,
+    type: "turn/completed",
+    createdAt: Date.now(),
+    scope: { kind: "turn", turnId: "turn_1" },
+    data: { status: "completed" },
+  });
+  node.status = "idle";
+  await plugin.idle({
+    thread: { ...node, updatedAt: Date.now(), parentThreadId: null, latestAttentionAt: null },
+  });
+  setSystemTime(new Date(due + 240_000));
+  await tick();
+  const after = await board();
+  expect(after.looks[0]).toMatchObject({ endedAt: due + 180_000, result: "same" });
+  expect(after.runs).toEqual([]);
+  expect(after.grid.root!.due).toBe(due + DAY);
+  expect(after.journal[0]).toMatchObject({
+    node: "root",
+    kind: "look",
+    text: "Дом: посмотрел по ритму «день» — без изменений в карточке.",
+    undoable: false,
+  });
+  await tick();
+  expect(sent).toHaveLength(1);
+  setSystemTime();
   await stop();
 });

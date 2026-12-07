@@ -9,7 +9,7 @@ import {
 } from "@get-bb/plugin-sdk/process";
 import { z } from "zod";
 import { runResult } from "./attention";
-import { exportSchema, type Board } from "./board";
+import { clock, days, exportSchema, rhythmName, type Board } from "./board";
 import {
   attentionRow,
   contract,
@@ -45,6 +45,7 @@ import {
   type Switches,
   type Tools,
 } from "./runtime";
+import { LOOK_TABLES, looksRuntime } from "./looks";
 import { SIGNAL_SENDER_TABLE, savedSignalSender, signalDelivery } from "./signal-delivery";
 
 const SOURCE = "model-effort-badges";
@@ -76,6 +77,7 @@ const statusJson = z.object({
 });
 
 const BOARD_REFRESH_MS = 15_000;
+const AUTOMATIONS_FRESH_MS = 5 * 60_000;
 
 const obsidian = (notes: string) => {
   for (let dir = notes; ; dir = dirname(dir)) {
@@ -183,6 +185,13 @@ export default function plugin(bb: BbPluginApi) {
         "Checks the subscribed sources every minute and delivers matches to the subscribed threads. Needs Nodes.",
       default: false,
     },
+    looks: {
+      type: "boolean",
+      label: "Looks",
+      description:
+        "Wake each responsibility by the rhythm chosen on its card, one at a time. Needs Nodes; works with the collector off.",
+      default: false,
+    },
     jevCli: {
       type: "string",
       label: "Signals Jev CLI",
@@ -215,6 +224,7 @@ export default function plugin(bb: BbPluginApi) {
     "CREATE TABLE layout (key TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL)",
     SIGNAL_SENDER_TABLE,
     FILES_TABLE,
+    ...LOOK_TABLES,
   ]);
   const places = () =>
     Object.fromEntries(
@@ -252,6 +262,7 @@ export default function plugin(bb: BbPluginApi) {
       await bb.sdk.threads.stop({ threadId: thread.id });
       return;
     }
+    await ran(thread.id).catch((error: Error) => bb.log.warn(`looks: ${error.message}`));
     const back = backInRecent(thread.id);
     let at: number | null | undefined;
     let beforeSeq: string | undefined;
@@ -291,6 +302,7 @@ export default function plugin(bb: BbPluginApi) {
       ownerId: "owner",
       ownerName: "",
       collector: false,
+      looks: false,
       jevCli: "",
       managersFile: "",
     },
@@ -362,6 +374,39 @@ export default function plugin(bb: BbPluginApi) {
     return signals.value;
   };
 
+  const listThreads = async (ids: string[]) => {
+    const found = [];
+    for (let i = 0; i < ids.length; i += 200)
+      found.push(
+        ...(await bb.sdk.threads.list({
+          threadIds: ids.slice(i, i + 200),
+          includeHidden: true,
+          limit: 200,
+        })),
+      );
+    return found;
+  };
+
+  let automations = { at: 0, ids: "", states: {} as Board["automations"] };
+  const automationStates = async (nodes: Board["nodes"]) => {
+    const ids = nodes
+      .flatMap((node) => node.rhythmAutomation ?? [])
+      .toSorted()
+      .join(" ");
+    if (!ids) return {};
+    if (ids !== automations.ids || Date.now() - automations.at > AUTOMATIONS_FRESH_MS)
+      automations = {
+        at: Date.now(),
+        ids,
+        states: await mgr(["rhythm", "automations"]).then(
+          (text) =>
+            z.record(z.string(), z.enum(["on", "paused", "unavailable"])).parse(JSON.parse(text)),
+          () => ({}),
+        ),
+      };
+    return automations.states;
+  };
+
   let board: Board | null = null;
   let boardError: string | null = null;
   let boardText = "";
@@ -389,6 +434,7 @@ export default function plugin(bb: BbPluginApi) {
       const read = exportSchema.parse(JSON.parse(await mgr(["export", "--json"])));
       const ids = [
         ...new Set([
+          ...read.nodes.flatMap((node) => node.threadId ?? []),
           ...read.subscriptions.map((sub) => sub.thread),
           ...read.monitors
             .map((source) => source.owner)
@@ -396,13 +442,10 @@ export default function plugin(bb: BbPluginApi) {
         ]),
       ];
       const titles: Record<string, string> = {};
-      for (let i = 0; i < ids.length; i += 200) {
-        const threads = await bb.sdk.threads.list({
-          threadIds: ids.slice(i, i + 200),
-          includeHidden: true,
-          limit: 200,
-        });
-        for (const thread of threads) titles[thread.id] = thread.title || "Тред без названия";
+      const asking: string[] = [];
+      for (const thread of await listThreads(ids)) {
+        titles[thread.id] = thread.title || "Тред без названия";
+        if (thread.hasPendingInteraction) asking.push(thread.id);
       }
       next = {
         ...read,
@@ -411,6 +454,10 @@ export default function plugin(bb: BbPluginApi) {
         owner: { id: switches.ownerId, name: switches.ownerName },
         notes: { root: home.notes, obsidian: obsidian(home.notes) },
         collector: collecting(),
+        looksOn: looking(),
+        asking,
+        automations: await automationStates(read.nodes),
+        ...looks.view(read.nodes, Date.now()),
       };
       boardError = null;
     } catch (error) {
@@ -532,6 +579,7 @@ export default function plugin(bb: BbPluginApi) {
     ownerId: values.ownerId,
     ownerName: values.ownerName,
     collector: values.collector,
+    looks: values.looks,
     jevCli: values.jevCli,
     managersFile: values.managersFile,
   });
@@ -551,7 +599,40 @@ export default function plugin(bb: BbPluginApi) {
     },
   });
 
-  bb.background.schedule("signals-tick", "* * * * *", async () => {
+  const looking = () => !!switches?.looks && !!ready();
+  const looks = looksRuntime({
+    db,
+    pluginId: bb.pluginId,
+    on: looking,
+    nodes: () => board?.nodes ?? [],
+    refresh: () => refreshBoard(),
+    threads: listThreads,
+    events: (args) => bb.sdk.threads.events.list(args),
+    queued: (threadId) => bb.sdk.threads.queuedMessages.list({ threadId }),
+    outputAt: (threadId) =>
+      (
+        db.prepare("SELECT result_at FROM attention WHERE thread_id = ?").get(threadId) as
+          { result_at: number | null } | undefined
+      )?.result_at ?? null,
+    sender: () => savedSignalSender(db),
+    send: (threadId, text) => delivery.send(threadId, text),
+    journal: async (key, line) => {
+      await mgr(["journal", "look", key], line);
+    },
+    warn: (message) => bb.log.warn(message),
+  });
+  const ran = async (threadId: string) => {
+    if (!ready() || !board?.nodes.some((node) => node.threadId === threadId)) return;
+    const [last] = await bb.sdk.threads.events.list({
+      threadId,
+      types: ["turn/completed"],
+      order: "desc",
+      limit: "1",
+    });
+    if (last?.scope.kind === "turn") looks.ran(threadId, last.scope.turnId, last.createdAt);
+  };
+
+  const collect = async () => {
     if (!collecting() || ticking) return;
     ticking = true;
     bb.rpc.experimental_invalidate(["status"]);
@@ -573,6 +654,12 @@ export default function plugin(bb: BbPluginApi) {
       signals = null;
       bb.rpc.experimental_invalidate(["status", "files"]);
     }
+  };
+
+  bb.background.schedule("signals-tick", "* * * * *", async () => {
+    await collect();
+    if (ready() && board)
+      await looks.pass(Date.now()).catch((error: Error) => bb.log.warn(`looks: ${error.message}`));
   });
 
   bb.background.service("files-recorder", {
@@ -658,7 +745,7 @@ export default function plugin(bb: BbPluginApi) {
     return personal.id;
   };
 
-  const dispatch = signalDelivery(
+  const delivery = signalDelivery(
     bb,
     db,
     (ticket) => signalsCli(["redeem", ticket]),
@@ -671,6 +758,7 @@ export default function plugin(bb: BbPluginApi) {
             environment: { type: "host", workspace: { type: "personal" } },
           };
     },
+    (thread) => looks.join(thread, Date.now()),
   );
   const addUsage =
     "bb signals add NAME --scope TEXT [--source ID …] [--object ID|PREFIX* …] [--tier immediate|digest|pull]";
@@ -731,7 +819,7 @@ export default function plugin(bb: BbPluginApi) {
       const off = (stdout: string) =>
         collecting() ? stdout : `${stdout.replace(/\n?$/, "\n")}collector: off\n`;
       if (argv[0] === "dispatch") {
-        const result = await dispatch(argv.slice(1), ctx.threadId);
+        const result = await delivery.dispatch(argv.slice(1), ctx.threadId);
         return { exitCode: result.ok ? 0 : 1, stdout: JSON.stringify(result) };
       }
       if (argv[0] === "sources" && argv.length === 1) {
@@ -767,6 +855,57 @@ export default function plugin(bb: BbPluginApi) {
       } catch (error) {
         return { exitCode: 1, stderr: (error as Error).message };
       }
+    },
+  });
+
+  bb.cli.register({
+    name: "looks",
+    summary: "Взгляды по ритму",
+    commands: [
+      {
+        name: "due",
+        summary: "Who gets the next look and what keeps the others; sends nothing",
+        usage: "bb looks due [--json]",
+      },
+    ],
+    async run(argv) {
+      if (argv[0] !== "due" || argv.slice(1).some((arg) => arg !== "--json"))
+        return { exitCode: argv.length ? 1 : 0, stdout: "bb looks due [--json]" };
+      await loaded.promise;
+      if (!ready() || !board)
+        return { exitCode: 1, stderr: "Looks need Nodes: turn it on in Responsibilities settings" };
+      const now = Date.now();
+      const found = await looks.due(now, board.automations);
+      if (argv.includes("--json")) return { exitCode: 0, stdout: JSON.stringify(found, null, 2) };
+      const late = found.nodes.filter((node) => node.late).map((node) => node.key);
+      return {
+        exitCode: 0,
+        stdout: [
+          `Взгляды ${found.on ? "включены" : "выключены: никого не будят"}. По выбранным ритмам ≈ ${(Math.round(found.perDay * 10) / 10).toLocaleString("ru")} в день.`,
+          ...(found.on
+            ? [
+                found.next
+                  ? `Сейчас взгляд получит ${found.next}.`
+                  : found.holding
+                    ? `Идёт взгляд ${found.holding}: следующий после него.`
+                    : "Сейчас взгляд никому не положен.",
+              ]
+            : []),
+          ...(late.length ? [`Опоздали больше чем на полпериода: ${late.join(", ")}.`] : []),
+          ...found.nodes.map((node) =>
+            [
+              node.key,
+              node.rhythm === null ? "—" : rhythmName(node.rhythm),
+              ...(node.due === null
+                ? []
+                : [
+                    `${found.on ? "срок" : "первый срок после включения"} ${days.format(node.due)}, ${clock.format(node.due)}`,
+                  ]),
+              ...(node.why ? [node.why] : []),
+            ].join(" · "),
+          ),
+        ].join("\n"),
+      };
     },
   });
 
@@ -1047,6 +1186,7 @@ export default function plugin(bb: BbPluginApi) {
     createRoot: async ({ title }) =>
       act(["init", "--project", await personalProject(), "--title", title]),
     setLevel: ({ key, level }) => act(["card", "set", key, "level", level]),
+    setRhythm: ({ key, rhythm }) => act(["card", "set", key, "rhythm", String(rhythm ?? "")]),
     keepSprout: ({ key }) => act(["sprout", "keep", key]),
     removeSprout: ({ key }) => act(["sprout", "rm", key]),
     undo: ({ id, words }) => act(["journal", "undo", id, ...(words ? ["--", words] : [])]),

@@ -74,6 +74,7 @@ function useActions() {
       createRoot: (title) => rpc.call("createRoot", { title }),
       undo: (id, words) => rpc.call("undo", { id, words }),
       setLevel: (key, level) => rpc.call("setLevel", { key, level }),
+      setRhythm: (key, rhythm) => rpc.call("setRhythm", { key, rhythm }),
       keepSprout: (key) => rpc.call("keepSprout", { key }),
       removeSprout: (key) => rpc.call("removeSprout", { key }),
       talk: (key) => rpc.call("thread", { key }),

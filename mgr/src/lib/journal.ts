@@ -5,7 +5,7 @@ import { at, id } from "./home";
 export type Entry = {
   id: string;
   at: string;
-  kind: "principle" | "default" | "sprout" | "sleep" | "trigger" | "review" | "focus";
+  kind: "principle" | "default" | "sprout" | "sleep" | "trigger" | "review" | "focus" | "look";
   key: string;
   line: string;
   by?: { key: string; principle: string }[];

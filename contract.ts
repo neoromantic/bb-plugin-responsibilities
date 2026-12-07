@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { boardSchema, levelSchema, reviewSchema } from "./board";
+import { boardSchema, levelSchema, reviewSchema, rhythmSchema } from "./board";
 
 /** One thread's attention record (epoch ms, null when never); the shape Model & Effort Badges served. */
 export const attentionRow = z.object({
@@ -91,6 +91,7 @@ export const contract = {
   },
   createRoot: { input: z.object({ title: z.string().trim().min(1).max(120) }), output: fresh },
   setLevel: { input: z.object({ key: name, level: levelSchema }), output: fresh },
+  setRhythm: { input: z.object({ key: name, rhythm: rhythmSchema.nullable() }), output: fresh },
   keepSprout: { input: z.object({ key: name }), output: fresh },
   removeSprout: { input: z.object({ key: name }), output: fresh },
   undo: { input: z.object({ id: name, words: z.string().trim() }), output: fresh },
