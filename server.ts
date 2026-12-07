@@ -9,7 +9,7 @@ import {
 } from "@get-bb/plugin-sdk/process";
 import { z } from "zod";
 import { runResult } from "./attention";
-import { clock, days, exportSchema, rhythmName, type Board } from "./board";
+import { exportSchema, type Board } from "./board";
 import {
   attentionRow,
   contract,
@@ -783,6 +783,12 @@ export default function plugin(bb: BbPluginApi) {
         usage: "bb signals dispatch TICKET",
       },
       {
+        name: "looks",
+        summary:
+          "Who gets the next look by rhythm and what keeps the others, as JSON; sends nothing",
+        usage: "bb signals looks",
+      },
+      {
         name: "noise",
         summary: "Mark delivered signals as not what the interest is for",
         usage: "bb signals noise ID…",
@@ -822,6 +828,13 @@ export default function plugin(bb: BbPluginApi) {
         const result = await delivery.dispatch(argv.slice(1), ctx.threadId);
         return { exitCode: result.ok ? 0 : 1, stdout: JSON.stringify(result) };
       }
+      if (argv[0] === "looks") {
+        if (!board) return { exitCode: 1, stderr: "The nodes are not read yet" };
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify(await looks.due(Date.now(), board.automations)),
+        };
+      }
       if (argv[0] === "sources" && argv.length === 1) {
         const status = JSON.parse(await signalsCli(["status"]));
         return { exitCode: 0, stdout: off(JSON.stringify(status.sources)) };
@@ -855,57 +868,6 @@ export default function plugin(bb: BbPluginApi) {
       } catch (error) {
         return { exitCode: 1, stderr: (error as Error).message };
       }
-    },
-  });
-
-  bb.cli.register({
-    name: "looks",
-    summary: "Взгляды по ритму",
-    commands: [
-      {
-        name: "due",
-        summary: "Who gets the next look and what keeps the others; sends nothing",
-        usage: "bb looks due [--json]",
-      },
-    ],
-    async run(argv) {
-      if (argv[0] !== "due" || argv.slice(1).some((arg) => arg !== "--json"))
-        return { exitCode: argv.length ? 1 : 0, stdout: "bb looks due [--json]" };
-      await loaded.promise;
-      if (!ready() || !board)
-        return { exitCode: 1, stderr: "Looks need Nodes: turn it on in Responsibilities settings" };
-      const now = Date.now();
-      const found = await looks.due(now, board.automations);
-      if (argv.includes("--json")) return { exitCode: 0, stdout: JSON.stringify(found, null, 2) };
-      const late = found.nodes.filter((node) => node.late).map((node) => node.key);
-      return {
-        exitCode: 0,
-        stdout: [
-          `Взгляды ${found.on ? "включены" : "выключены: никого не будят"}. По выбранным ритмам ≈ ${(Math.round(found.perDay * 10) / 10).toLocaleString("ru")} в день.`,
-          ...(found.on
-            ? [
-                found.next
-                  ? `Сейчас взгляд получит ${found.next}.`
-                  : found.holding
-                    ? `Идёт взгляд ${found.holding}: следующий после него.`
-                    : "Сейчас взгляд никому не положен.",
-              ]
-            : []),
-          ...(late.length ? [`Опоздали больше чем на полпериода: ${late.join(", ")}.`] : []),
-          ...found.nodes.map((node) =>
-            [
-              node.key,
-              node.rhythm === null ? "—" : rhythmName(node.rhythm),
-              ...(node.due === null
-                ? []
-                : [
-                    `${found.on ? "срок" : "первый срок после включения"} ${days.format(node.due)}, ${clock.format(node.due)}`,
-                  ]),
-              ...(node.why ? [node.why] : []),
-            ].join(" · "),
-          ),
-        ].join("\n"),
-      };
     },
   });
 

@@ -230,3 +230,39 @@ test("a look's journal line comes from the plugin, has no undo, and a node canno
   );
   expect(w.mgr(["journal", "look", "ghost"], { stdin: line }).err).toContain("unknown node");
 });
+
+test("looks due prints the plugin's own choice: who is next, who is late and what keeps each node", () => {
+  const { w } = decided();
+  const at = Date.UTC(2026, 0, 6, 9, 30);
+  const utc = { env: { TZ: "UTC" } };
+  const looks = {
+    on: true,
+    perDay: 1.4285,
+    holding: null,
+    next: "root",
+    nodes: [
+      { key: "root", rhythm: "день", due: at, why: null, late: true },
+      { key: "root-dom", rhythm: 14, due: at, why: "тред занят", late: false },
+      { key: "asleep", rhythm: "неделя", due: null, why: "спит", late: false },
+      { key: "bare", rhythm: null, due: null, why: "ритм не выбран", late: false },
+    ],
+  };
+  w.setState((state) => (state.looks = looks));
+  expect(ok(w, ["looks", "due"], utc).split("\n")).toEqual([
+    "Взгляды включены. По выбранным ритмам ≈ 1,4 в день.",
+    "Сейчас взгляд получит root.",
+    "Опоздали больше чем на полпериода: root.",
+    "root · день · срок 2026-01-06 09:30",
+    "root-dom · 14 дн. · срок 2026-01-06 09:30 · тред занят",
+    "asleep · неделя · спит",
+    "bare · — · ритм не выбран",
+  ]);
+  const off = looks.nodes.map((node) => ({ ...node, late: false }));
+  w.setState((state) => (state.looks = { ...looks, on: false, next: null, nodes: off }));
+  expect(ok(w, ["looks", "due"], utc).split("\n").slice(0, 2)).toEqual([
+    "Взгляды выключены: никого не будят. По выбранным ритмам ≈ 1,4 в день.",
+    "root · день · первый срок после включения 2026-01-06 09:30",
+  ]);
+  expect(JSON.parse(ok(w, ["looks", "due", "--json"])).nodes).toHaveLength(4);
+  expect(w.calls().at(-1)).toEqual(["signals", "looks", "--json"]);
+});

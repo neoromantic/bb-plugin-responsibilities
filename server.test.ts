@@ -38,14 +38,12 @@ function load(
   const migrations: string[] = [];
   const setup: string[] = [];
   const schedules: Record<string, () => Promise<void>> = {};
-  type Cli = {
-    name: string;
+  let cli!: {
     run(
       argv: string[],
       ctx: object,
     ): Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
   };
-  const clis: Record<string, Cli> = {};
   let instructions!: (ctx: { threadId: string; projectId: string }) => string | null;
   const events: Record<string, (payload: { thread: object }) => Promise<void> | void> = {};
   let rpc!: Rpc;
@@ -62,7 +60,7 @@ function load(
         statements.forEach((sql) => (migrations.push(sql), db.run(sql))),
     },
     status: { needsConfiguration: (message: string) => setup.push(message) },
-    cli: { register: (registration: Cli) => (clis[registration.name] = registration) },
+    cli: { register: (registration: typeof cli) => (cli = registration) },
     agents: {
       contributeInstructions: (provider: typeof instructions) => (instructions = provider),
     },
@@ -130,7 +128,7 @@ function load(
     migrations,
     setup,
     schedules,
-    cli: (name = "signals") => clis[name]!,
+    cli: () => cli,
     instructions: () => instructions,
     start,
   };
@@ -522,18 +520,19 @@ test("with the collector off Looks wakes a node at its due through the hidden se
   await tick();
   const due = gridAfter("root", DAY, start);
   expect((await board()).grid).toEqual({ root: { since: start, due } });
-  expect(await plugin.cli("looks").run(["due"], {})).toMatchObject({
-    exitCode: 0,
-    stdout: expect.stringContaining("Сейчас взгляд никому не положен.\nroot · день · срок "),
+  const dueNow = async () => JSON.parse((await plugin.cli().run(["looks", "--json"], {})).stdout!);
+  expect(await dueNow()).toMatchObject({
+    on: true,
+    perDay: 1,
+    next: null,
+    nodes: [{ key: "root", rhythm: "день", due, why: null, late: false }],
   });
   setSystemTime(new Date(due - 60_000));
   await tick();
   expect(sent).toHaveLength(0);
 
   setSystemTime(new Date(due + 1000));
-  expect((await plugin.cli("looks").run(["due"], {})).stdout).toContain(
-    "Сейчас взгляд получит root.",
-  );
+  expect(await dueNow()).toMatchObject({ next: "root", holding: null });
   await tick();
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ threadId: "thr_root", senderThreadId: "thr_sender" });
