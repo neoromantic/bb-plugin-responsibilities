@@ -17,6 +17,7 @@ const node = z.object({
   note: z.string(),
   sections: z.record(z.string(), z.string()),
   now: z.string(),
+  changedAt: z.number().nullish(),
   state: z.string().nullable().default(null),
   measure: z.object({ good: z.string(), unit: z.string().nullish() }).nullish(),
   progress: z

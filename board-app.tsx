@@ -11,10 +11,12 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { questions } from "./board";
 import { contract, type NodesView } from "./contract";
+import type { Threads } from "./duties";
 import { ThreadSubscriptions } from "./monitoring";
 import { needCount, UI, type Request, type Ui } from "./nodes";
 import { NeedGlyph, NeedTab, Page, Sidebar, type Actions, type Chat } from "./screen";
 import { SCREEN_CSS } from "./screen-css";
+import { useAttention } from "./use-attention";
 
 const useView = () => useRpcQuery({ contract, method: "board", input: {} });
 
@@ -57,6 +59,18 @@ function useRequests() {
         .filter((thread) => thread.hasPendingInteraction)
         .map((thread) => ({ threadId: thread.id, title: thread.displayTitle })),
     [threads],
+  );
+}
+
+function useThreads() {
+  const { threads, status } = useSidebarThreads();
+  const { attention, loaded } = useAttention();
+  return useMemo<Threads>(
+    () =>
+      status === "ready" && loaded
+        ? { status, byId: new Map(threads.map((thread) => [thread.id, thread])), attention }
+        : { status: status === "error" ? status : "loading" },
+    [threads, status, attention, loaded],
   );
 }
 
@@ -126,12 +140,14 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
   const view = useView();
   const actions = useActions();
   const requests = useRequests();
+  const threads = useThreads();
   const now = useNow();
   const board = ready(view.data);
   return board ? (
     <Page
       board={board}
       requests={requests}
+      threads={threads}
       now={now}
       subPath={subPath}
       actions={actions}
@@ -146,12 +162,14 @@ function NodesSidebar({ subPath }: PluginNavPanelProps) {
   const board = ready(useView().data);
   const actions = useActions();
   const requests = useRequests();
+  const threads = useThreads();
   const now = useNow();
   const state = ui.use();
   return board ? (
     <Sidebar
       board={board}
       requests={requests}
+      threads={threads}
       now={now}
       ui={state}
       setUi={ui.set}

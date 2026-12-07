@@ -114,6 +114,29 @@ To start:
 2. Open **«Узлы»** and name your first responsibility. The plugin creates it and the root of values in the notes folder, filed under BB's personal project.
 3. Grow the tree from the screen or from an agent thread with the `mgr` command.
 
+### Responsibilities
+
+**«Узлы» → Ответственности** lists the responsibilities in one of three orders:
+
+- **Дерево** — the tree with branch guides. The chevron after a title opens and closes its branch.
+- **Активность** — every node once, the most recently active thread first.
+- **Изменения** — every node once, the most recently changed card first.
+
+![The tree of responsibilities with the moment of each thread's last activity](assets/nodes-duties.png)
+
+Every row ends with a moment: the time for today, then `вчера 21:15`, `3 дек 16:20`, and `19.12.25 17:45` for another year. When a title needs the room, the time of day gives way and the date stays. The node's card shows both moments in full under **Активность**.
+
+**Активность** and **Изменения** group the nodes by your local calendar: **Сегодня**, **Вчера**, **На этой неделе** (from Monday), **Раньше** and **Без даты**. Each row names its branch from the nearest parent up. Open a node there and switch back to **Дерево**: the tree opens the branch of that node and keeps every other branch and its scroll position as you left them. Search works in all three orders. In a sidebar narrower than about 290 px the three orders become one menu that names the chosen order, the indent tightens, the branch moves to a second line and an earlier day shows its date only.
+
+![Every responsibility once, grouped by the day of its thread's last activity](assets/nodes-duties-activity.png)
+
+What the moments mean:
+
+- **A thread's activity** is the newer of two records. The plugin keeps the time of the last answer of a finished turn for every thread. BB keeps its own mark, which it sets when a top-level thread finishes a turn, when any thread fails and when the thread is created. A thread that was only created says so on the card. Opening or reading a thread, the collector's ticks and refreshing the screen do not move it.
+- **A card's change** is when the node's note file was last written on the BB server's machine, by you, by an agent or by `mgr`. A change that arrives through file sync or Git counts when it lands there. Rewriting the index of nodes does not touch the notes.
+
+Before the moment a row carries the marks of the thread list: an amber `?` for a thread that waits for your answer, a red `✕` for a failure, a dot for an unread result and `↻` for a running turn. A waiting or running thread reads **сейчас** and leads **Сегодня**. A node without a thread reads **нет треда**, and a node whose thread BB's list does not carry (hidden, archived or deleted) reads **нет данных**; both go to **Без даты** in **Активность**. A sleeping node is dimmed and carries a moon; a sprout is green.
+
 **Nodes owner name** is how agents address you; **Nodes owner ID** is recorded as the author of your own assessments. Keep the ID once you have data.
 
 While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.

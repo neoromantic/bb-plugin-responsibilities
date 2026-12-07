@@ -112,9 +112,6 @@ export const SCREEN_CSS = String.raw`
   & .row .ti { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   & .row.top .ti { font-weight: 600; }
   & .row.zz .ti, & .row.zz .gl { opacity: .58; }
-  & .row.sleep .ti, & .row.sleep .gl { opacity: .48; }
-  & .row.sprout .ti, & .row.sprout .gl { color: var(--sprout); }
-  & .row.exec .ti { color: var(--mut); font-size: 12.5px; } & .row.exec .gl { font-size: 11px; line-height: 14px; text-align: center; }
   & .row .mk { flex: none; display: flex; align-items: center; gap: 5px; }
   & .row .spm { color: var(--warn); font-size: 11px; } & .row .multi { color: var(--sub); font-size: 10.5px; }
   & .wm { color: var(--warn); } & .wm.dim { opacity: .5; }

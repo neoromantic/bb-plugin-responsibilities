@@ -11,7 +11,6 @@ import {
 } from "./board";
 import {
   daysAgo,
-  dutyRows,
   Index,
   journalLine,
   journalToday,
@@ -20,13 +19,14 @@ import {
   needCount,
   nodesWord,
   valueRows,
-  type DutyRow,
   type Request,
   type JournalLine,
   type Ui,
   type ValueRow,
 } from "./nodes";
 import type { SubscriptionRevision } from "./contract";
+import type { Threads } from "./duties";
+import { DutyList, DutyTimes } from "./duty-list";
 import { Monitoring, ThreadSubscriptions } from "./monitoring";
 import { SCREEN_CSS } from "./screen-css";
 import { FocusSection, LifeCard, LifePage, ReviewCard, ValueCard, ValuePage } from "./values";
@@ -340,6 +340,7 @@ export function Chip({ ix, k, actions }: { ix: Index; k: string; actions: Action
 export type SideProps = {
   board: Board;
   requests: readonly Request[];
+  threads: Threads;
   now: number;
   ui: Ui;
   setUi(next: Ui): void;
@@ -347,13 +348,13 @@ export type SideProps = {
   actions: Actions;
 };
 
-const flip = (keys: ReadonlySet<string>, key: string) => {
+export const flip = (keys: ReadonlySet<string>, key: string) => {
   const next = new Set(keys);
   if (!next.delete(key)) next.add(key);
   return next;
 };
 
-export function Sidebar({ board, requests, now, ui, setUi, subPath, actions }: SideProps) {
+export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, actions }: SideProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const selected = routeKey(at);
@@ -428,44 +429,7 @@ export function Sidebar({ board, requests, now, ui, setUi, subPath, actions }: S
       </button>
     );
   };
-  const dutyRow = (row: DutyRow) => {
-    const node = row.node;
-    const sel = selected === node.key && at.page === "node";
-    const tip = node.sprout
-      ? "Росток: система создала узел сама, ждёт твоего «Оставить»"
-      : (node.level ?? "");
-    return (
-      <button
-        key={row.id}
-        type="button"
-        className={`row${!node.parentKey ? " top" : ""}${node.level === "спит" ? " sleep" : ""}${node.sprout ? " sprout" : ""}${row.open ? " open" : ""}${sel ? " sel" : ""}`}
-        style={{ paddingLeft: 4 + row.depth * 13 }}
-        title={tip}
-        onClick={() => {
-          if (row.hasKids && !row.open) setUi({ ...ui, flipped: flip(ui.flipped, row.id) });
-          actions.go(`n/${node.key}`);
-        }}
-      >
-        {twist(row.id, row.hasKids, row.open)}
-        <DutyGlyph node={node} />
-        <span className="ti">{row.title}</span>
-        <span className="mk">
-          {row.focus && (
-            <span className="fxm" title="В фокусе">
-              ◎
-            </span>
-          )}
-          {row.sproutInside && (
-            <span style={{ color: "var(--sprout)" }} title="Внутри росток">
-              {I.sprout}
-            </span>
-          )}
-        </span>
-      </button>
-    );
-  };
-
-  let list: ReactNode;
+  let list: ReactNode = null;
   if (values) {
     const { rows, limits } = valueRows(ix, ui, selected);
     const open = board.disputes.filter((dispute) => !dispute.principle).length;
@@ -521,17 +485,6 @@ export function Sidebar({ board, requests, now, ui, setUi, subPath, actions }: S
       ) : (
         <p className="empty">{ui.query.trim() ? "Ничего не нашлось." : "Здесь всё спокойно."}</p>
       );
-  } else {
-    const rows = dutyRows(ix, ui, selected);
-    list = rows.length ? (
-      rows.map(dutyRow)
-    ) : (
-      <p className="empty">
-        {ui.query.trim()
-          ? "Ничего не нашлось."
-          : "Здесь всё спокойно: вопросов, бед и ростков нет."}
-      </p>
-    );
   }
 
   return (
@@ -606,7 +559,18 @@ export function Sidebar({ board, requests, now, ui, setUi, subPath, actions }: S
           Ответственности
         </button>
       </div>
-      <div className="list">{list}</div>
+      {values ? (
+        <div className="list">{list}</div>
+      ) : (
+        <DutyList
+          ix={ix}
+          ui={ui}
+          setUi={setUi}
+          selected={at.page === "node" ? selected : null}
+          threads={threads}
+          go={actions.go}
+        />
+      )}
     </div>
   );
 }
@@ -614,6 +578,7 @@ export function Sidebar({ board, requests, now, ui, setUi, subPath, actions }: S
 export type PageProps = {
   board: Board;
   requests: readonly Request[];
+  threads: Threads;
   now: number;
   subPath: string;
   actions: Actions;
@@ -655,7 +620,7 @@ export function Head({
 }
 
 /** The centre and, beside it, the card of what it shows; on a narrow page the card slides over by its button. */
-export function Page({ board, requests, now, subPath, actions, chat }: PageProps) {
+export function Page({ board, requests, threads, now, subPath, actions, chat }: PageProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const [card, setCard] = useState(false);
@@ -704,13 +669,13 @@ export function Page({ board, requests, now, subPath, actions, chat }: PageProps
         node.key === ix.root ? (
           <LifeCard ix={ix} actions={actions} />
         ) : node.kind === "responsibility" ? (
-          <DutyCard ix={ix} node={node} actions={actions} />
+          <DutyCard ix={ix} node={node} actions={actions} threads={threads} />
         ) : (
           <ValueCard ix={ix} node={node} actions={actions} />
         );
     } else if (node.kind === "responsibility") {
       centre = <DutyPage ix={ix} node={node} actions={actions} chat={chat} onCard={toggle} />;
-      side = <DutyCard ix={ix} node={node} actions={actions} />;
+      side = <DutyCard ix={ix} node={node} actions={actions} threads={threads} />;
     } else if (node.key === ix.root) {
       centre = (
         <LifePage
@@ -1496,11 +1461,13 @@ export function DutyCard({
   ix,
   node,
   actions,
+  threads,
   inThread = false,
 }: {
   ix: Index;
   node: Node;
   actions: Actions;
+  threads: Threads;
   inThread?: boolean;
 }) {
   const serves = ix.outs(node.key).filter((link) => ix.node(link.to)?.kind !== "responsibility");
@@ -1544,6 +1511,7 @@ export function DutyCard({
       {node.threadId && (
         <ThreadSubscriptions board={ix.board} threadId={node.threadId} actions={actions} />
       )}
+      <DutyTimes node={node} threads={threads} now={ix.now} />
       <Mosaic ix={ix} node={node} actions={actions} />
       <Sections
         node={node}

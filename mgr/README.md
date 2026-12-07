@@ -76,10 +76,12 @@ and the root of values (key `whole`), each in its own folder. Every later node i
 One JSON object: `subscriptions` and `monitors` (from `state/signals/events.sqlite`, empty without it),
 `generatedAt`, `roots: {responsibilities, values}` (keys or null: an empty folder is not an error), `arithmetic`
 (`states`, `strengths` with factors), `nodes` (`key`, `kind`, `title`, `parentKey`, `inside`, `level`, `horizon`,
-`threadId`, `note`, `sections`, `principles`, `now`, `measure`, `sprout`, `asleep`; values and goals add `draftTitle`,
+`threadId`, `note`, `sections`, `principles`, `now`, `changedAt`, `measure`, `sprout`, `asleep`; values and goals add `draftTitle`,
 `review`, `assessment`, `assessments` (30 days), `stale`, `filled`; goals add `state` and `progress` from their
 measure), `influences`, `disputes` (with `applied`), `valueEvents` (14 days), `focus`, `reviews` (`rhythms`, `due`,
 `today`: the day card; null without a root of values), `journal` (14 days, with `undoable` and `undone`), `measures`.
+`changedAt` is the modification time of the node's note file in epoch milliseconds: when the card was last written
+on this machine, whoever wrote it.
 
 ### Thread context
 
