@@ -57,9 +57,7 @@
   "type": "module",
   "scripts": {
     "build": "BB_CLI= bb plugin build",
-    "check": "bun run format:check && bun run lint && tsc --noEmit && tsc --noEmit -p mgr && bun run check:knip",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
+    "check": "bun fmt --check && bun run lint && tsc --noEmit && tsc --noEmit -p mgr && bun run check:knip",
     "lint": "oxlint --deny-warnings",
     "test": "bun test",
     "test:e2e": "python3 -B -m unittest discover -s signals && python3 -B -m unittest discover -s signals/project_sources -t signals/project_sources",
@@ -79,7 +77,6 @@
     "bb-app": "0.50.1",
     "esbuild": "0.28.1",
     "knip": "6.45.1",
-    "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -98,5 +95,6 @@
     },
     "server": "./server.ts",
     "app": "./app.tsx"
-  }
+  },
+  "packageManager": "bun@1.4.5"
 }

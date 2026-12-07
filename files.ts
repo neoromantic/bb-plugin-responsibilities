@@ -80,8 +80,7 @@ export function refuseName(name: string, db: Db, archived: readonly string[]) {
   if (!NAME.test(name)) return fail("Use lowercase letters, digits and -");
   if (name === NOTES) return fail("Reserved for Notes");
   const row = db.prepare("SELECT removed_at FROM files WHERE source = ?").get(`files:${name}`) as
-    | { removed_at: number | null }
-    | undefined;
+    { removed_at: number | null } | undefined;
   if (row?.removed_at != null || archived.includes(`files:${name}`))
     return fail("This name belonged to a removed source");
   return row ? fail("Name already used") : null;

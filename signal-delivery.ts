@@ -40,8 +40,7 @@ const receipt = z.discriminatedUnion("delivery", [
 export function savedSignalSender(db: Db) {
   return (
     db.prepare("SELECT thread FROM signal_sender WHERE slot=1").get() as
-      | { thread: string }
-      | undefined
+      { thread: string } | undefined
   )?.thread;
 }
 
