@@ -18,6 +18,7 @@ const CSS = String.raw`
 .nx .dl-order button { flex: 1 1 auto; min-width: 0; height: 22px; padding: 0 4px; border-radius: 6px; font-size: 12px; text-align: center; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nx .dl-order button:hover { color: var(--fg); background: var(--hover); }
 .nx .dl-order button[aria-pressed="true"] { color: var(--fg); font-weight: 550; background: var(--hover); }
+.nx .dl-order select { display: none; flex: 1; min-width: 0; height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; }
 .nx .dl-row { display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 4px; height: 26px; overflow: hidden; border-radius: 6px; padding: 0 7px 0 calc(8px + var(--d, 0) * var(--step)); width: 100%; color: var(--fg); position: relative; }
 .nx .dl-main { flex: 1 1 auto; min-width: 0; height: 26px; display: flex; align-items: center; gap: 5px; }
 .nx .dl-row:hover { background: var(--hover); }
@@ -45,7 +46,8 @@ const CSS = String.raw`
 .nx .dl-st.new { color: var(--fg); }
 .nx .dl-list .grp:first-child { padding-top: 6px; }
 @container dl (max-width: 210px) {
-  .nx .dl-order button { flex-basis: 0; }
+  .nx .dl-order button { display: none; }
+  .nx .dl-order select { display: block; }
   .nx .dl-list { --step: 7px; }
   .nx .dl-st .of-day { display: none; }
   .nx .dl-row.dl-far, .nx .dl-row.dl-far .dl-main { height: 38px; }
@@ -115,6 +117,11 @@ export function DutyList({
     scroller(box).scrollTop = scrolls[ui.order];
     box.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
   });
+
+  const reorder = (order: Ui["order"]) => {
+    if (list.current) scrolls[ui.order] = scroller(list.current).scrollTop;
+    setUi({ ...ui, order });
+  };
 
   const marks = (node: Node, act: Activity | null, focus: boolean, sproutInside = false) => {
     const mark =
@@ -277,14 +284,22 @@ export function DutyList({
             type="button"
             aria-pressed={ui.order === order.id}
             title={order.tip}
-            onClick={() => {
-              if (list.current) scrolls[ui.order] = scroller(list.current).scrollTop;
-              setUi({ ...ui, order: order.id });
-            }}
+            onClick={() => reorder(order.id)}
           >
             {order.label}
           </button>
         ))}
+        <select
+          aria-label="Порядок списка"
+          value={ui.order}
+          onChange={(event) => reorder(ORDERS.find((order) => order.id === event.target.value)!.id)}
+        >
+          {ORDERS.map((order) => (
+            <option key={order.id} value={order.id}>
+              {order.label}
+            </option>
+          ))}
+        </select>
       </div>
       <div ref={list} className={`list dl-list${ui.order === "tree" ? " dl-tree" : ""}`}>
         {body}

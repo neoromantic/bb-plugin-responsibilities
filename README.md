@@ -126,7 +126,7 @@ To start:
 
 Every row ends with a moment: the time for today, then `вчера 21:15`, `3 дек 16:20`, and `19.12.25 17:45` for another year. When a title needs the room, the time of day gives way and the date stays. The node's card shows both moments in full under **Активность**.
 
-**Активность** and **Изменения** group the nodes by your local calendar: **Сегодня**, **Вчера**, **На этой неделе** (from Monday), **Раньше** and **Без даты**. Each row names its branch from the nearest parent up. Open a node there and switch back to **Дерево**: the tree opens the branch of that node and keeps every other branch and its scroll position as you left them. Search works in all three orders. In a sidebar narrower than about 290 px the indent tightens, the branch moves to a second line and an earlier day shows its date only.
+**Активность** and **Изменения** group the nodes by your local calendar: **Сегодня**, **Вчера**, **На этой неделе** (from Monday), **Раньше** and **Без даты**. Each row names its branch from the nearest parent up. Open a node there and switch back to **Дерево**: the tree opens the branch of that node and keeps every other branch and its scroll position as you left them. Search works in all three orders. In a sidebar narrower than about 290 px the three orders become one menu that names the chosen order, the indent tightens, the branch moves to a second line and an earlier day shows its date only.
 
 ![Every responsibility once, grouped by the day of its thread's last activity](assets/nodes-duties-activity.png)
 

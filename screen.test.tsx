@@ -207,6 +207,9 @@ test("«Ответственности»: the tree with each thread's last momen
       render(`duties-${order}`, "n/parents", { theme, ui: shown("parents", order), threads, now });
   const tree = duties("tree").side;
   expect(tree).toContain('aria-pressed="true" title="Дерево ответственностей"');
+  expect(tree).toContain(
+    '<select aria-label="Порядок списка"><option value="tree" selected="">Дерево</option><option value="activity">Активность</option><option value="changed">Изменения</option></select>',
+  );
   expect(tree).not.toContain("Родители");
   expect(tree).toContain('<span class="dl-ti">Дом</span><span class="dl-tw" role="button"');
   expect(tree).toContain('<span class="dl-st">нет данных</span>');
@@ -224,6 +227,7 @@ test("«Ответственности»: the tree with each thread's last momen
   );
 
   const active = duties("activity").side;
+  expect(active).toContain('<option value="activity" selected="">Активность</option>');
   expect(active.match(/class="grp">[^<]+/g)).toEqual([
     'class="grp">Сегодня',
     'class="grp">Вчера',
