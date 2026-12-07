@@ -283,7 +283,11 @@ def snapshot(db, src, at):
             ):
                 raise ValueError("invalid adapter event")
             items = e.get("items", []) if files else []
-            if not isinstance(e.get("object", ""), str) or not isinstance(e.get("context", False), bool):
+            if (
+                not isinstance(e.get("object", ""), str)
+                or not isinstance(e.get("context", False), bool)
+                or not isinstance(e.get("replace", False), bool)
+            ):
                 raise ValueError("invalid adapter event")
             if (
                 not isinstance(items, list)
@@ -310,6 +314,8 @@ def snapshot(db, src, at):
                 ),
             )
             if not inserted.rowcount:
+                if e.get("replace") and not files:
+                    revise(db, src["name"], e, ref, at)
                 continue
             count(db, "events")
             db.executemany(
@@ -340,6 +346,22 @@ def snapshot(db, src, at):
                failures=0,strikes=0 where name=?""",
             (json.dumps(page["cursor"]), due, completed, completed, src["name"]),
         )
+
+
+def revise(db, source, e, ref, at):
+    """A later version of an item the adapter marks with "replace", such as an album that got its caption:
+    the new text is asked again only where it had not matched and the thread was never woken about it."""
+    old = db.execute("select id,brief from events where source=? and native=?", (source, e["id"])).fetchone()
+    text = e["text"][:1800]
+    if old["brief"] == text:
+        return
+    db.execute("update events set brief=?,ref=? where id=?", (text, ref, old["id"]))
+    db.execute(
+        """update jobs set state='new',changed=? where event=? and state='miss' and not exists(
+               select 1 from wake_receipts r join subs s on s.id=jobs.sub
+               where r.thread=s.thread and r.event=jobs.event)""",
+        (at, old["id"]),
+    )
 
 
 def items_for(db, event, scope):
@@ -623,13 +645,14 @@ JOB_TABLES = """jobs j join subs s on s.id=j.sub join events e on e.id=j.event
     left join wakes w on w.thread=s.thread"""
 
 
-def recipients():
-    live = {
-        t["id"]: t for t in call([BB, "thread", "list", "--include-hidden", "--json"], timeout=10)
-    }
+def sleeping():
     registry = HOME / "registry.json"
     cards = json.loads(registry.read_text())["managers"] if registry.exists() else []
-    return live, {c["threadId"] for c in cards if c.get("level") == "спит" and c.get("threadId")}
+    return {c["threadId"] for c in cards if c.get("level") == "спит" and c.get("threadId")}
+
+
+def recipients():
+    return {t["id"]: t for t in call([BB, "thread", "list", "--include-hidden", "--json"], timeout=10)}
 
 
 def deliver(db, at, deadline=float("inf")):
@@ -643,7 +666,12 @@ def deliver(db, at, deadline=float("inf")):
     )
     if not due:
         return
-    live, sleeping = recipients()
+    # Sleeping threads leave before the thread list is read: their waiting matches cost no BB call.
+    asleep = sleeping()
+    due = [owner for owner in due if owner["thread"] not in asleep]
+    if not due:
+        return
+    live = recipients()
     for owner in due:
         if time.monotonic() + 35 >= deadline:
             break
@@ -654,7 +682,7 @@ def deliver(db, at, deadline=float("inf")):
             if data.get("archivedAt") or data.get("deletedAt"):
                 suspend_thread(db, thread)
             continue
-        if thread in sleeping or live[thread].get("hasPendingInteraction"):
+        if live[thread].get("hasPendingInteraction"):
             continue
         with routing_lock(thread):
             deliver_thread(db, at, thread, times)
@@ -831,12 +859,12 @@ def review(db, at, deadline=float("inf")):
     due = db.execute("select thread,last from reviews where last<? order by last,thread", (week_slot(at),)).fetchall()
     if not due or time.monotonic() + 35 >= deadline:
         return
-    live, sleeping = recipients()
+    live, asleep = recipients(), sleeping()
     for thread, last in due:
         if thread in live and live[thread].get("hasPendingInteraction"):
             continue
         # A sleeping node and a thread BB no longer lists skip this week.
-        text = None if thread not in live or thread in sleeping else review_text(report(db, thread, examples=False))
+        text = None if thread not in live or thread in asleep else review_text(report(db, thread, examples=False))
         ticket = secrets.token_hex(32)
         digest = hashlib.sha256(ticket.encode()).hexdigest()
         # The week is spent before the send: an unknown outcome never starts a second turn.

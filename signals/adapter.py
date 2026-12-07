@@ -26,6 +26,10 @@ ACTIVE = 14 * 86400
 SETTLE = 30
 # Messages of one album are dated within seconds of each other. The window only bounds the lookup.
 SPAN = 600
+# An edited album is looked for among this many cache rows behind the cursor...
+EDITED = 20000
+# ...and only while the collector still keeps its event, so an old album is never delivered anew.
+KEPT = 6 * 86400
 
 
 def telegram(account, cursor, at, limit, *chats):
@@ -36,8 +40,9 @@ def telegram(account, cursor, at, limit, *chats):
 
     An album, the messages of one chat with one groupedId, is one event with every caption. It is
     emitted at its newest cached row once the cache has received no message of it for SETTLE seconds;
-    until then the cursor waits before that row. A message of it cached later repeats the album under
-    the ID the collector already has, so it adds nothing."""
+    until then the cursor waits before that row. An album comes again under the same ID, marked
+    "replace", when a message of it is cached later or edited in place: an edit keeps its cache row,
+    behind the cursor, so albums edited since the last read are looked up there by their update time."""
     if not all(re.fullmatch(r"-?[1-9][0-9]*", c) for c in chats):
         raise Failure("config")
 
@@ -48,14 +53,12 @@ def telegram(account, cursor, at, limit, *chats):
         "head"
     ]
     if cursor is None:
-        return {"cursor": {"pos": head, "start": at}, "events": []}
-    pos = int(cursor["pos"])
-    if head < pos:
+        return {"cursor": {"pos": head, "start": at, "seen": at * 1000}, "events": []}
+    start = int(cursor["pos"])
+    if head < start:
         raise ValueError("Telegram cache position reset")
-    if pos == head:
-        return {"cursor": cursor, "more": False, "events": []}
     # groupedId exceeds what a JSON number keeps exactly: compare it inside SQLite, return it as text.
-    rows = rows_for(f"""select m.rowid as pos,m.chat_id,m.message_id,m.date,m.is_outgoing,m.is_deleted,
+    select = f"""select m.rowid as pos,m.chat_id,m.message_id,m.date,m.is_outgoing,m.is_deleted,
           m.text,m.message_type,c.title,c.type,p.text as parent,
           coalesce(json_extract(c.raw_json,'$.notifySettings.muteUntil'),0) as mute_until,
           coalesce(json_extract(m.raw_json,'$.mentioned'),0) as mentioned,
@@ -69,24 +72,12 @@ def telegram(account, cursor, at, limit, *chats):
               and json_extract(a.raw_json,'$.groupedId')=json_extract(m.raw_json,'$.groupedId')) end as parts
           from messages_cache m left join chats_cache c on c.chat_id=m.chat_id
           left join group_participation g on g.chat_id=m.chat_id
-          left join messages_cache p on p.chat_id=m.chat_id and p.message_id=m.reply_to_id
-          where m.rowid>{pos} order by m.rowid limit {int(limit)}""")
-    events = []
-    held = False
-    for r in rows:
-        parts = [r]
-        if r["album"]:
-            parts = sorted(json.loads(r["parts"]), key=lambda p: p["message_id"])
-            if r["pos"] < max(p["pos"] for p in parts):
-                pos = r["pos"]  # A newer row of the album carries all of it.
-                continue
-            if max(p["cached"] for p in parts) > at - SETTLE:
-                held = True  # The album may still be arriving: read this row again next time.
-                break
-        pos = r["pos"]
+          left join messages_cache p on p.chat_id=m.chat_id and p.message_id=m.reply_to_id"""
+
+    def event(r, parts):
         parts = [p for p in parts if not p["is_deleted"]]
         if not parts or r["date"] < cursor["start"]:
-            continue
+            return None
         active = r["own_at"] is not None and r["own_at"] > at - ACTIVE
         quiet = (
             r["type"] not in (None, "private")
@@ -95,7 +86,7 @@ def telegram(account, cursor, at, limit, *chats):
             and not active
         )
         if not (quiet and str(r["chat_id"]) in chats if chats else not quiet):
-            continue
+            return None
         texts = [p["text"] for p in parts if p["text"]]
         ref = f"{r['chat_id']}/{next((p for p in parts if p['text']), parts[0])['message_id']}"
         if r["album"]:
@@ -106,20 +97,48 @@ def telegram(account, cursor, at, limit, *chats):
             body = r["text"] or "[" + r["message_type"] + "]"
         if r["parent"]:
             body += "\nВ ответ на: " + r["parent"][:240]
-        events.append(
-            {
-                "id": f"{r['chat_id']}/album/{r['album']}" if r["album"] else ref,
-                "ref": ref,
-                "object": str(r["chat_id"]),
-                "time": r["date"],
-                "text": (r["title"] or "") + "\n" + body,
-                **({"context": True} if r["is_outgoing"] else {}),
-            }
-        )
+        return {
+            "id": f"{r['chat_id']}/album/{r['album']}" if r["album"] else ref,
+            "ref": ref,
+            "object": str(r["chat_id"]),
+            "time": r["date"],
+            "text": (r["title"] or "") + "\n" + body,
+            **({"context": True} if r["is_outgoing"] else {}),
+            **({"replace": True} if r["album"] else {}),
+        }
+
+    def album(r):
+        return sorted(json.loads(r["parts"]), key=lambda p: p["message_id"])
+
+    rows = rows_for(f"{select} where m.rowid>{start} order by m.rowid limit {int(limit)}") if start < head else []
+    events, pos, held = [], start, False
+    for r in rows:
+        parts = [r]
+        if r["album"]:
+            parts = album(r)
+            if r["pos"] < max(p["pos"] for p in parts):
+                pos = r["pos"]  # A newer row of the album carries all of it.
+                continue
+            if max(p["cached"] for p in parts) > at - SETTLE:
+                held = True  # The album may still be arriving: read this row again next time.
+                break
+        pos = r["pos"]
+        events.append(event(r, parts))
+    edited = rows_for(f"""{select} where m.rowid<={start} and m.rowid in (
+          select (select max(b.rowid) from messages_cache b where b.chat_id=a.chat_id
+                    and b.date between a.date-{SPAN} and a.date+{SPAN}
+                    and json_extract(b.raw_json,'$.groupedId')=json_extract(a.raw_json,'$.groupedId'))
+          from messages_cache a where a.rowid<={start} and a.rowid>{start - EDITED} and a.is_edited=1
+            and a.updated_at>{int(cursor.get("seen", at * 1000))} and a.date>{at - KEPT}
+            and json_extract(a.raw_json,'$.groupedId') is not null)
+        order by m.rowid desc""")
+    # After a long pause many albums may have been edited; the newest that pass the filter go first.
+    events += [e for e in (event(r, album(r)) for r in edited) if e][:64]
     return {
-        "cursor": {**cursor, "pos": pos},
+        # Edits of the last seconds are read twice; the collector takes a repeated text as nothing new.
+        "cursor": {**cursor, "pos": pos, "seen": at * 1000 - 5000},
         "more": not held and len(rows) == limit,
-        "events": events,
+        "events": [e for e in events if e],
     }
 
 

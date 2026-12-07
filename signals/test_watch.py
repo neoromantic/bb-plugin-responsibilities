@@ -117,6 +117,7 @@ class Routing(unittest.TestCase):
         self.subscribe("thr_a", "digest")
         self.page["events"] = []
         self.ingest()
+        (Path(self.home.name) / "registry.json").write_text("unreadable")
         with (
             patch.object(watch, "call", side_effect=AssertionError),
             patch.object(watch, "ask_jev", side_effect=AssertionError),
@@ -443,7 +444,7 @@ class Routing(unittest.TestCase):
                                                '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
 
         monday = watch.week_slot(watch.now())
-        with patch.object(watch, "recipients", return_value=({"thr_a": {}}, set())), \
+        with patch.object(watch, "recipients", return_value={"thr_a": {}}), \
                 patch.object(watch.subprocess, "run", side_effect=dispatch):
             watch.review(self.db, monday - 60)
             self.assertEqual(sent, [])
@@ -468,7 +469,7 @@ class Routing(unittest.TestCase):
             self.db.execute("update jobs set changed=?", (watch.now() - watch.UNREAD - 5,))
             self.db.execute("update sources set due=?", (watch.now() + 999,))
         waiting = {"thr_a": {}, "thr_b": {"hasPendingInteraction": True}}
-        with patch.object(watch, "recipients", return_value=(waiting, set())), \
+        with patch.object(watch, "recipients", return_value=waiting), \
                 patch.object(watch, "call", return_value=[{"id": "thr_a"}, {"id": "thr_b"}]):
             watch.collect(self.db, watch.now(), time.monotonic(), time.monotonic() + 200)
         self.assertEqual([tuple(r) for r in self.db.execute(
@@ -481,6 +482,56 @@ class Routing(unittest.TestCase):
         self.assertEqual(watch.adapter(wrapped)[6], str(watch.HERE / "project_sources/linear.py"))
         self.assertEqual(watch.adapter({"argv": '["adapter.py","tg","1"]'})[1:],
                          ["-B", str(watch.HERE / "adapter.py"), "tg", "1"])
+
+    def test_a_sleeping_owner_waits_without_bb_calls(self):
+        registry = Path(self.home.name) / "registry.json"
+        registry.write_text(json.dumps({"managers": [{"key": "home", "level": "спит", "threadId": "thr_a"}]}))
+        self.subscribe("thr_a", "immediate", 1)
+        self.ingest()
+        with patch.object(watch, "call", side_effect=AssertionError):
+            watch.deliver(self.db, 2000)
+        self.assertEqual(watch.queue_rows(self.db, "thr_a")[0]["state"], "ready")
+        registry.write_text(json.dumps({"managers": [{"key": "home", "level": "сам", "threadId": "thr_a"}]}))
+        with (
+            patch.object(watch, "call", return_value=[{"id": "thr_a"}]),
+            patch.object(watch, "deliver_thread") as sent,
+        ):
+            watch.deliver(self.db, 2001)
+        self.assertEqual(sent.call_args.args[2], "thr_a")
+
+    def test_a_later_version_is_asked_again_only_where_it_missed_and_never_wakes_twice(self):
+        for thread in ("thr_missed", "thr_got", "thr_two"):
+            self.subscribe(thread, "immediate")
+        with self.db:
+            self.db.execute(
+                "insert into subs(thread,name,scope,sources,tier,exact,since) values('thr_two','second','s','[]','immediate',0,50)")
+        album = {"id": "c/album/7", "object": "c", "text": "Flats\n[album: 2 photos]", "time": 100, "replace": True}
+        self.page["events"] = [album]
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set state='miss'")
+            self.db.execute("""update jobs set state='delivered' where sub in
+                               (select id from subs where thread='thr_got' or name='second')""")
+            self.db.executemany("insert into wake_receipts values(?,1)", [("thr_got",), ("thr_two",)])
+        states = lambda: [tuple(r) for r in self.db.execute(
+            "select s.thread,s.name,j.state from jobs j join subs s on s.id=j.sub order by s.id")]
+        self.ingest()
+        self.assertEqual({state for _, _, state in states()}, {"miss", "delivered"})
+        self.page = {"cursor": 18, "events": [{**album, "text": "Flats\nBy the pier\n[album: 2 photos]", "ref": "c/5"}]}
+        self.ingest()
+        self.assertEqual(states(), [("thr_missed", "topic", "new"), ("thr_got", "topic", "delivered"),
+                                    ("thr_two", "topic", "miss"), ("thr_two", "second", "delivered")])
+        self.assertEqual(tuple(self.db.execute("select brief,ref from events").fetchone()),
+                         ("Flats\nBy the pier\n[album: 2 photos]", "c/5"))
+        self.assertEqual(self.db.execute("select count(*) from wake_receipts").fetchone()[0], 2)
+        with self.db:
+            self.db.execute("update jobs set state='miss' where state='new'")
+        self.ingest()
+        self.assertEqual(states()[0], ("thr_missed", "topic", "miss"))
+        # An item without the mark stays as it first came.
+        self.page = {"cursor": 19, "events": [{"id": "c/album/7", "object": "c", "text": "other", "time": 100}]}
+        self.ingest()
+        self.assertEqual(self.db.execute("select brief from events").fetchone()[0], "Flats\nBy the pier\n[album: 2 photos]")
 
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")

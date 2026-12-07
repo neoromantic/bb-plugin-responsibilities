@@ -112,7 +112,8 @@ or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
   this very call redeemed it and stopped.
 - Archived or deleted subscriber threads lose their subscriptions only on positive evidence from BB.
 - A thread with a pending question, or the thread of a node marked `спит` in
-  `MGR_HOME/registry.json`, is skipped until a later tick.
+  `MGR_HOME/registry.json`, is skipped until a later tick. Sleeping threads are skipped before the
+  thread list is read, so their waiting matches cost no BB call.
 
 ### Weekly review
 
@@ -140,7 +141,10 @@ The command reads one JSON object from stdin (`cursor`, initially `null`; `now` 
 `time` in seconds, `text`, an optional `ref` and an optional `object`: what the item belongs to, such
 as a chat or an issue (`ref` when absent). An event with `"context": true` is the owner's own
 message: it is kept only as context for judging what the same object brings next, and is never
-judged, matched or delivered. A source reports only what others did, never the owner's
+judged, matched or delivered. An event with `"replace": true` may come again under the same `id` with
+more text, such as an album that got its caption: the stored text is replaced and the item is asked
+again only for interests that had not matched it, in threads that were never woken about it. Nobody
+is woken twice, and an event without the mark stays as it first came. A source reports only what others did, never the owner's
 or an agent's own actions; that is what keeps a wake from causing the next one. With `cursor: null` it records a starting position
 and returns no events. Re-registering the same command keeps the cursor; a different command needs a
 new name. Names of removed sources stay retired. File sources come from the Files settings only.
@@ -159,8 +163,11 @@ Built-in adapters:
   - An album is one item: the chat title, the captions of its messages and a marker such as
     `[album: 3 photos, 1 video]`. Its `ref` leads to the message with the caption. An album is finished
     when the `tg` cache has received no message of it for 30 seconds; until then the source waits
-    before the album's newest message, and the messages cached after it wait with it. A message or
-    caption that reaches the cache after the album was taken does not arrive.
+    before the album's newest message, and the messages cached after it wait with it. When a message
+    of the album is cached later, or one of its messages is edited (an edit keeps its cache row, so
+    albums edited since the last read are looked up behind the cursor by their update time), the album
+    comes again with `"replace": true`. The lookup covers the last 20,000 cache rows and albums of the
+    last six days. An edit the `tg` cache has not fetched cannot be seen.
 - `adapter.py wa STORE` (`wacli`): new WhatsApp messages; the owner's own carry `"context": true`.
   Object: the chat JID.
 - `adapter.py gmail ACCOUNT [CASES]` (`gog`): new mail. `CASES` is an optional JSON file of case rules
