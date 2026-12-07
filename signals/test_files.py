@@ -279,10 +279,10 @@ class Routing(Home):
         for i, source in enumerate(("mail", "mail", "vault", "mail"), 1):
             self.db.execute("insert into events(id,source,native,ts,brief,ref,object) values(?,?,?,?,?,?,?)",
                             (i, source, str(i), 1, str(i), "ref", str(i)))
-        self.db.executemany("insert into jobs values(?,?,'ready',?)",
+        self.db.executemany("insert into jobs(event,sub,state,changed) values(?,?,'ready',?)",
                             [(1, a, 1900), (1, b, 1900), (1, d, 1900), (2, b, 1900), (3, c, 1), (4, b, 1)])
         self.db.execute("insert into wake_receipts values('thr_other',1)")
-        self.db.execute("insert into jobs values(1,?,'sending',1900)", (other,))
+        self.db.execute("insert into jobs(event,sub,state,changed) values(1,?,'sending',1900)", (other,))
         self.db.commit()
         batches = []
 
