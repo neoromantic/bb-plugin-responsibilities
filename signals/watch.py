@@ -840,6 +840,14 @@ def report(db, thread, examples=True, days=7):
     return rows
 
 
+def limit_for(obj):
+    """What to name in --object after matches from this object: a chat itself, the container of an item
+    such as owner/repo/12, so the next item of that repository still arrives; nothing for a bare link."""
+    if "://" in obj:
+        return None
+    return f"'{obj.rpartition('/')[0]}/*'" if "/" in obj else obj
+
+
 def review_text(rows):
     """The weekly note to a subscribed thread. It holds numbers, names and IDs only, never source text."""
     if not any(row["judged"] or row["waiting"] for row in rows):
@@ -857,11 +865,12 @@ def review_text(rows):
                                                            ("waiting", "ждут"), ("expired", "закрыто непрочитанными"))
                    if row[key]]
         lines.append("  " + ", ".join(counts))
+        limits = [limit_for(top["object"]) for top in row["topObjects"]]
         if not row["exact"] and not row["objects"] and row["matched"] >= 3 and row["matchedObjects"] <= 2 \
-                and row["judgedObjects"] >= 10:
-            names = " ".join(f"--object {top['object']}" for top in row["topObjects"])
+                and row["judgedObjects"] >= 10 and all(limits):
+            names = " ".join(f"--object {limit}" for limit in dict.fromkeys(limits))
             lines.append(f"  все совпадения из {row['matchedObjects']} объектов при {row['judgedObjects']} проверенных: "
-                         f"ограничь интерес ими ({names})")
+                         f"ограничь интерес: {names}")
         if row["bar"] > MATCH:
             lines.append(f"  по твоим отметкам шума порог совпадения поднят с {MATCH} до {row['bar']}")
         elif row["noise"] >= 3 and row["noise"] * 10 >= (row["acked"] + row["noise"]) * 3:

@@ -461,8 +461,11 @@ class Routing(unittest.TestCase):
         [claim] = sent
         self.assertEqual(claim["thread"], "thr_a")
         self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
-        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес ими (--object 1)",
+        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес: --object 1",
                       claim["review"])
+        # An item of a repository suggests the repository, so its next item still arrives; a bare link suggests nothing.
+        self.assertEqual([watch.limit_for(o) for o in ("-1001", "acme/tool/12", "https://example.org/pull/12")],
+                         ["-1001", "'acme/tool/*'", None])
         self.assertNotIn("Секрет", claim["review"])
         self.assertEqual(time.localtime(monday)[3:5] + (time.localtime(monday).tm_wday,), (10, 0, 0))
 
