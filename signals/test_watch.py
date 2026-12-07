@@ -579,6 +579,25 @@ class Routing(unittest.TestCase):
             watch.main()
         self.assertEqual(tuple(self.db.execute("select kind,score from verdicts where event=2").fetchone()), ("ack", 0.8))
 
+    def test_a_late_caption_in_another_script_is_kept_whole_and_asked_once(self):
+        thai = "Flats\nบ้านให้เช่า เกาะพะงัน 2 ห้องนอน 25,000 บาท/เดือน\n[album: 3 photos]"
+        self.subscribe("thr_a", "immediate")
+        album = {"id": "c/album/7", "object": "c", "text": "Flats\n[album: 2 photos]", "time": 100, "replace": True}
+        self.page["events"] = [album]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.05}}):
+            watch.classify(self.db, 200)
+        self.page = {"cursor": 18, "events": [{**album, "text": thai}]}
+        self.ingest()
+        self.ingest()
+        self.assertEqual(tuple(self.db.execute("select e.brief,j.state from events e join jobs j on j.event=e.id").fetchone()),
+                         (thai, "new"))
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.9}}) as jev:
+            watch.classify(self.db, 300)
+            self.assertFalse(watch.classify(self.db, 300))
+        self.assertEqual(jev.call_args.args[1]["conversations"]["c0"]["messages"], {"1": thai})
+        self.assertEqual(self.db.execute("select state from jobs").fetchone()[0], "ready")
+
     def test_addressed_source_skips_general_listener(self):
         self.subscribe("thr_general", "pull")
         self.subscribe("thr_target", "pull")
