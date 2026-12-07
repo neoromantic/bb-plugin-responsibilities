@@ -461,13 +461,40 @@ class Routing(unittest.TestCase):
         [claim] = sent
         self.assertEqual(claim["thread"], "thr_a")
         self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
-        self.assertIn("все совпадения из 1 объектов при 10 проверенных: ограничь интерес: --object 1",
-                      claim["review"])
-        # An item of a repository suggests the repository, so its next item still arrives; a bare link suggests nothing.
-        self.assertEqual([watch.limit_for(o) for o in ("-1001", "acme/tool/12", "https://example.org/pull/12")],
-                         ["-1001", "'acme/tool/*'", None])
+        self.assertIn("все совпадения из 1 объектов при 10 проверенных: 1\n  ограничивай интерес таким объектом, "
+                      "только если это постоянное место вроде чата", claim["review"])
+        self.assertNotIn("--object 1", claim["review"])
         self.assertNotIn("Секрет", claim["review"])
         self.assertEqual(time.localtime(monday)[3:5] + (time.localtime(monday).tm_wday,), (10, 0, 0))
+
+    def test_the_review_shows_where_matches_came_from_and_never_offers_a_seen_item_as_the_limit(self):
+        def review(*objects):
+            return watch.review_text([{
+                "name": "topic", "tier": "digest", "sources": ["site"], "objects": [], "exact": 0, "bar": watch.MATCH,
+                "judged": 52, "matched": 4, "acked": 4, "noise": 0, "waiting": 0, "expired": 0,
+                "judgedObjects": 36, "matchedObjects": len(objects),
+                "topObjects": [{"source": "site", "object": o, "matched": 2} for o in objects]}])
+
+        link, item, chat = "https://example.org/acme/tool/pull/12#comment-1", "acme/tool/12", "-1001"
+        limited = lambda *limits: {"objects": json.dumps(limits)}
+        # An item of a repository: what was seen is shown, the offered limit is the repository, so a new PR arrives.
+        text = review(item)
+        self.assertIn(f"все совпадения из 1 объектов при 36 проверенных: {item}", text)
+        self.assertIn("ограничь интерес им: --object 'acme/tool/*'", text)
+        self.assertNotIn(f"--object {item}", text)
+        self.assertTrue(watch.within(limited("acme/tool/*"), "acme/tool/13"))
+        # A link stored by an earlier adapter is only shown: as a limit it would take nothing that comes now.
+        text = review(link)
+        self.assertIn(f"проверенных: {link}", text)
+        self.assertNotIn(f"--object {link}", text)
+        self.assertNotIn("--object '", text)
+        self.assertFalse(watch.within(limited(link), "acme/tool/12"))
+        # A chat keeps its useful summary; whether it is a lasting place is left to the thread that knows.
+        text = review(chat)
+        self.assertIn(f"все совпадения из 1 объектов при 36 проверенных: {chat}", text)
+        self.assertIn("только если это постоянное место вроде чата", text)
+        self.assertNotIn(f"--object {chat}", text)
+        self.assertEqual([watch.container_of(o) for o in (chat, "JUP-12", item, link)], [None, None, "'acme/tool/*'", None])
 
     def test_an_unread_pull_match_is_closed_after_two_weeks(self):
         self.subscribe("thr_a", "pull", 1)

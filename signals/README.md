@@ -126,9 +126,9 @@ or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 ### Weekly review
 
 After Monday 10:00 local time every thread with interests gets one message a week from the same
-sender, at most one thread a tick: for each interest the counts of `report`, and a hint when all
-matches came from one or two objects out of ten or more judged (limit the interest with `--object`: the
-chat itself, or the container of an item such as `'owner/repo/*'`),
+sender, at most one thread a tick: for each interest the counts of `report`, and when all matches came from one or two objects out of ten or more judged, those
+objects as what was seen (for an item such as `owner/repo/12` also its container, `'owner/repo/*'`,
+as the limit that takes the next items too; a seen item or link is never offered as the limit); a hint
 when much of what the thread answered was noise, or when pull matches wait unread. The message holds
 numbers, names and IDs only, never source text; the thread reads examples with `bb signals report`
 and tunes, limits or removes its interests. A thread whose interests judged nothing that week gets no

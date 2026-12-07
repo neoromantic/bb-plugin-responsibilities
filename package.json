@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-responsibilities",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Shows which threads need you, highlights manager threads, filters the BB thread list, adds New child thread, and optionally runs nodes of responsibilities with signal subscriptions.",
   "license": "MIT",
   "repository": {
