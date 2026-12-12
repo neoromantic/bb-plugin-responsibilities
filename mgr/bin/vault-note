@@ -29,6 +29,7 @@ vault-note — edit a note in the notes folder in one command, then commit only 
                                                  merge its copy of the current branch if needed and push
   vault-note path NOTE                           print the absolute path
 
+-h or --help after any command prints this help and changes nothing; put -- before a NOTE or TEXT that starts with a dash.
 NOTE is relative to the notes folder (VAULT_DIR) or absolute inside it. Edits do not commit by themselves:
 batch several edits, then run one commit for the finished change.
 Refused, with the reason: text with commit hashes, thread/run/automation ids (thr_, arun_, auto_) or glued
@@ -96,6 +97,18 @@ insert_line() {
   land "$file" "$tmp" "$line"
 }
 
+wants_help() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) return 1;;
+      -h|--help) return 0;;
+      -m|--key|--section) [ $# -ge 2 ] || return 1; shift 2;;
+      *) shift;;
+    esac
+  done
+  return 1
+}
+
 input() { if [ -f "$1" ]; then printf '%s\n' "$1"; else echo /dev/null; fi; }
 
 edit_prep() {
@@ -104,6 +117,7 @@ edit_prep() {
 }
 
 cmd="${1:-help}"; shift || true
+case "$cmd" in path|append|task|set|done|commit) if wants_help "$@"; then usage; exit 0; fi;; esac
 case "$cmd" in
   help|-h|--help) usage;;
   path) resolve "${1:?NOTE}";;
@@ -166,6 +180,7 @@ case "$cmd" in
         --key) key="${2:?}"; shift 2;;
         --no-push) push=0; shift;;
         --zone-ok) ZONE_OK=1; shift;;
+        --) shift; for f in "$@"; do files+=("$(resolve "$f")"); done; break;;
         *) files+=("$(resolve "$1")"); shift;;
       esac
     done
