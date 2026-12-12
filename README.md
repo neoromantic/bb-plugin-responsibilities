@@ -16,10 +16,10 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.11.5 release:
+For the published 0.11.6 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.11.5 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.11.6 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.
@@ -151,7 +151,7 @@ Each responsibility can have a rhythm on its card: **события** (only even
 
 Turn on **Looks** to let the plugin wake each responsibility by its rhythm. It needs Nodes and works with the collector off. Once a minute the existing timer picks the oldest due with a free thread. The hidden «Сигналы» thread sends a planned look.
 
-The manager uses «По ритму» and «Сейчас» to choose one useful step toward «Зачем». With «советуется» it prepares the step and asks one question in its own thread if it needs your decision. With «сам» it can start reversible work within «Можно без вопроса». It gives substantive work to its own child thread, ends its turn and reviews the result when BB delivers it. If nothing needs doing, it can finish quietly.
+The manager uses «По ритму» and «Сейчас» to choose one useful step toward «Зачем». With «советуется» it prepares the step and asks one question in its own thread if it needs your decision. With «сам» it can start reversible work within «Можно без вопроса». It gives substantive work, including any research needed to choose a step, to its own child thread. It ends its turn and reviews the result when BB delivers it. If nothing needs doing, it can finish quietly.
 
 - Looks start at least a minute apart. An open turn holds the next look for up to 30 minutes.
 - A free thread is idle with an empty queue, no pending question or approval and no output in the last 30 minutes. A thread left in `error` can take a due look after 30 quiet minutes. A busy node keeps its place.
