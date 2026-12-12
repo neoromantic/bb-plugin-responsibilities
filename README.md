@@ -151,7 +151,7 @@ Each responsibility can have a rhythm on its card: **события** (only even
 
 Turn on **Looks** to let the plugin wake each responsibility by its rhythm. It needs Nodes and works with the collector off. Once a minute the existing timer picks the oldest due with a free thread. The hidden «Сигналы» thread sends a planned look.
 
-The manager uses «По ритму» and «Сейчас» to choose one useful step toward «Зачем». With «советуется» it prepares the step and asks one question in its own thread if it needs your decision. With «сам» it can start reversible work within «Можно без вопроса». It gives substantive work to its own child thread, ends its turn and reviews the result when BB delivers it. If nothing needs doing, it can finish quietly.
+The manager uses «По ритму» and «Сейчас» to choose one useful step toward «Зачем». With «советуется» it prepares the step and asks one question in its own thread if it needs your decision. With «сам» it can start reversible work within «Можно без вопроса». It gives substantive work, including any research needed to choose a step, to its own child thread. It ends its turn and reviews the result when BB delivers it. If nothing needs doing, it can finish quietly.
 
 - Looks start at least a minute apart. An open turn holds the next look for up to 30 minutes.
 - A free thread is idle with an empty queue, no pending question or approval and no output in the last 30 minutes. A thread left in `error` can take a due look after 30 quiet minutes. A busy node keeps its place.
