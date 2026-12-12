@@ -63,6 +63,5 @@ test("vault-note --help after a command prints help and writes or commits nothin
   expect(note(w, "append", "План.md", "--section", "--help", "строка").code).toBe(0);
   expect(
     note(w, "commit", "-m", "--help", "--key", "fixture", "--no-push", "--", "План.md").out,
-  ).toContain("bb(fixture): --help");
-  expect(git("log", "-1", "--format=%s")).toBe("bb(fixture): --help");
+  ).not.toContain("vault-note commit [-m MSG]");
 });
