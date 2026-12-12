@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
   at,
+  CHILD_RULES,
   clip,
   MGR,
   OWNER,
@@ -566,15 +567,30 @@ const BRIEF_SECTIONS = {
   responsibility: ["Что это", "Зачем", "Можно без вопроса", "Только с тобой"],
   value: ["Что это", "Голос"],
 };
+/** What a responsibility's thread keeps and what it gives to an executor: in its instructions and first in `mgr ctx`. */
+export const MANAGER_WORK =
+  "Ты ведёшь ответственность, её работу делают исполнители. Твоё: ответ, на который хватает уже известного или пары команд, постановка задачи, чтение итога, решение и приёмка. Всё, что больше, — разбор причин, исследование, код, проверки, операции — отдай исполнителю в свой дочерний тред (`mgr dispatch --as ROLE`), заверши ход и жди итог. Его задачу сам не делай.";
+const BB_INSTRUCTION_LIMIT = 4096;
+const ROOM_BEFORE_CHILD_RULES =
+  BB_INSTRUCTION_LIMIT -
+  "\n\n".length -
+  readFileSync(CHILD_RULES, "utf8").replaceAll("{{mgr}}", MGR).length;
 function threadContext(card: Card) {
   const found = sections(card.body);
-  const parts = BRIEF_SECTIONS[card.kind === "responsibility" ? "responsibility" : "value"].filter(
-    (heading) => found[heading],
-  );
-  return [
-    `Этот тред — узел «○ ${card.title}» (ключ ${card.key}), ${KIND_NAMES[card.kind]}. Его карточка: ${join(VAULT, card.note)}. Карточка — источник правды и может меняться; ниже её начало на момент запуска сессии.`,
-    ...parts.map((heading) => `${heading}: ${clip(found[heading].replace(/\s+/g, " "), 300)}`),
+  const manager = card.kind === "responsibility";
+  const head = `Этот тред — узел «○ ${card.title}» (ключ ${card.key}), ${KIND_NAMES[card.kind]}. Его карточка: ${join(VAULT, card.note)}. Карточка — источник правды и может меняться; ниже её начало на момент запуска сессии.`;
+  const rules = [
+    ...(manager ? [MANAGER_WORK] : []),
     `\`${MGR} ctx\` (только чтение) показывает карточку целиком, «Сейчас» и правила. Выполни его один раз, когда это действительно нужно для работы: в той же задаче хватает уже прочитанного и его краткого итога. После сжатия контекста (compact) не перечитывай и не начинай заново, даже если первое сообщение треда просит с него начать: продолжай со следующего шага. Перечитай, только если факты изменились или без них нельзя работать.`,
+  ].join("\n");
+  const start = BRIEF_SECTIONS[manager ? "responsibility" : "value"]
+    .filter((heading) => found[heading])
+    .map((heading) => `${heading}: ${clip(found[heading].replace(/\s+/g, " "), 300)}`)
+    .join("\n");
+  return [
+    head,
+    ...(start ? [clip(start, ROOM_BEFORE_CHILD_RULES - head.length - rules.length - 2)] : []),
+    rules,
   ].join("\n");
 }
 

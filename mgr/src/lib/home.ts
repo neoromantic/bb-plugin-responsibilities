@@ -27,6 +27,7 @@ export const REGISTRY = at("registry.json");
 const BUNDLED = join(import.meta.dir, "../..");
 export const MGR = at("bin/mgr");
 export const VAULT_NOTE = join(BUNDLED, "bin/vault-note");
+export const CHILD_RULES = join(BUNDLED, "rules/children.md");
 export const RULES = existsSync(at("MANAGERS.md"))
   ? at("MANAGERS.md")
   : join(BUNDLED, "rules/MANAGERS.md");

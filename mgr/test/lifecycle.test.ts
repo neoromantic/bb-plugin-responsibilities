@@ -136,7 +136,7 @@ test.each([
   expect(w.calls().some((call) => call[1] === "spawn" || call[1] === "fork")).toBe(false);
 });
 
-test("a fork gets its brief once it is idle and is told to send its verdict itself; a brief child is told to end its turn", () => {
+test("a fork gets its brief once it is idle and is told to send its verdict itself; a brief child is told to end its turn; both do the task themselves", () => {
   const w = world([thread("thr_owner", null)]);
   const done = w.mgr(
     ["dispatch", "--prompt", "Собери отчёт", "--fork", "--model", "codex/picked/high"],
@@ -152,11 +152,13 @@ test("a fork gets its brief once it is idle and is told to send its verdict itse
   expect(steps[3]).toEqual(expect.arrayContaining([fork.threadId, "--model", "picked"]));
   expect(w.prompt(fork.threadId)).toContain("bb thread tell thr_owner --mode queue");
   expect(w.prompt(fork.threadId)).not.toContain("он получит сам");
+  expect(w.prompt(fork.threadId)).toContain("задачу делаешь сам в этом треде");
   expect(w.json(join(w.home, "state/dispatched.json"))[fork.threadId].by).toBe("thr_owner");
 
   const brief = dispatchedChild();
   expect(brief.w.prompt(brief.id)).toContain("он получит сам");
   expect(brief.w.prompt(brief.id)).not.toContain("bb thread tell");
+  expect(brief.w.prompt(brief.id)).toContain("задачу делаешь сам в этом треде");
 });
 
 test("a fork that never becomes idle gets no brief, and the error names it", () => {

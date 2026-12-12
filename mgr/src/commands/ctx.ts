@@ -10,6 +10,7 @@ import {
   KIND_NAMES,
   links,
   loadCards,
+  MANAGER_WORK,
   orientirsAbove,
   PRINCIPLES,
   principles,
@@ -104,6 +105,7 @@ function briefing(card: Card, cards: Card[], executors: Executor[] | Error) {
     `дом: ${join(VAULT, card.note)}`,
     `тред: ${card.thread ?? "пока нет (появится при первой необходимости)"}`,
   );
+  if (!value) out.push(MANAGER_WORK);
   if (card.measure) out.push(`мерило: ${measureLine(card, readMeasures())}`);
   out.push("");
   add(

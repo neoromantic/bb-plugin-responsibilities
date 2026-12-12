@@ -250,7 +250,9 @@ test("the look carries the agreed check word for word and the line of the node's
   const own = lookText(node("site", { rhythm: "неделя", sections: { "По ритму": agreed } }), null);
   expect(own).toContain(`Согласовано с владельцем, «По ритму»: ${agreed}`);
   expect(own).toContain("Плановый взгляд по ритму «неделя». Прошлый: не было.");
-  expect(own).toContain("Твой уровень «сам»: обратимое в пределах «Можно без вопроса» сделай сам");
+  expect(own).toContain(
+    "Твой уровень «сам»: обратимое в пределах «Можно без вопроса» запускай без вопроса, сейчас: работу отдай исполнителю.",
+  );
   const asks = lookText(node("site", { rhythm: 14, level: "советуется" }), START).split("\n");
   expect(asks[0]).toBe("Плановый взгляд по ритму «2 недели». Прошлый: 5 января.");
   expect(asks[2]).toStartWith("«Сейчас» и прошлые проверки — опора");

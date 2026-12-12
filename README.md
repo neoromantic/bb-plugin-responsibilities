@@ -139,7 +139,7 @@ Before the moment a row carries the marks of the thread list: an amber `?` for a
 
 **Nodes owner name** is how agents address you; **Nodes owner ID** is recorded as the author of your own assessments. Keep the ID once you have data.
 
-While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.
+While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. A responsibility's thread is also told that it manages and executors do its work: it states the task, gives it to an executor in its own child thread, ends its turn and accepts the result when BB wakes it. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.
 
 When the managers file is empty and Nodes is on, the node threads are your managers.
 
