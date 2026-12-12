@@ -16,10 +16,10 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.11.3 release:
+For the published 0.11.4 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.11.3 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.11.4 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.
@@ -173,7 +173,7 @@ bb signals read
 bb signals ack 12
 ```
 
-The subscriber is always the thread that runs the command. **Immediate** wakes the thread with the matches, **digest** waits 30 minutes, **pull** never wakes; the thread reads matches when it returns to the task. `bb signals list`, `update`, `history` and `remove` act on the calling thread's interests; `bb signals sources` lists the sources. The runtime is documented in [signals/README.md](signals/README.md).
+The subscriber is always the thread that runs the command. **Immediate** wakes the thread with the matches. **Digest** waits 30 minutes. Both include the quotes, sources, times, references, interests and IDs in one message. Use `bb signals ack ID…` for handled items or `bb signals noise ID…` for irrelevant ones. **Pull** never wakes the thread. Use `bb signals read` when resuming the task. `bb signals list`, `update`, `history` and `remove` act on the calling thread's interests. `bb signals sources` lists the sources. See [signals/README.md](signals/README.md).
 
 A source is a command that `mgr watch source` registers, such as `mgr watch source --interval 600 news web.py https://example.org/news`. The built-in adapters for Telegram, WhatsApp, Gmail, a web page, GitHub and Linear are named by file and keep their sources across plugin updates; your own adapter is an absolute path. Sources are described in [signals/README.md](signals/README.md#sources).
 

@@ -109,7 +109,8 @@ For each due thread the tick claims up to 30 matched items (about 12,000 charact
 The plugin redeems the ticket through `watch.py redeem`, which returns
 `{thread, signals: [{ids, source, ref, quote, time, interests}]}` from the claimed rows only: one
 signal per object, with the matched items of that chat, issue or page in order and their shared
-title said once. When the recipient is a node whose planned look is due and no other look is running (README,
+title said once. The indented block holds untrusted data, including the quote, source, time, interests and
+references. No second read is needed. When the recipient is a node whose planned look is due and no other look is running (README,
 «Rhythm and looks»), the look's text goes first and takes the same receipt. The plugin sends one message from its hidden «Сигналы» sender thread, ending with
 the ready `bb signals ack …` command for every ID in it and the `bb signals noise` form, with
 `queue-if-active`. The reply must carry the plugin and sender IDs plus the BB message sequence (`sent`)
@@ -119,6 +120,8 @@ or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 - An unknown outcome stays `sending` and is never retried automatically. A retry happens only after
   an explicit refusal before the SDK call: the tick revokes a live ticket or the plugin confirms that
   this very call redeemed it and stopped.
+- Delivery and weekly reviews look up due threads by ID (`bb thread list --include-hidden`, up to 200
+  `--thread` arguments per call), so a subscriber can be anywhere in the thread list.
 - Archived or deleted subscriber threads lose their subscriptions only on positive evidence from BB.
 - A thread with a pending question, or the thread of a node marked `спит` in
   `MGR_HOME/registry.json`, is skipped until a later tick. Sleeping threads are skipped before the

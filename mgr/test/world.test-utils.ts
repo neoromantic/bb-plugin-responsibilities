@@ -28,7 +28,7 @@ const reply = (value) => console.log(JSON.stringify(value));
 const find = (id) => state.threads.find((thread) => thread.id === id) ?? fail("thread_not_found: " + id);
 const [group, action, third, fourth] = args;
 if (args.at(-1) !== "--json") fail("expected --json: " + args.join(" "));
-if (group === "pool") reply({ accounts: [], routing: {} });
+if (group === "pool") reply(state.pool ?? { accounts: [], routing: {} });
 else if (group === "signals" && action === "looks") reply(state.looks);
 else if (group === "automation" && action === "list")
   reply((state.automations ?? []).filter((automation) => automation.projectId === flag("--project")));
