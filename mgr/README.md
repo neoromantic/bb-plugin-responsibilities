@@ -88,10 +88,17 @@ on this machine, whoever wrote it.
 ### Thread context
 
 `state/thread-context.json` maps each node thread to a short instruction: which node the thread is, its card path,
-the start of «Что это», «Зачем», «Можно без вопроса», «Только с тобой» (a value: «Что это», «Голос»), and the rule for
+the start of «Что это», «Зачем», «Можно без вопроса», «Только с тобой» (a value: «Что это», «Голос»), for a
+responsibility who does its work, and the rule for
 `<data folder>/bin/mgr ctx` (read-only): run it once when the work needs the card, «Сейчас» and the rules, go on with
 the next step after a context compaction, and read again only when the facts changed or the work cannot go on
-without them. Only node threads appear:
+without them. Who does the work is one sentence: the thread keeps an answer that a couple of commands can give, the
+task statement, reading the result, the decision and the acceptance; finding causes, research, code, checks and
+operations go to an executor in its own child thread, and while that executor works the thread does none of its
+task. `mgr ctx` prints the same sentence among its first lines, before the card, so a reader who cuts the output still
+gets it. BB cuts a thread's contributed instruction at 4096 characters, and the plugin puts the child rules after the
+entry: an entry too long for both loses the end of its card start, never a rule.
+Only node threads appear:
 executors, guides and other threads get nothing. The plugin returns the entry for the thread being started from
 `bb.agents.contributeInstructions`. `mgr thread` writes the entry right after the spawn and starts the first turn
 10 seconds later, so the first provider session is built with it. After a plugin update `mgr index` rewrites the
@@ -111,7 +118,8 @@ quota `fallback` is not applied, `--of` still refuses a model on the author's pr
 BB wakes the parent for every child except a fork (`originKind` set: `bb guide threads`, "only source-derived forks
 stay silent"). So the brief of a `--fork` tells it to send its verdict with `bb thread tell <caller> --mode queue`,
 and the brief of every other child tells it to end its turn. Check this against BB when it changes: if BB starts
-waking the parent for forks, that line makes two wakes.
+waking the parent for forks, that line makes two wakes. Every brief also says that the executor is not a manager: it
+does the task itself in its own thread, and starts a child only for a separate part that its role or the task names.
 
 A child started with `bb thread spawn` has no ledger entry. `mgr close` refuses it and `mgr ctx` lists it as one the
 starter archives with `bb thread archive` after acceptance.

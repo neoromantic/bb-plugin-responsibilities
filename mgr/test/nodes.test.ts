@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { utimesSync } from "node:fs";
+import { readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { thread, tree, world } from "./world.test-utils";
 
@@ -190,9 +190,13 @@ test("ctx and thread take rules and models from the data folder's overlay over t
     ]),
   );
   expect(w.mgr(["ctx", "zdorove"]).out).toContain("Локальная ценность.");
+  expect(w.mgr(["ctx", "zdorove"]).out).not.toContain("исполнител");
+  expect(w.json(join(w.home, "state/thread-context.json")).threads[whole]).not.toContain(
+    "исполнител",
+  );
 });
 
-test("a node thread is told who it is: the cache is written before its delayed first turn and holds node threads only", () => {
+test("a node thread is told who it is and that executors do its work: the cache is written before its delayed first turn and holds node threads only", () => {
   const w = world([thread("thr_plain", null)]);
   tree(w);
   const id = w.mgr(["thread", "root-dom"]).out.split("\n").at(-1)!;
@@ -207,11 +211,26 @@ test("a node thread is told who it is: the cache is written before its delayed f
   expect(cache()[id]).toContain(`\`${join(w.home, "bin/mgr")} ctx\``);
   expect(cache()[id]).toContain("один раз");
   expect(cache()[id]).toContain("После сжатия контекста (compact) не перечитывай");
+  expect(cache()[id]).toContain("её работу делают исполнители");
+  expect(w.mgr(["ctx", "root-dom"]).out.split("\n")[4]).toContain("Его задачу сам не делай");
   expect(w.prompt(id)).toContain("Это первое сообщение треда: один раз выполни");
   expect(cache().thr_plain).toBeUndefined();
 
   expect(w.mgr(["card", "set", "root-dom", "Что это", "Квартира, быт и ремонт"]).code).toBe(0);
   expect(cache()[id]).toContain("Квартира, быт и ремонт");
+
+  for (const heading of ["Что это", "Зачем", "Можно без вопроса", "Только с тобой"])
+    expect(w.mgr(["card", "set", "root-dom", heading, "длинная карточка ".repeat(40)]).code).toBe(
+      0,
+    );
+  const childRules = readFileSync(join(import.meta.dir, "../rules/children.md"), "utf8").replaceAll(
+    "{{mgr}}",
+    join(w.home, "bin/mgr"),
+  );
+  expect(`${cache()[id]}\n\n${childRules}`.length).toBeLessThanOrEqual(4096);
+  expect(cache()[id]).toContain("Только с тобой: длинная карточка");
+  expect(cache()[id]).toContain("Его задачу сам не делай");
+  expect(cache()[id]).toContain("Перечитай, только если факты изменились");
 
   expect(w.mgr(["dispatch", "--as", "writer", "--prompt", "Черновик"], { thread: id }).code).toBe(
     0,
