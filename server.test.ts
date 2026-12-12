@@ -593,7 +593,7 @@ test("with the collector off Looks wakes a node at its due through the hidden se
   expect(after.journal[0]).toMatchObject({
     node: "root",
     kind: "look",
-    text: "Дом: посмотрел по ритму «день» — без изменений в карточке.",
+    text: "Дом: посмотрел по ритму «день» — за этот ход «Сейчас» не изменилось.",
     undoable: false,
   });
   await tick();

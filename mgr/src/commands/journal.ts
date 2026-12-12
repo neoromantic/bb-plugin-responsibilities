@@ -19,7 +19,8 @@ export async function run(argv: string[]) {
       positionals[1],
       positionals.slice(2).join(" ").replace(/\s+/g, " ").trim() || undefined,
     );
-  if (positionals[0] === "look" && positionals.length === 2) return look(positionals[1]);
+  if (positionals[0] === "look" && (positionals.length === 2 || positionals.length === 3))
+    return look(positionals[1], positionals[2]);
   if (positionals.length) throw new Error(`usage: journal ${summary}`);
   const shown = entries().filter((entry) => !values.key || entry.key === values.key);
   if (values.json) return console.log(JSON.stringify(shown, null, 2));
@@ -29,13 +30,14 @@ export async function run(argv: string[]) {
     );
 }
 
-async function look(key: string) {
+async function look(key: string, due?: string) {
   const card = readCard(key);
   if (card.thread && card.thread === process.env.BB_THREAD_ID)
     throw new Error("запись о своём взгляде узел не пишет: её пишет плагин");
   const line = (await Bun.stdin.text()).trim();
   if (!line) throw new Error("usage: journal look KEY — the line on stdin");
-  record({ kind: "look", key, line });
+  if (due && !/^\d+$/.test(due)) throw new Error("journal look: invalid due");
+  record({ kind: "look", key, line }, due ? `j_look_${key}_${due}` : undefined);
 }
 
 async function undo(entryId: string | undefined, words: string | undefined) {

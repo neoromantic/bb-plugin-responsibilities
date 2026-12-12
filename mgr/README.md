@@ -198,8 +198,13 @@ The plugin keeps the looks in its own database and is the only one that sends th
   looks a day the chosen rhythms come to, who gets the next look, who is late by more than half a period, and for
   each responsibility its due or the reason there is none. It sends nothing.
 - `mgr rhythm automations` prints `{<automation id>: on | paused | unavailable}` for the cards that name one.
-- `mgr journal look KEY` (the line on stdin) is the plugin's: one line `kind: "look"` when a look's turn ended. It
-  has no undo, and a node cannot write its own.
+- The plugin uses `mgr journal look KEY [DUE]` with the line on stdin. The due time in epoch milliseconds gives
+  the entry a stable ID. A corrected outcome appends to the file and replaces the entry in the journal view.
+  Older entries without a due keep their own IDs. A node cannot write or undo its own look.
+- The plugin follows the receipt's request ID through BB's accepted input and turn end. It checks recent
+  unfinished requests at startup and on activity in those threads. Only a matching `retryOfRequestId` can
+  change a failed turn to a completed one. A pending async question without a turn ID counts when it opened
+  during the look. Any pending interaction keeps the next planned look waiting.
 
 ## Tests
 

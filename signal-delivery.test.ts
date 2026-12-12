@@ -32,9 +32,11 @@ function fixture() {
     metadata: { purpose: "signal-delivery" },
     review: null as string | null,
     look: null as string | null,
+    failLook: "" as "" | "join" | "receipt",
   };
   const api = {
     pluginId: "responsibilities",
+    log: { warn() {} },
     sdk: {
       threads: {
         get: async () => state.sender,
@@ -87,10 +89,17 @@ function fixture() {
       db as unknown as ReturnType<BbPluginApi["storage"]["database"]>,
       redeem,
       home,
-      async (thread) =>
-        state.look && thread === state.target
-          ? { text: state.look, receipt: (got) => joined.push(got) }
-          : null,
+      async (thread) => {
+        if (state.failLook === "join") throw new Error("cards not readable");
+        if (!state.look || thread !== state.target) return null;
+        return {
+          text: state.look,
+          receipt(got) {
+            if (state.failLook === "receipt") throw new Error("receipt unavailable");
+            joined.push(got);
+          },
+        };
+      },
     );
   const load = () => delivery().dispatch;
   return { calls, state, load, dispatch: load(), send: delivery().send, joined, seen, db };
@@ -229,6 +238,23 @@ test("a weekly review takes no look along, and a failed send gives the look no r
   state.receipt = { ok: false };
   expect(await dispatch(["b".repeat(64)])).toMatchObject({ ok: false, uncertain: true });
   expect(joined).toEqual([]);
+});
+
+test("a broken look cannot withhold a ready signal or discard its BB receipt", async () => {
+  for (const failure of ["join", "receipt"] as const) {
+    const { dispatch, calls, state } = fixture();
+    state.look = "Плановый взгляд";
+    state.failLook = failure;
+    expect(await dispatch([ticket])).toMatchObject({
+      ok: true,
+      delivery: "sent",
+      messageSequence: 4,
+    });
+    expect(calls.send).toHaveLength(1);
+    const text = (calls.send[0]!.input as { text: string }[])[0]!.text;
+    expect(text).toContain("bb signals ack 17 18 19");
+    expect(text.startsWith(state.look)).toBe(failure === "receipt");
+  }
 });
 
 test("the plugin's own message goes from the same sender, and says so when it never reached BB", async () => {

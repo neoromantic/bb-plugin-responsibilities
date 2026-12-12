@@ -221,8 +221,11 @@ test("an entry without by is not applied whatever its status says; an unknown no
 test("a look's journal line comes from the plugin, has no undo, and a node cannot write its own", () => {
   const { w } = decided();
   const line = "Корень: посмотрел по ритму «день» — обновил «Сейчас».";
-  ok(w, ["journal", "look", "root"], { stdin: line });
-  const [entry] = JSON.parse(ok(w, ["export", "--json"])).journal;
+  ok(w, ["journal", "look", "root", "12345"], { stdin: "Ход не завершился." });
+  ok(w, ["journal", "look", "root", "12345"], { stdin: line });
+  const journal = JSON.parse(ok(w, ["export", "--json"])).journal;
+  expect(journal.filter((item: { kind: string }) => item.kind === "look")).toHaveLength(1);
+  const [entry] = journal;
   expect(entry).toMatchObject({ node: "root", kind: "look", text: line, undoable: false });
   expect(w.mgr(["journal", "undo", entry.id]).err).toContain("это факт, отменять нечего");
   expect(w.mgr(["journal", "look", "root"], { stdin: line, thread: "thr_root" }).err).toContain(

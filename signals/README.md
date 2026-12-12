@@ -117,6 +117,8 @@ the ready `bb signals ack …` command for every ID in it and the `bb signals no
 or queued message ID (`queued`); the tick stores it in `bb_wake_receipts`.
 
 - One receipt per thread and event: several matching subscriptions never send an event twice.
+- If preparing a look fails, the ready signal still goes out. If saving the look's receipt fails after
+  sending, the collector still receives the original BB receipt.
 - An unknown outcome stays `sending` and is never retried automatically. A retry happens only after
   an explicit refusal before the SDK call: the tick revokes a live ticket or the plugin confirms that
   this very call redeemed it and stopped.
