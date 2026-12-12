@@ -15,7 +15,7 @@ async function ensure(card: Card, cards: Card[]) {
   const parent = cards.find((candidate) => candidate.key === card.parent);
   const parentThread = parent && (await ensure(parent, cards));
   const model = nodeModel(card)?.split("/");
-  const prompt = `Ты — ○ ${card.title} (${card.key}), ${card.kind === "responsibility" ? "узел дерева ответственностей" : KIND_NAMES[card.kind]}; владелец — ${OWNER_NAME}.\nНачни с \`${MGR} ctx\` (там всё, правила тоже), ответь одной строкой «Готов: …» и жди входящих.`;
+  const prompt = `Ты — ○ ${card.title} (${card.key}), ${card.kind === "responsibility" ? "узел дерева ответственностей" : KIND_NAMES[card.kind]}; владелец — ${OWNER_NAME}.\nЭто первое сообщение треда: один раз выполни \`${MGR} ctx\` (там всё, правила тоже), ответь одной строкой «Готов: …» и жди входящих.`;
   const thread = await bb(
     [
       "thread",

@@ -33,7 +33,7 @@ import { parseNote } from "../lib/vault";
 
 export const name = "ctx";
 export const summary =
-  "[KEY] — once per session and after a context compaction, read-only: card, principles, «Сейчас», last decisions, what else the note holds, open child threads, the rules · --worker — an executor's brief";
+  "[KEY] — read-only, once when the work needs it, not again after a context compaction: card, principles, «Сейчас», last decisions, what else the note holds, open child threads, the rules · --worker — an executor's brief";
 
 const BUDGET = 3400,
   CARD = 1800,
