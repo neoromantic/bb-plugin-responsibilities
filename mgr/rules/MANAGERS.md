@@ -6,7 +6,7 @@ Managers receive relevant source events through thread-owned subscriptions (`bb 
 
 ## Each session
 
-`mgr ctx` once, and again after your context was compacted: your card, «Сейчас» and these rules. Do the work. If something changed, rewrite «Сейчас» in your note (up to 8 lines), add a line to «Решения» for a decision, then `vault-note commit --key KEY NOTE`. Follow the notes folder's own AGENTS.md when it has one. No logs, reports or ids in the notes.
+`mgr ctx` once, when the work needs your card, «Сейчас» and these rules. What you have read in a task is enough for it: after a context compaction go on with the next step. Read again only when the facts changed or the work cannot go on without them. Do the work. If something changed, rewrite «Сейчас» in your note (up to 8 lines), add a line to «Решения» for a decision, then `vault-note commit --key KEY NOTE`. Follow the notes folder's own AGENTS.md when it has one. No logs, reports or ids in the notes.
 
 ## Messages
 

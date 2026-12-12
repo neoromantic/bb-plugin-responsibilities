@@ -88,11 +88,15 @@ on this machine, whoever wrote it.
 ### Thread context
 
 `state/thread-context.json` maps each node thread to a short instruction: which node the thread is, its card path,
-the start of «Что это», «Зачем», «Можно без вопроса», «Только с тобой» (a value: «Что это», «Голос»), and the order to
-run `<data folder>/bin/mgr ctx` (read-only) at the start and after a context compaction. Only node threads appear:
+the start of «Что это», «Зачем», «Можно без вопроса», «Только с тобой» (a value: «Что это», «Голос»), and the rule for
+`<data folder>/bin/mgr ctx` (read-only): run it once when the work needs the card, «Сейчас» and the rules, go on with
+the next step after a context compaction, and read again only when the facts changed or the work cannot go on
+without them. Only node threads appear:
 executors, guides and other threads get nothing. The plugin returns the entry for the thread being started from
 `bb.agents.contributeInstructions`. `mgr thread` writes the entry right after the spawn and starts the first turn
-10 seconds later, so the first provider session is built with it.
+10 seconds later, so the first provider session is built with it. After a plugin update `mgr index` rewrites the
+entries in the new version's wording. A provider session that already runs keeps the instruction it was built with
+until BB builds it again: after BB's idle timeout for provider sessions or a restart.
 
 ### Child threads
 

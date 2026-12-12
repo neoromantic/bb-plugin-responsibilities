@@ -204,7 +204,10 @@ test("a node thread is told who it is: the cache is written before its delayed f
   );
   expect(cache()[id]).toContain("○ Дом");
   expect(cache()[id]).toContain(join(w.notes, "Ответственности/Дом.md"));
-  expect(cache()[id]).toContain("ctx");
+  expect(cache()[id]).toContain(`\`${join(w.home, "bin/mgr")} ctx\``);
+  expect(cache()[id]).toContain("один раз");
+  expect(cache()[id]).toContain("После сжатия контекста (compact) не перечитывай");
+  expect(w.prompt(id)).toContain("Это первое сообщение треда: один раз выполни");
   expect(cache().thr_plain).toBeUndefined();
 
   expect(w.mgr(["card", "set", "root-dom", "Что это", "Квартира, быт и ремонт"]).code).toBe(0);
