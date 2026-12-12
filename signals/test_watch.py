@@ -451,7 +451,7 @@ class Routing(unittest.TestCase):
                                                '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
 
         monday = watch.week_slot(watch.now())
-        with patch.object(watch, "recipients", return_value={"thr_a": {}}), \
+        with patch.object(watch, "call", return_value=[{"id": "thr_a"}]), \
                 patch.object(watch.subprocess, "run", side_effect=dispatch):
             watch.review(self.db, monday - 60)
             self.assertEqual(sent, [])
@@ -505,9 +505,8 @@ class Routing(unittest.TestCase):
         with self.db:
             self.db.execute("update jobs set changed=?", (watch.now() - watch.UNREAD - 5,))
             self.db.execute("update sources set due=?", (watch.now() + 999,))
-        waiting = {"thr_a": {}, "thr_b": {"hasPendingInteraction": True}}
-        with patch.object(watch, "recipients", return_value=waiting), \
-                patch.object(watch, "call", return_value=[{"id": "thr_a"}, {"id": "thr_b"}]):
+        waiting = [{"id": "thr_a"}, {"id": "thr_b", "hasPendingInteraction": True}]
+        with patch.object(watch, "call", return_value=waiting):
             watch.collect(self.db, watch.now(), time.monotonic(), time.monotonic() + 200)
         self.assertEqual([tuple(r) for r in self.db.execute(
             "select s.thread,j.state from jobs j join subs s on s.id=j.sub order by 1")],
@@ -519,6 +518,49 @@ class Routing(unittest.TestCase):
         self.assertEqual(watch.adapter(wrapped)[6], str(watch.HERE / "project_sources/linear.py"))
         self.assertEqual(watch.adapter({"argv": '["adapter.py","tg","1"]'})[1:],
                          ["-B", str(watch.HERE / "adapter.py"), "tg", "1"])
+
+    def test_delivery_and_review_reach_a_hidden_thread_past_200_waiting_recipients(self):
+        threads = [f"thr_{n:03}" for n in range(201)]
+        for thread in threads:
+            self.subscribe(thread, "immediate", 1)
+        self.ingest()
+        with self.db:
+            self.db.execute("update jobs set changed=?+sub", (watch.now() - len(threads),))
+            self.db.execute("insert into reviews select thread,0 from subs")
+        batches, sent = [], []
+
+        def lookup(args, **kw):
+            self.assertIn("--include-hidden", args)
+            ids = [args[i + 1] for i, flag in enumerate(args) if flag == "--thread"]
+            batches.append(ids)
+            return [{"id": t, "hasPendingInteraction": t != threads[-1]} for t in ids]
+
+        def dispatch(args, **kw):
+            sent.append(watch.redeem(self.db, args[3]))
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"senderThreadId":"thr_signals",'
+                                               '"originPluginId":"responsibilities","delivery":"sent","messageSequence":5}')
+
+        with patch.object(watch, "call", side_effect=lookup), patch.object(watch.subprocess, "run", side_effect=dispatch):
+            watch.deliver(self.db, watch.now())
+            watch.review(self.db, watch.now())
+        self.assertEqual(batches, [threads[:200], threads[200:]] * 2)
+        self.assertEqual([s["thread"] for s in sent], [threads[-1]] * 2)
+        self.assertIn("signals", sent[0])
+        self.assertIn("review", sent[1])
+
+    def test_a_missing_recipient_loses_subscriptions_only_on_confirmed_archive_or_deletion(self):
+        threads = {"thr_old": {"archivedAt": 1}, "thr_gone": {"deletedAt": 1}, "thr_live": {}}
+        for thread in threads:
+            self.subscribe(thread, "immediate", 1)
+        self.ingest()
+
+        def lookup(args, **kw):
+            return [] if args[2] == "list" else {"thread": threads[args[3]]}
+
+        with patch.object(watch, "call", side_effect=lookup):
+            watch.deliver(self.db, 2000)
+        self.assertEqual([row[0] for row in self.db.execute("select thread from subs")], ["thr_live"])
+        self.assertEqual(watch.queue_rows(self.db, "thr_live")[0]["state"], "ready")
 
     def test_a_sleeping_owner_waits_without_bb_calls(self):
         registry = Path(self.home.name) / "registry.json"

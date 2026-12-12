@@ -38,6 +38,7 @@ EARLIER = 6
 RECENT = 6 * 3600
 WAKE_ITEMS = 30
 WAKE_TEXT = 12000
+THREAD_BATCH = 200
 # A match nobody read is closed after this long; only pull and file matches can wait that long.
 UNREAD = 14 * 86400
 WEEK = 7 * 86400
@@ -683,8 +684,20 @@ def sleeping():
     return {c["threadId"] for c in cards if c.get("level") == "спит" and c.get("threadId")}
 
 
-def recipients():
-    return {t["id"]: t for t in call([BB, "thread", "list", "--include-hidden", "--json"], timeout=10)}
+def recipients(due, deadline):
+    for start in range(0, len(due), THREAD_BATCH):
+        if time.monotonic() + 35 >= deadline:
+            return
+        batch = due[start : start + THREAD_BATCH]
+        args = [part for row in batch for part in ("--thread", row["thread"])]
+        listed = call([BB, "thread", "list", "--include-hidden", *args, "--json"], timeout=10)
+        live = {t["id"]: t for t in listed}
+        for row in batch:
+            if time.monotonic() + 35 >= deadline:
+                return
+            recipient = live.get(row["thread"])
+            if recipient is None or not recipient.get("hasPendingInteraction"):
+                yield row, recipient
 
 
 def deliver(db, at, deadline=float("inf")):
@@ -701,20 +714,13 @@ def deliver(db, at, deadline=float("inf")):
     # Sleeping threads leave before the thread list is read: their waiting matches cost no BB call.
     asleep = sleeping()
     due = [owner for owner in due if owner["thread"] not in asleep]
-    if not due:
-        return
-    live = recipients()
-    for owner in due:
-        if time.monotonic() + 35 >= deadline:
-            break
+    for owner, recipient in recipients(due, deadline):
         thread = owner["thread"]
-        if thread not in live:
+        if recipient is None:
             # Positive lifecycle evidence is required before retiring a subscription.
             data = call([BB, "thread", "show", thread, "--json"], timeout=10)["thread"]
             if data.get("archivedAt") or data.get("deletedAt"):
                 suspend_thread(db, thread)
-            continue
-        if live[thread].get("hasPendingInteraction"):
             continue
         with routing_lock(thread):
             deliver_thread(db, at, thread, times)
@@ -907,14 +913,12 @@ def review(db, at, deadline=float("inf")):
         db.execute("insert or ignore into reviews select distinct thread,? from subs", (at,))
         db.execute("delete from reviews where thread not in (select thread from subs)")
     due = db.execute("select thread,last from reviews where last<? order by last,thread", (week_slot(at),)).fetchall()
-    if not due or time.monotonic() + 35 >= deadline:
+    if not due:
         return
-    live, asleep = recipients(), sleeping()
-    for thread, last in due:
-        if thread in live and live[thread].get("hasPendingInteraction"):
-            continue
+    asleep = sleeping()
+    for (thread, last), recipient in recipients(due, deadline):
         # A sleeping node and a thread BB no longer lists skip this week.
-        text = None if thread not in live or thread in asleep else review_text(report(db, thread, examples=False))
+        text = None if recipient is None or thread in asleep else review_text(report(db, thread, examples=False))
         ticket = secrets.token_hex(32)
         digest = hashlib.sha256(ticket.encode()).hexdigest()
         # The week is spent before the send: an unknown outcome never starts a second turn.

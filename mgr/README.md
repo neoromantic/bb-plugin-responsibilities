@@ -111,15 +111,18 @@ until BB builds it again: after BB's idle timeout for provider sessions or a res
 `--parent-notifications auto` (`stuck` for `--topic`), and records `{by: caller, key: node or null}` in the ledger
 right after the spawn. A node's thread names a role with `--as`; a plain thread may omit it.
 
+Dispatch reads the caller, recent messages for a brief and the account pool for a quota fallback in parallel.
+It reuses the caller's `thread show` for the parent chain, child limit and environment within that invocation.
+
 `--model provider/model/effort` (the format of a role file) replaces the role's model for this task. With it the
 quota `fallback` is not applied, `--of` still refuses a model on the author's provider, `--big` is refused, and a
 `--fork` refuses a model of another provider.
 
-BB wakes the parent for every child except a fork (`originKind` set: `bb guide threads`, "only source-derived forks
-stay silent"). So the brief of a `--fork` tells it to send its verdict with `bb thread tell <caller> --mode queue`,
-and the brief of every other child tells it to end its turn. Check this against BB when it changes: if BB starts
-waking the parent for forks, that line makes two wakes. Every brief also says that the executor is not a manager: it
-does the task itself in its own thread, and starts a child only for a separate part that its role or the task names.
+The brief asks for a two-to-four-line final answer with the result and a check or blocker, plus a path, link or
+commit for details. BB delivers it automatically. Only a `--fork` sends it via
+`bb thread tell CALLER --mode queue --message-file -`, once per turn, because BB keeps forks silent
+(`bb guide threads`). With `--topic` only blockers go to the parent, including for a fork. The executor does the
+task itself and starts a child only for a separate part named by its role or task.
 
 A child started with `bb thread spawn` has no ledger entry. `mgr close` refuses it and `mgr ctx` lists it as one the
 starter archives with `bb thread archive` after acceptance.

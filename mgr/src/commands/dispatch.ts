@@ -70,17 +70,10 @@ async function dispatch(argv: string[], out: Out) {
     );
   const callerId = process.env.BB_THREAD_ID;
   if (!callerId) throw new Error("dispatch runs inside a BB thread: BB_THREAD_ID is not set");
-  const cards = loadCards();
-  const owner = await ownerOf(callerId, cards);
-  const card = owner?.card;
-  if (card && card.kind !== "responsibility")
-    throw new Error(
-      `${card.key} is a ${card.kind}: it does no work itself. Give the task to a node that affects it: bb thread tell $(mgr thread KEY)`,
-    );
   const roles = executorRoles();
   const role = values.as;
-  if ((card || role) && (!role || !roles.includes(role)))
-    throw new Error(`--as is one of: ${roles.join(", ")}`);
+  const roleError = `--as is one of: ${roles.join(", ")}`;
+  if (role && !roles.includes(role)) throw new Error(roleError);
   out.role = role;
   if ((values.prompt === undefined) === (values["prompt-file"] === undefined))
     throw new Error('give the task once: --prompt "…" or --prompt-file PATH (- reads stdin)');
@@ -121,11 +114,27 @@ async function dispatch(argv: string[], out: Out) {
     );
   let model = chosen?.split("/");
 
-  if (model && front.fallback && !values.fork && !values.model) {
+  const cards = loadCards();
+  const caller = bb(["thread", "show", callerId]);
+  const [{ thread, environment }, owner, words, status] = await Promise.all([
+    caller,
+    caller.then(({ thread }) => ownerOf(callerId, cards, thread)),
+    values.fork ? [] : ownerWords(callerId),
+    model && front.fallback && !values.fork && !values.model
+      ? bb(["pool", "status"]).catch(() => null)
+      : null,
+  ]);
+  const card = owner?.card;
+  if (card && card.kind !== "responsibility")
+    throw new Error(
+      `${card.key} is a ${card.kind}: it does no work itself. Give the task to a node that affects it: bb thread tell $(mgr thread KEY)`,
+    );
+  if (card && !role) throw new Error(roleError);
+  if (model && status) {
     const pool: {
       accounts: { provider: string; status: string }[];
       routing: Record<string, boolean>;
-    } = await bb(["pool", "status"]).catch(() => ({ accounts: [], routing: {} }));
+    } = status;
     const hasQuota = (provider: string) => {
       const own = pool.accounts.filter(
         (account) =>
@@ -142,7 +151,6 @@ async function dispatch(argv: string[], out: Out) {
     }
   }
 
-  const { thread, environment } = await bb(["thread", "show", callerId]);
   if (thread.canSpawnChild === false)
     throw new Error(
       `BB will not give ${callerId} a child thread (its hierarchy limit): do the task in this thread; never start it without a parent`,
@@ -188,54 +196,42 @@ async function dispatch(argv: string[], out: Out) {
 
   const head = `[исполнитель · ${role ?? "без роли"} · ${who}]`;
   const tell = `\`bb thread tell ${callerId} --mode queue --message-file -\``;
-  const report = !values.fork
-    ? "Закончил или упёрся — просто заверши ход: твоё последнее сообщение (вердикт в 2–4 строки и путь к результату) он получит сам."
+  const report = values.fork
+    ? `Копия не будит родителя. ${values.topic ? "Только при блокере" : "По завершении или при блокере"} отправь итог через ${tell} (stdin) один раз за ход и заверши ход.`
     : values.topic
-      ? `BB не будит запустившего, когда ход заканчивает копия треда. Упёрся — напиши ему сам: ${tell} (текст на stdin), один раз, затем заверши ход.`
-      : `BB не будит запустившего, когда ход заканчивает копия треда. Закончил или упёрся — отправь ему вердикт (2–4 строки и путь к результату) сам: ${tell} (текст на stdin), один раз за ход, затем заверши ход.`;
+      ? "Это обсуждение. BB будит родителя только при блокере. Не дублируй итог через tell."
+      : "Заверши ход. BB передаст родителю последний ответ. Не дублируй его через tell.";
   const tail = [
-    `# Задача\n\n${task}\n\n# Кому и как отчитаться\n`,
-    card
-      ? `Ты работаешь на узел ${who}; тебя запустил ${owner!.depth === 0 ? "его тред" : "другой исполнитель,"} ${callerId}.`
-      : `Тебя запустил тред ${callerId}: он принимает твой результат и закрывает тебя.`,
+    `# Задача\n\n${task}\n\n# Итог родителю\n`,
+    ...(card
+      ? [`Родитель — ${owner!.depth === 0 ? "тред узла" : "исполнитель"} ${callerId}.`]
+      : []),
+    "В 2–4 строках дай результат и факт проверки либо блокер. Укажи точный путь, ссылку или коммит с деталями.",
     report,
     ...(values.routine
-      ? [
-          `Это фоновая задача с заданным результатом. Если нужно решение, которое принимает ${OWNER_NAME}, выполни bb thread update --self --visibility visible перед вопросом.`,
-        ]
+      ? ["Фоновая задача. Перед вопросом выполни bb thread update --self --visibility visible."]
       : []),
-    `Вопрос, который решает ${OWNER_NAME}, — только там, где нужен этот выбор, и в своём треде. Есть нативная форма вопроса BB или провайдера (AskUserQuestion и т. п.) — задай им. Есть только чат — нумерованный список, у каждого вопроса вариант по умолчанию, в видимом треде. Один вопрос — одним способом; затем заверши ход.`,
-    `Ты исполнитель, а не менеджер: задачу делаешь сам в этом треде и никому её не передаёшь. Дочерний тред — только для отдельной части, которую называет твоя роль или сама задача: запускай его через \`${MGR} dispatch\`, тогда ты его владелец и закрываешь его сам после приёмки (\`${MGR} close THREAD\`).`,
+    `Если решает ${OWNER_NAME}, спроси здесь один раз через форму BB или провайдера (AskUserQuestion). Без формы — в видимом чате с номерами и вариантом по умолчанию для каждого вопроса. Затем заверши ход.`,
+    `Ты исполнитель, задачу делаешь сам в этом треде. Делегируй через \`${MGR} dispatch\` только часть, прямо названную ролью или задачей. Приняв её, сам выполни \`mgr close THREAD\`.`,
     ...(big ? ["Задача большая: можно запускать Claude Workflow."] : []),
   ].join("\n");
-  const forkText = [
+  const found = card && !values.fork ? sections(card.body) : null;
+  const prompt = [
     head,
-    "Ты — копия треда, который тебя запустил, со всем его контекстом. Теперь ты отдельный исполнитель, а не он: делаешь одну задачу и отчитываешься так, как сказано в конце.",
+    values.fork &&
+      "Ты отдельный исполнитель с копией контекста родителя. Выполни одну задачу ниже.",
     body.trim(),
+    found &&
+      `# Узел ${who}\n\n${["Что это", "Зачем", "Только с тобой"]
+        .filter((heading) => found[heading])
+        .map((heading) => `## ${heading}\n${found[heading]}`)
+        .join("\n\n")}\n\nГде у узла знания и код: \`${MGR} places\`.`,
+    words.length &&
+      `# Контекст, задача ниже\n\n${OWNER_NAME} в родительском треде (дословно)\n\n${words.join("\n\n")}`,
     tail,
   ]
     .filter(Boolean)
     .join("\n\n");
-  const pack = async () => {
-    const found = card ? sections(card.body) : {};
-    const words = await ownerWords(callerId);
-    return [
-      head,
-      body.trim(),
-      card
-        ? `# Узел ${who}\n\n${["Что это", "Зачем", "Только с тобой"]
-            .filter((heading) => found[heading])
-            .map((heading) => `## ${heading}\n${found[heading]}`)
-            .join("\n\n")}\n\nГде у узла знания и код: \`${MGR} places\`.`
-        : "",
-      words.length
-        ? `# Последние сообщения, которые написал ${OWNER_NAME} в треде, из которого тебя запустили (дословно; это контекст, задача ниже)\n\n${words.join("\n\n")}`
-        : "",
-      tail,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-  };
 
   const life = {
     by: callerId,
@@ -244,10 +240,7 @@ async function dispatch(argv: string[], out: Out) {
     at: new Date().toISOString(),
   };
   if (values["dry-run"]) {
-    Object.assign(out, {
-      status: "dry-run",
-      prompt: out.mode === "fork" ? forkText : await pack(),
-    });
+    Object.assign(out, { status: "dry-run", prompt });
     return;
   }
 
@@ -287,7 +280,7 @@ async function dispatch(argv: string[], out: Out) {
     });
     await bb(
       ["thread", "tell", fork.id, "--mode", "queue", ...modelFlags(""), "--message-file", "-"],
-      { stdin: forkText },
+      { stdin: prompt },
     );
     out.status = "spawned";
     return;
@@ -313,7 +306,7 @@ async function dispatch(argv: string[], out: Out) {
       "--prompt-file",
       "-",
     ],
-    { stdin: await pack(), timeout: 60_000 },
+    { stdin: prompt, timeout: 60_000 },
   );
   out.threadId = spawned.id;
   recordDispatched(spawned.id, life);

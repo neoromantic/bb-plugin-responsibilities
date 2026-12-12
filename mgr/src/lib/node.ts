@@ -1,11 +1,18 @@
 import { bb } from "./bb";
 import { loadCards } from "./cards";
 
-export async function ownerOf(threadId: string, cards = loadCards()) {
+export async function ownerOf(
+  threadId: string,
+  cards = loadCards(),
+  first?: { parentThreadId: string | null },
+) {
   for (let current: string | null = threadId, depth = 0; current; depth++) {
     const card = cards.find((candidate) => candidate.thread === current);
     if (card) return { card, depth };
-    current = (await bb(["thread", "show", current])).thread.parentThreadId ?? null;
+    current =
+      depth === 0 && first
+        ? first.parentThreadId
+        : ((await bb(["thread", "show", current])).thread.parentThreadId ?? null);
   }
   return null;
 }
