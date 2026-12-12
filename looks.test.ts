@@ -43,6 +43,7 @@ type Thread = {
   queuedWork: "none" | "waiting";
   hasPendingInteraction: boolean;
   archivedAt: number | null;
+  latestAttentionAt: number;
 };
 
 function world(nodes: LookNode[], { on = true } = {}) {
@@ -52,8 +53,10 @@ function world(nodes: LookNode[], { on = true } = {}) {
     now: START,
     on,
     refuse: false,
+    reject: false,
+    broken: "",
     lose: false,
-    asks: null as string | null,
+    asks: null as Awaited<ReturnType<LookDeps["asking"]>>[number] | null,
     unreadable: false,
     onDisk: null as (() => void) | null,
   };
@@ -66,7 +69,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
   const outputs = new Map<string, number>();
   const sent: { thread: string; text: string; at: number }[] = [];
   const journal: { key: string; line: string }[] = [];
-  const calls = { threads: 0, events: 0 };
+  const calls = { threads: 0, events: 0, sends: 0 };
   const thread = (id: string) => {
     if (!threads.has(id))
       threads.set(id, {
@@ -75,6 +78,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
         queuedWork: "none",
         hasPendingInteraction: false,
         archivedAt: null,
+        latestAttentionAt: START,
       });
     return threads.get(id)!;
   };
@@ -89,15 +93,26 @@ function world(nodes: LookNode[], { on = true } = {}) {
     events.set(id, [...(events.get(id) ?? []), event]);
     return event;
   };
-  const begin = (id: string, text: string, from: string | null) => {
+  const begin = (id: string, text: string, from: string | null, retryOfRequestId?: string) => {
     const requestId = `creq_${++made}`;
     const request = log(id, "client/turn/requested", {
       requestId,
+      retryOfRequestId,
       senderThreadId: from,
       originPluginId: from ? PLUGIN : undefined,
       input: [{ type: "text", text: from ? `[bb message from thread:${from}]\n\n${text}` : text }],
       target: { kind: "new-turn" },
     });
+    if (state.reject) {
+      log(id, "client/turn/rejected", {
+        requestId,
+        reason: "command_failed",
+        message: "JSON-RPC request timed out: thread/resume",
+      });
+      thread(id).status = "error";
+      thread(id).latestAttentionAt = state.now;
+      return request.seq;
+    }
     const turn = `turn_${made}`;
     turns.set(id, turn);
     thread(id).status = "active";
@@ -105,7 +120,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
     return request.seq;
   };
   const tell = (id: string, text: string, from: string | null) => {
-    if (thread(id).status === "idle" && thread(id).queuedWork === "none")
+    if (thread(id).status !== "active" && thread(id).queuedWork === "none")
       return {
         ok: true as const,
         delivery: "sent" as const,
@@ -119,6 +134,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
   const finish = (id: string, status: "completed" | "failed" | "interrupted" = "completed") => {
     log(id, "turn/completed", { status }, turns.get(id));
     thread(id).status = status === "failed" ? "error" : "idle";
+    thread(id).latestAttentionAt = state.now;
     outputs.set(id, state.now);
     const [next, ...rest] = queues.get(id) ?? [];
     queues.set(id, rest);
@@ -142,11 +158,13 @@ function world(nodes: LookNode[], { on = true } = {}) {
         threads.has(id) || nodes.some((n) => n.threadId === id) ? [thread(id)] : [],
       ) as never;
     },
-    events: async ({ threadId, types, limit, beforeSeq }) => {
+    events: async ({ threadId, types, limit, beforeSeq, afterSeq }) => {
       calls.events++;
+      if (threadId === state.broken) throw new Error("history unavailable");
       return (events.get(threadId) ?? [])
         .filter((event) => (types as readonly string[]).includes(event.type as string))
         .filter((event) => !beforeSeq || (event.seq as number) < Number(beforeSeq))
+        .filter((event) => !afterSeq || (event.seq as number) > Number(afterSeq))
         .toReversed()
         .slice(0, Number(limit)) as never;
     },
@@ -157,10 +175,14 @@ function world(nodes: LookNode[], { on = true } = {}) {
         originPluginId: message.from ? PLUGIN : null,
         content: [{ type: "text", text: message.text }],
       })) as never,
-    asking: async (id) => (thread(id).hasPendingInteraction ? [state.asks ?? turns.get(id)!] : []),
+    asking: async (id) =>
+      thread(id).hasPendingInteraction
+        ? [state.asks ?? { turnId: turns.get(id)!, createdAt: state.now, origin: undefined }]
+        : [],
     outputAt: (id) => outputs.get(id) ?? null,
     sender: () => SENDER,
     send: async (id, text) => {
+      calls.sends++;
       if (state.refuse) throw new Undelivered("the sender is unavailable");
       sent.push({ thread: id, text, at: state.now });
       const receipt = tell(id, text, SENDER);
@@ -202,6 +224,7 @@ function world(nodes: LookNode[], { on = true } = {}) {
     db,
     state,
     thread,
+    begin,
     tell,
     finish,
     sent,
@@ -248,16 +271,18 @@ test("the grid gives each node its own dues one period apart, and a late look sk
 test("the look carries the agreed check word for word and the line of the node's level", () => {
   const agreed = "Раз в неделю: что изменилось у пользователей.\n- и вторая строка";
   const own = lookText(node("site", { rhythm: "неделя", sections: { "По ритму": agreed } }), null);
-  expect(own).toContain(`Согласовано с владельцем, «По ритму»: ${agreed}`);
+  expect(own).toContain(`«По ритму» — ${agreed}`);
   expect(own).toContain("Плановый взгляд по ритму «неделя». Прошлый: не было.");
-  expect(own).toContain(
-    "Твой уровень «сам»: обратимое в пределах «Можно без вопроса» запускай без вопроса, сейчас: работу отдай исполнителю.",
-  );
-  const asks = lookText(node("site", { rhythm: 14, level: "советуется" }), START).split("\n");
-  expect(asks[0]).toBe("Плановый взгляд по ритму «2 недели». Прошлый: 5 января.");
-  expect(asks[2]).toStartWith("«Сейчас» и прошлые проверки — опора");
-  expect(asks[3]).toStartWith("Твой уровень «советуется»: подготовь шаг, но не выполняй.");
-  expect(asks).toHaveLength(6);
+  expect(own).toContain("«Можно без вопроса»");
+  expect(own).toContain("mgr dispatch --as ROLE --prompt-file -");
+  expect(own).toContain("По уведомлению BB");
+  expect(own).toContain("mgr close");
+  const asks = lookText(node("site", { rhythm: 14, level: "советуется" }), START);
+  expect(asks).toStartWith("Плановый взгляд по ритму «2 недели». Прошлый: 5 января.");
+  expect(asks).toContain("но не выполняй");
+  expect(asks).toContain("один вопрос формой здесь");
+  expect(asks).toContain("закончи молча");
+  expect(asks).not.toContain("«По ритму»");
 });
 
 test("with looks off nothing is sent and nobody is on a grid; turned on, a node gets its first look at its next due", async () => {
@@ -281,7 +306,10 @@ test("a due node with a free thread gets one message, and its finished turn one 
   const due = gridAfter("root", DAY, START + MINUTE);
   await w.run(
     due + HOUR,
-    w.answering(3 * MINUTE, () => (root.now = "Стало")),
+    w.answering(3 * MINUTE, () => {
+      root.now = "Стало";
+      root.changedAt = w.state.now;
+    }),
   );
   expect(w.sent).toHaveLength(1);
   expect(w.journal).toEqual([
@@ -291,7 +319,7 @@ test("a due node with a free thread gets one message, and its finished turn one 
   await w.run(due + DAY + HOUR, w.answering(3 * MINUTE));
   expect(w.journal[1]).toEqual({
     key: "root",
-    line: "Узел root: посмотрел по ритму «день» — без изменений в карточке.",
+    line: "Узел root: посмотрел по ритму «день» — за этот ход «Сейчас» не изменилось.",
   });
   expect(w.sent).toHaveLength(2);
 });
@@ -414,21 +442,140 @@ test("ten older nodes that wait for an answer do not keep a free one from its lo
   expect(w.calls.threads).toBeLessThan(2 * 25 * 60);
 });
 
-test("a message that never reached BB frees the due; another turn's end is not its result", async () => {
+test("a failed thread becomes free after the quiet interval, unless it is waiting for its owner", async () => {
+  const w = world([node("root")]);
+  const due = gridAfter("root", DAY, START + MINUTE);
+  await w.run(due - MINUTE);
+  const t = w.thread("thr_root");
+  t.status = "error";
+  t.latestAttentionAt = w.state.now;
+  await w.run(due + 10 * MINUTE);
+  expect(w.sent).toHaveLength(0);
+  t.hasPendingInteraction = true;
+  await w.run(due + HOUR);
+  expect(await w.looks().join(t.id, w.state.now)).toBeNull();
+  expect(w.sent).toHaveLength(0);
+  t.hasPendingInteraction = false;
+  await w.run(w.state.now + MINUTE);
+  expect(w.rows()[0]).toMatchObject({ due, seq: 1 });
+});
+
+test("a refusal before send yields to the next node, then retries only once across a restart", async () => {
+  const w = world([node("a"), node("b")]);
+  await w.run(START + MINUTE);
+  w.state.now += DAY;
+  w.state.refuse = true;
+  await w.run(w.state.now + 5 * MINUTE);
+  expect(w.calls.sends).toBe(2);
+  w.restart();
+  await w.run(w.state.now + HOUR);
+  expect(w.calls.sends).toBe(4);
+  expect(w.sent).toHaveLength(0);
+});
+
+test("a message that never reached BB can be sent later; another turn's end is not its result", async () => {
   const w = world([node("root")]);
   const due = gridAfter("root", DAY, START + MINUTE);
   w.state.refuse = true;
   await w.run(due + 2 * MINUTE);
-  expect(w.rows()).toEqual([]);
+  expect(w.calls.sends).toBe(1);
   w.tell("thr_root", "от владельца", null);
   w.finish("thr_root");
   await w.run(due + 10 * MINUTE);
-  expect(w.rows()).toEqual([]);
+  expect(w.sent).toHaveLength(0);
   expect(w.journal).toEqual([]);
   w.state.refuse = false;
   await w.run(due + QUIET_MS + 15 * MINUTE, w.answering(3 * MINUTE));
   expect(w.sent).toHaveLength(1);
   expect(w.rows()[0]).toMatchObject({ due, result: "same" });
+});
+
+test("a rejected resume gets one fresh attempt, never an unbounded loop", async () => {
+  for (const again of [false, true]) {
+    const root = node("root");
+    const w = world([root]);
+    const due = gridAfter("root", DAY, START + MINUTE);
+    w.state.reject = true;
+    await w.run(due + 5 * MINUTE);
+    expect(w.sent).toHaveLength(1);
+    expect((await w.looks().due(w.state.now, {})).nodes[0]!.why).toBe("пауза перед повтором");
+    w.restart();
+    root.sections["По ритму"] = "Новый шаг";
+    w.state.reject = again;
+    await w.run(due + 2 * HOUR);
+    expect(w.sent).toHaveLength(2);
+    expect(w.sent[1]!.text).toContain("Новый шаг");
+    expect(w.sent[1]!.at - w.sent[0]!.at).toBeGreaterThanOrEqual(QUIET_MS);
+    expect(w.rows()).toHaveLength(1);
+    if (!again) w.finish("thr_root");
+    await w.run(w.state.now + MINUTE);
+    expect(w.rows()[0]).toMatchObject({ due, result: again ? "unfinished" : "same" });
+  }
+});
+
+test("a new request during the resume delay cancels the resend, only a linked retry can finish the look", async () => {
+  for (const linked of [true, false]) {
+    const w = world([node("root")]);
+    const due = gridAfter("root", DAY, START + MINUTE);
+    w.state.reject = true;
+    await w.run(due + 5 * MINUTE);
+    w.state.reject = false;
+    w.begin("thr_root", "другой ход", null, linked ? "creq_1" : undefined);
+    w.finish("thr_root");
+    w.state.now += QUIET_MS;
+    expect(await w.looks().join("thr_root", w.state.now)).toBeNull();
+    await w.run(w.state.now + HOUR);
+    expect(w.sent).toHaveLength(1);
+    expect(w.rows()[0]).toMatchObject({ seq: 1, result: linked ? "same" : "unfinished" });
+  }
+});
+
+test("a late BB retry belongs to the original request, never to a different look or an unrelated turn", async () => {
+  for (const linked of [true, false]) {
+    const root = node("root", { rhythm: "неделя" });
+    const w = world([root]);
+    const due = gridAfter("root", 7 * DAY, START + MINUTE);
+    await w.run(due + MINUTE);
+    w.finish("thr_root", "failed");
+    await w.run(due + 21 * HOUR);
+    expect(w.sent).toHaveLength(1);
+    const original = w.rows()[0];
+    expect(w.rows()[0]).toMatchObject({ result: "unfinished" });
+    w.begin("thr_root", "Please continue.", null, "creq_1");
+    w.finish("thr_root", "failed");
+    w.begin("thr_root", "Please continue.", null, linked ? "creq_1" : "creq_other");
+    w.finish("thr_root");
+    w.looks().ran("thr_root", "turn_3", w.state.now);
+    root.now = "Позднее изменение";
+    root.changedAt = w.state.now + 1;
+    await w.run(w.state.now + MINUTE);
+    w.restart();
+    await w.run(w.state.now + HOUR);
+    expect(w.rows()).toHaveLength(1);
+    expect(w.rows()[0]).toMatchObject({ seq: 1, result: linked ? "same" : "unfinished" });
+    if (linked) expect(w.journal.at(-1)!.line).toContain("повтор BB для взгляда от");
+    else expect(w.rows()[0]).toEqual(original!);
+    expect(w.looks().view([node("root")], w.state.now).runs).toHaveLength(linked ? 0 : 1);
+    expect(w.calls.events).toBeLessThan(10);
+  }
+});
+
+test("one unreadable history never stops another due or loses the late result", async () => {
+  const w = world([node("a"), node("b")]);
+  await w.run(START + MINUTE);
+  w.state.now += DAY;
+  await w.run(w.state.now + MINUTE);
+  const first = w.sent[0]!.thread;
+  w.finish(first);
+  w.state.broken = first;
+  await w.run(w.state.now + HOLD_MS + MINUTE);
+  expect(w.sent.map((message) => message.thread).toSorted()).toEqual(["thr_a", "thr_b"]);
+  w.finish(w.sent[1]!.thread);
+  await w.run(w.state.now + MINUTE);
+  expect(w.rows()[1]!.result).toBe("same");
+  w.state.broken = "";
+  await w.run(w.state.now + MINUTE);
+  expect(w.rows()[0]!.result).toBe("same");
 });
 
 test("a send with no receipt is never repeated: the look is found in BB's log, or closed without a result when BB has no trace of it", async () => {
@@ -477,6 +624,7 @@ test("a look queued behind the owner's turn is the deferred one: that turn's end
   expect(w.rows()[0]!.started_at).not.toBeNull();
   expect(w.journal).toEqual([]);
   root.now = "Стало";
+  root.changedAt = w.state.now;
   w.finish("thr_root");
   await w.run(due + 30 * MINUTE);
   expect(w.rows()[0]).toMatchObject({ result: "now" });
@@ -673,11 +821,32 @@ test("`bb looks due` names who is next and what keeps the others, and sends noth
   expect(w.sent).toHaveLength(1);
 });
 
+test("only an async question opened during this look counts without a turn id", async () => {
+  for (const when of ["during", "after"] as const) {
+    const w = world([node("root", { level: "советуется" })]);
+    const due = gridAfter("root", DAY, START + MINUTE);
+    await w.run(due + 2 * MINUTE);
+    w.finish("thr_root");
+    w.state.asks = {
+      turnId: null,
+      createdAt: w.state.now + (when === "during" ? -1 : 1),
+      origin: { kind: "plugin", pluginId: "provider-codex", rendererId: "async-question" },
+    };
+    w.thread("thr_root").hasPendingInteraction = true;
+    await w.run(due + DAY + HOUR);
+    expect(w.rows()).toHaveLength(1);
+    expect(w.rows()[0]!.result).toBe(when === "during" ? "asked" : "same");
+    w.thread("thr_root").hasPendingInteraction = false;
+    await w.run(w.state.now + MINUTE);
+    expect(w.sent).toHaveLength(2);
+  }
+});
+
 test("a question from another turn of the thread is not the look's: the look ends by its own turn", async () => {
   const w = world([node("root")]);
   const due = gridAfter("root", DAY, START + MINUTE);
   await w.run(due + 2 * MINUTE);
-  w.state.asks = "turn_of_the_owner";
+  w.state.asks = { turnId: "turn_of_the_owner", createdAt: w.state.now, origin: undefined };
   w.thread("thr_root").hasPendingInteraction = true;
   await w.run(due + 5 * MINUTE);
   expect(w.rows()[0]).toMatchObject({ turn: "turn_1", ended_at: null });
@@ -708,7 +877,7 @@ test("a node put to sleep gets no look by cards that were read before: the cards
   other.state.onDisk = () => (kept.sections = { "По ритму": "Свежая формулировка." });
   await other.run(keptDue + 7 * MINUTE);
   expect(other.sent).toHaveLength(1);
-  expect(other.sent[0]!.text).toContain("«По ритму»: Свежая формулировка.");
+  expect(other.sent[0]!.text).toContain("«По ритму» — Свежая формулировка.");
 });
 
 test("a signal that only quotes a look is not the look: while the look's own message waits in BB's queue it has not begun", async () => {
@@ -749,9 +918,9 @@ test("signals that reach two overdue nodes at once take one look along, not two:
     joined.push(!!look);
   }
   expect(joined).toEqual([true, false]);
-  await w.run(w.state.now + 2 * MINUTE);
-  expect(w.rows().map((row) => row.key)).toEqual(["aa"]);
   w.finish("thr_aa");
+  await w.looks().pass(w.state.now + 1000);
+  expect(w.rows().map((row) => row.key)).toEqual(["aa"]);
   await w.run(w.state.now + 3 * MINUTE);
   expect(w.rows().map((row) => row.key)).toEqual(["aa", "bb"]);
   expect(w.sent.map((message) => message.thread)).toEqual(["thr_bb"]);

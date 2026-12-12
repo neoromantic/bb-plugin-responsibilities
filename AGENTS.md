@@ -104,7 +104,7 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
 - `mgr/` documents its data folder, commands and export in `mgr/README.md`; `signals/` documents the
   collector, delivery and Files in `signals/README.md` and `signals/files/README.md`.
 - The migration list in `server.ts` is append-only: v0.4.0's three statements, then `layout`,
-  `signal_sender`, Files folders, the four tables of looks. Never change or reorder an applied
+  `signal_sender`, Files folders, the four tables of looks, then `looks.retry_at`. Never change or reorder an applied
   statement.
 - Tests sit beside the code as `*.test.ts`. React comes from BB at runtime, so only
   `@types/react` is listed; tests load the React that the SDK's dependencies install.

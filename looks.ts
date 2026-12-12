@@ -7,6 +7,7 @@ type Threads = BbPluginApi["sdk"]["threads"];
 type Thread = Awaited<ReturnType<Threads["list"]>>[number];
 type Event = Awaited<ReturnType<Threads["events"]["list"]>>[number];
 type Queued = Awaited<ReturnType<Threads["queuedMessages"]["list"]>>[number];
+type Interaction = Awaited<ReturnType<Threads["interactions"]["list"]>>[number];
 
 const MINUTE = 60_000;
 /** A thread that wrote something is left alone for this long. */
@@ -28,6 +29,7 @@ export const LOOK_TABLES = [
   "CREATE TABLE grid (key TEXT PRIMARY KEY, period INTEGER NOT NULL, since INTEGER NOT NULL)",
   "CREATE TABLE runs (thread TEXT NOT NULL, turn TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (thread, turn))",
   "CREATE TABLE observed (from_at INTEGER PRIMARY KEY, to_at INTEGER NOT NULL)",
+  "ALTER TABLE looks ADD COLUMN retry_at INTEGER",
 ];
 
 export type LookNode = Pick<
@@ -39,6 +41,7 @@ export type LookNode = Pick<
   | "threadId"
   | "sprout"
   | "now"
+  | "changedAt"
   | "sections"
   | "rhythm"
   | "rhythmAutomation"
@@ -51,6 +54,9 @@ type Row = {
   now: string;
   queued: string | null;
   seq: number | null;
+  ended_at: number | null;
+  retry_at: number | null;
+  turn: string | null;
 };
 type Result = NonNullable<Look["result"]>;
 
@@ -77,16 +83,18 @@ export const dueOf = (key: string, period: number, since: number, lastSent: numb
 export function busy(thread: Thread | undefined, outputAt: number | null, now: number) {
   if (!thread || thread.archivedAt !== null) return "треда нет или он в архиве";
   if (thread.hasPendingInteraction) return "ждёт твоего ответа";
-  if (thread.status !== "idle") return "тред занят";
+  if (thread.status !== "idle" && thread.status !== "error") return "тред занят";
   if (thread.queuedWork !== "none") return "в очереди треда есть сообщения";
+  if (thread.status === "error" && now - thread.latestAttentionAt < QUIET_MS)
+    return "недавний сбой, ждём повтора BB";
   if (outputAt !== null && now - outputAt < QUIET_MS) return "тред писал меньше 30 минут назад";
   return null;
 }
 
 const LEVEL_LINES: Record<string, string> = {
   советуется:
-    "подготовь шаг, но не выполняй. Нужен ответ владельца — один вопрос формой в этом треде, с вариантом по умолчанию. Пока ответа нет, плановых взглядов у тебя не будет; прежний вопрос не повторяй.",
-  сам: "обратимое в пределах «Можно без вопроса» запускай без вопроса, сейчас: работу отдай исполнителю. Остальное — один вопрос формой.",
+    "подготовь конкретный шаг, но не выполняй. Если он стоит внимания владельца и без решения не продолжить, задай один вопрос формой здесь с предложенным вариантом. Не повторяй открытый вопрос.",
+  сам: "запусти один обратимый шаг из «Можно без вопроса» сейчас. Если нужно решение владельца, задай один конкретный вопрос формой здесь с предложенным вариантом.",
 };
 const day = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
 
@@ -94,24 +102,30 @@ export function lookText(node: LookNode, last: number | null) {
   const agreed = node.sections["По ритму"]?.trim();
   return [
     `${MARK}${rhythmName(node.rhythm!)}». Прошлый: ${last === null ? "не было" : day.format(last)}.`,
-    "Это твой ход по своей инициативе. Посмотри на ответственность целиком — «Что это» и «Зачем» в карточке — и сам выбери один полезный следующий шаг к «Зачем».",
-    ...(agreed ? [`Согласовано с владельцем, «По ритму»: ${agreed}`] : []),
-    `${agreed ? "Это, «Сейчас»" : "«Сейчас»"} и прошлые проверки — опора, а не граница: прежняя проверка не сужает то, за что ты отвечаешь.`,
-    `Твой уровень «${node.level}»: ${LEVEL_LINES[node.level!]}`,
-    "Сделанное в других ходах не повторяй. Решить, что сейчас делать нечего, — тоже результат: скажи это одной строкой и закончи ход.",
-    "Что-то сделал или изменилось — перепиши «Сейчас» и закоммить заметку: по ней журнал поймёт, что произошло.",
+    "Сверь «Зачем», «Сейчас» и границы карточки. Сам выбери один полезный шаг к цели. Не повторяй уже сделанное и порученное.",
+    ...(agreed ? [`Ориентир из карточки «По ритму» — ${agreed}`] : []),
+    "Не меняй ритм и расписания. Не заменяй дело отчётом или лишней проверкой. Если есть сигналы ниже, обработай их. Если пользы сейчас нет, закончи молча, без вопроса и правки карточки.",
+    `Твой уровень «${node.level}» — ${LEVEL_LINES[node.level!]}`,
+    "Если шаг требует разбора, проверки или другой содержательной работы, поручи её своему дочернему треду через mgr dispatch --as ROLE --prompt-file -. Роли — mgr help dispatch (developer для кода, operator для операций). Передай цель, границы и нужный результат. После поручения сразу закончи ход без отчёта и правки карточки.",
+    "По уведомлению BB прими результат по фактам и закрой исполнителя через mgr close либо верни ему недоделанное.",
+    "Обнови «Сейчас» и закоммить заметку только при реальном изменении.",
   ].join("\n");
 }
 
 const DONE = {
   now: "обновил «Сейчас»",
-  same: "без изменений в карточке",
+  same: "за этот ход «Сейчас» не изменилось",
   asked: "спросил тебя",
 };
-const journalLine = (node: LookNode, result: Result) =>
-  result === "unfinished"
-    ? `${node.title}: взгляд по ритму «${rhythmName(node.rhythm!)}» — ход не завершился.`
-    : `${node.title}: посмотрел по ритму «${rhythmName(node.rhythm!)}» — ${DONE[result]}.`;
+const journalLine = (node: LookNode, result: Result, retried?: number) => {
+  const what = retried
+    ? `повтор BB для взгляда от ${day.format(retried)}`
+    : result === "unfinished"
+      ? "взгляд"
+      : "посмотрел";
+  const end = result === "unfinished" ? "ход не завершился" : DONE[result];
+  return `${node.title}: ${what} по ритму «${rhythmName(node.rhythm!)}» — ${end}.`;
+};
 
 const LEADS = new RegExp(`^(?:\\[bb message from thread:[^\\]\\n]+\\]\\n\\n)?${MARK}`);
 const leadsWithLook = (part: { type: string; text?: string }) =>
@@ -138,7 +152,13 @@ export function turnOf(
           event.data.input.some(leadsWithLook)),
   );
   if (request?.type !== "client/turn/requested") return null;
-  const id = request.data.requestId;
+  const retry = ascending.findLast(
+    (event) =>
+      event.type === "client/turn/requested" &&
+      event.data.retryOfRequestId === request.data.requestId,
+  );
+  const id =
+    retry?.type === "client/turn/requested" ? retry.data.requestId : request.data.requestId;
   const rejected = ascending.find(
     (event) => event.type === "client/turn/rejected" && event.data.requestId === id,
   );
@@ -155,6 +175,14 @@ export function turnOf(
   );
   return {
     seq: request.seq,
+    retry: !!retry,
+    resumeTimeout:
+      !retry &&
+      !accepted &&
+      rejected?.type === "client/turn/rejected" &&
+      rejected.data.reason === "command_failed" &&
+      rejected.data.message === "JSON-RPC request timed out: thread/resume" &&
+      !ascending.some((event) => event.type === "client/turn/requested" && event.seq > request.seq),
     turn,
     startedAt: accepted?.createdAt ?? null,
     endedAt: (completed ?? rejected)?.createdAt ?? null,
@@ -178,13 +206,12 @@ export type LookDeps = {
   threads(ids: string[]): Promise<Thread[]>;
   events: Threads["events"]["list"];
   queued(threadId: string): Promise<Queued[]>;
-  /** The turns of the thread that wait for the owner's answer. */
-  asking(threadId: string): Promise<(string | null)[]>;
+  asking(threadId: string): Promise<Pick<Interaction, "turnId" | "createdAt" | "origin">[]>;
   /** When the thread last wrote a result. */
   outputAt(threadId: string): number | null;
   sender(): string | undefined;
   send(threadId: string, text: string): Promise<Receipt>;
-  journal(key: string, line: string): Promise<void>;
+  journal(key: string, line: string, due: number): Promise<void>;
   warn(message: string): void;
 };
 
@@ -215,13 +242,17 @@ export function looksRuntime(deps: LookDeps) {
   const lastSent = () =>
     new Map(
       (
-        db.prepare("SELECT key, max(sent_at) AS at FROM looks GROUP BY key").all() as {
+        db
+          .prepare(
+            "SELECT key, max(sent_at) AS at FROM looks WHERE retry_at IS NULL OR retry_at <= sent_at GROUP BY key",
+          )
+          .all() as {
           key: string;
           at: number;
         }[]
       ).map((row) => [row.key, row.at]),
     );
-  const open = () => db.prepare("SELECT * FROM looks WHERE ended_at IS NULL").all() as Row[];
+  let revisit: Set<string> | undefined;
 
   function plant(nodes: LookNode[], now: number) {
     const planted = grid();
@@ -254,7 +285,14 @@ export function looksRuntime(deps: LookDeps) {
   function overdue(nodes: LookNode[], now: number) {
     const planted = grid();
     const sent = lastSent();
-    const unfinished = new Set(open().map((look) => look.key));
+    const unfinished = new Set(
+      (
+        db.prepare("SELECT key FROM looks WHERE ended_at IS NULL OR retry_at > ?").all(now) as Pick<
+          Row,
+          "key"
+        >[]
+      ).map((look) => look.key),
+    );
     return nodes
       .filter(
         (node) =>
@@ -275,20 +313,35 @@ export function looksRuntime(deps: LookDeps) {
       .toSorted((a, b) => a.due - b.due || a.node.key.localeCompare(b.node.key));
   }
 
-  function claim(node: LookNode, now: number) {
+  async function claim(node: LookNode, now: number) {
     const due = gridAfter(node.key, periodOf(node), now) - periodOf(node);
+    const retry = db
+      .prepare("SELECT * FROM looks WHERE key = ? AND due = ? AND retry_at > sent_at")
+      .get(node.key, due) as Row | undefined;
+    if (
+      retry &&
+      (retry.thread !== node.threadId ||
+        (retry.seq !== null && !(await trace(retry))?.resumeTimeout))
+    ) {
+      db.prepare("UPDATE looks SET retry_at = NULL WHERE key = ? AND due = ?").run(node.key, due);
+      revisit?.add(retry.thread);
+      return null;
+    }
+    if (!deps.on()) return null;
     const last = (
       db
         .prepare("SELECT max(started_at) AS at FROM looks WHERE key = ? AND result != 'unfinished'")
         .get(node.key) as { at: number | null }
     ).at;
-    db.prepare("INSERT INTO looks (key, due, thread, sent_at, now) VALUES (?, ?, ?, ?, ?)").run(
-      node.key,
-      due,
-      node.threadId!,
-      now,
-      node.now,
-    );
+    const claimed = db
+      .prepare(
+        `INSERT INTO looks (key, due, thread, sent_at, now) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(key, due) DO UPDATE SET thread=excluded.thread, sent_at=excluded.sent_at, now=excluded.now,
+      seq=NULL, queued=NULL, ended_at=NULL, result=NULL
+      WHERE looks.retry_at > looks.sent_at AND looks.retry_at <= excluded.sent_at`,
+      )
+      .run(node.key, due, node.threadId!, now, node.now);
+    if (!claimed.changes) return null;
     return {
       text: lookText(node, last),
       receipt: (got: Receipt) =>
@@ -300,7 +353,12 @@ export function looksRuntime(deps: LookDeps) {
             node.key,
             due,
           ),
-      release: () => db.prepare("DELETE FROM looks WHERE key = ? AND due = ?").run(node.key, due),
+      refused: () =>
+        db
+          .prepare(
+            "UPDATE looks SET ended_at = ?, retry_at = coalesce(retry_at, ?) WHERE key = ? AND due = ?",
+          )
+          .run(now, now + QUIET_MS, node.key, due),
     };
   }
 
@@ -314,6 +372,7 @@ export function looksRuntime(deps: LookDeps) {
         order: "desc",
         limit: "100",
         beforeSeq,
+        afterSeq: look.seq === null ? undefined : String(look.seq - 1),
       });
       const past = page.findIndex((event) =>
         look.seq !== null ? event.seq < look.seq : event.createdAt < look.sent_at,
@@ -335,7 +394,16 @@ export function looksRuntime(deps: LookDeps) {
     );
 
   async function settle(now: number) {
-    const looks = open();
+    const looks = db.prepare("SELECT * FROM looks WHERE ended_at IS NULL").all() as Row[];
+    if (!revisit || revisit.size) {
+      const failed = db
+        .prepare(
+          "SELECT * FROM looks WHERE result = 'unfinished' AND seq IS NOT NULL AND sent_at > ?",
+        )
+        .all(now - KEPT_MS) as Row[];
+      looks.push(...failed.filter((look) => !revisit || revisit.has(look.thread)));
+      revisit = new Set();
+    }
     if (!looks.length) return;
     const threads = new Map(
       (await deps.threads([...new Set(looks.map((look) => look.thread))])).map((thread) => [
@@ -343,56 +411,87 @@ export function looksRuntime(deps: LookDeps) {
         thread,
       ]),
     );
-    let fresh = false;
+    let fresh: boolean | undefined;
     for (const look of looks) {
-      const thread = threads.get(look.thread);
-      const gone = !thread || thread.archivedAt !== null;
-      const standing = gone || thread.status === "idle" || thread.status === "error";
-      if (look.seq === null && !gone && thread.queuedWork !== "none" && (await waitsInQueue(look)))
-        continue;
-      const turn = await trace(look);
-      const asked =
-        !!turn?.turn &&
-        !!thread?.hasPendingInteraction &&
-        (await deps.asking(look.thread)).includes(turn.turn);
-      if (turn)
+      try {
+        const thread = threads.get(look.thread);
+        const gone = !thread || thread.archivedAt !== null;
+        const standing = gone || thread.status === "idle" || thread.status === "error";
+        if (
+          look.seq === null &&
+          !gone &&
+          thread.queuedWork !== "none" &&
+          (await waitsInQueue(look))
+        )
+          continue;
+        const turn = await trace(look);
+        if (look.ended_at !== null && !turn?.retry) continue;
+        const at = turn?.endedAt ?? now;
+        const asked =
+          turn?.turn &&
+          thread?.hasPendingInteraction &&
+          (await deps.asking(look.thread)).some(
+            ({ turnId, origin, createdAt }) =>
+              turnId === turn.turn ||
+              (turnId === null &&
+                origin?.kind === "plugin" &&
+                origin.rendererId === "async-question" &&
+                createdAt >= turn.startedAt! &&
+                createdAt <= at),
+          );
+        if (look.ended_at !== null && !asked && turn?.status !== "completed") continue;
+        if (turn && (turn.turn !== look.turn || turn.seq !== look.seq))
+          db.prepare(
+            "UPDATE looks SET seq = ?, turn = ?, started_at = ? WHERE key = ? AND due = ?",
+          ).run(turn.seq, turn.turn, turn.startedAt, look.key, look.due);
+        let result: Result | null;
+        if (asked) result = "asked";
+        else if (turn?.status === "completed") {
+          if (!(fresh ??= await deps.refresh())) {
+            revisit.add(look.thread);
+            continue;
+          }
+          const node = deps.nodes().find((candidate) => candidate.key === look.key);
+          result =
+            node &&
+            node.now.trim() !== look.now.trim() &&
+            node.changedAt != null &&
+            node.changedAt >= turn.startedAt! &&
+            node.changedAt <= at
+              ? "now"
+              : "same";
+        } else if (turn?.status) result = "unfinished";
+        else if (now - look.sent_at < MINUTE) continue;
+        else if (!turn) result = null;
+        else if (standing) result = "unfinished";
+        else continue;
+        const node = deps.nodes().find((candidate) => candidate.key === look.key);
+        if (result && node && node.rhythm != null)
+          await deps.journal(
+            look.key,
+            journalLine(node, result, turn?.retry ? look.sent_at : undefined),
+            look.due,
+          );
+        const retryAt =
+          turn?.resumeTimeout && look.retry_at === null && !gone ? now + QUIET_MS : null;
         db.prepare(
-          "UPDATE looks SET seq = ?, turn = ?, started_at = ? WHERE key = ? AND due = ?",
-        ).run(turn.seq, turn.turn, turn.startedAt, look.key, look.due);
-      let end: { at: number; result: Result | "by the card" | null } | null = null;
-      if (turn?.status === "completed")
-        end = { at: turn.endedAt!, result: asked ? "asked" : "by the card" };
-      else if (turn?.status) end = { at: turn.endedAt ?? now, result: "unfinished" };
-      else if (asked) end = { at: now, result: "asked" };
-      else if (now - look.sent_at < MINUTE) continue;
-      else if (turn && standing) end = { at: now, result: "unfinished" };
-      else if (!turn) end = { at: now, result: null };
-      if (!end) continue;
-      if (end.result === "by the card" && !fresh) {
-        if (!(await deps.refresh())) continue;
-        fresh = true;
+          "UPDATE looks SET ended_at = ?, result = ?, retry_at = ? WHERE key = ? AND due = ?",
+        ).run(at, result, retryAt, look.key, look.due);
+      } catch (error) {
+        revisit.add(look.thread);
+        deps.warn(`looks: ${look.key}: ${(error as Error).message}`);
       }
-      const node = deps.nodes().find((candidate) => candidate.key === look.key);
-      const result =
-        end.result !== "by the card"
-          ? end.result
-          : node && node.now.trim() !== look.now.trim()
-            ? "now"
-            : "same";
-      db.prepare("UPDATE looks SET ended_at = ?, result = ? WHERE key = ? AND due = ?").run(
-        end.at,
-        result,
-        look.key,
-        look.due,
-      );
-      if (result && node && node.rhythm != null)
-        await deps
-          .journal(look.key, journalLine(node, result))
-          .catch((error: Error) => deps.warn(`looks: journal: ${error.message}`));
     }
   }
 
-  const holding = (now: number) => open().find((look) => now - look.sent_at < HOLD_MS)?.key ?? null;
+  const holding = (now: number) =>
+    (
+      db
+        .prepare(
+          "SELECT key FROM looks WHERE sent_at > ? OR (ended_at IS NULL AND sent_at > ?) LIMIT 1",
+        )
+        .get(now - MINUTE, now - HOLD_MS) as Pick<Row, "key"> | undefined
+    )?.key ?? null;
 
   async function waiting(now: number) {
     const late = overdue(deps.nodes(), now);
@@ -401,13 +500,10 @@ export function looksRuntime(deps: LookDeps) {
         (thread) => [thread.id, thread],
       ),
     );
-    return {
-      holding: holding(now),
-      late: late.map((entry) => ({
-        ...entry,
-        busy: busy(threads.get(entry.node.threadId!), deps.outputAt(entry.node.threadId!), now),
-      })),
-    };
+    return late.map((entry) => ({
+      ...entry,
+      busy: busy(threads.get(entry.node.threadId!), deps.outputAt(entry.node.threadId!), now),
+    }));
   }
 
   return {
@@ -416,38 +512,57 @@ export function looksRuntime(deps: LookDeps) {
         const replant = () => plant(deps.on() ? deps.nodes().filter(wakes) : [], now);
         observe(now);
         replant();
-        await settle(now);
-        if (!deps.on()) return null;
-        const { holding: held, late } = await waiting(now);
+        await settle(now).catch((error: Error) => {
+          revisit = undefined;
+          deps.warn(`looks: ${error.message}`);
+        });
+        if (!deps.on() || holding(now)) return null;
+        const late = await waiting(now);
         const free = new Set(late.flatMap((entry) => (entry.busy ? [] : entry.node.threadId!)));
-        if (held || !free.size || !(await deps.refresh()) || !deps.on()) return null;
+        if (!free.size || !(await deps.refresh()) || !deps.on()) return null;
         replant();
-        const next = overdue(deps.nodes(), now).find(({ node }) => free.has(node.threadId!));
-        if (!next) return null;
-        const look = claim(next.node, now);
-        try {
-          look.receipt(await deps.send(next.node.threadId!, look.text));
-        } catch (error) {
-          if (error instanceof Undelivered) look.release();
-          deps.warn(`looks: ${next.node.key}: ${(error as Error).message}`);
+        for (const { node, busy } of await waiting(now)) {
+          if (busy || !free.has(node.threadId!)) continue;
+          const look = await claim(node, now).catch((error: Error) => {
+            deps.warn(`looks: ${node.key}: ${error.message}`);
+            return null;
+          });
+          if (!look) continue;
+          try {
+            look.receipt(await deps.send(node.threadId!, look.text));
+          } catch (error) {
+            if (error instanceof Undelivered) look.refused();
+            deps.warn(`looks: ${node.key}: ${(error as Error).message}`);
+          }
+          return node.key;
         }
-        return next.node.key;
+        return null;
       }),
 
     join: (threadId: string, now: number) =>
       alone(async () => {
         const due = () => overdue(deps.nodes(), now).find(({ node }) => node.threadId === threadId);
         if (!deps.on() || holding(now) || !due() || !(await deps.refresh())) return null;
+        const [thread] = await deps.threads([threadId]);
+        if (!thread || thread.archivedAt !== null || thread.hasPendingInteraction) return null;
         const fresh = deps.on() ? due() : undefined;
         return fresh ? claim(fresh.node, now) : null;
       }),
 
     apart: alone,
 
-    ran: (threadId: string, turn: string, at: number) =>
-      db
-        .prepare("INSERT OR IGNORE INTO runs (thread, turn, at) VALUES (?, ?, ?)")
-        .run(threadId, turn, at),
+    revisit: (threadId: string) => {
+      revisit?.add(threadId);
+    },
+
+    ran: (threadId: string, turn: string, at: number) => {
+      revisit?.add(threadId);
+      db.prepare("INSERT OR IGNORE INTO runs (thread, turn, at) VALUES (?, ?, ?)").run(
+        threadId,
+        turn,
+        at,
+      );
+    },
 
     view(nodes: readonly LookNode[], now: number) {
       const planted = grid();
@@ -480,7 +595,7 @@ export function looksRuntime(deps: LookDeps) {
         runs: (
           db
             .prepare(
-              "SELECT thread, at FROM runs WHERE at > ? AND turn NOT IN (SELECT turn FROM looks WHERE turn IS NOT NULL) ORDER BY at",
+              "SELECT thread, at FROM runs WHERE at > ? AND NOT EXISTS (SELECT 1 FROM looks WHERE looks.thread = runs.thread AND looks.turn = runs.turn) ORDER BY at",
             )
             .all(now - KEPT_MS) as { thread: string; at: number }[]
         ).flatMap((run) =>
@@ -499,9 +614,13 @@ export function looksRuntime(deps: LookDeps) {
         const nodes = deps.nodes().filter((node) => node.kind === "responsibility");
         const planted = grid();
         const sent = lastSent();
-        const { holding: held, late } = deps.on()
-          ? await waiting(now)
-          : { holding: null, late: [] };
+        const held = deps.on() ? holding(now) : null;
+        const late = deps.on() ? await waiting(now) : [];
+        const cooling = new Set(
+          (
+            db.prepare("SELECT key FROM looks WHERE retry_at > ?").all(now) as Pick<Row, "key">[]
+          ).map((row) => row.key),
+        );
         const next = held ? null : (late.find((entry) => !entry.busy)?.node.key ?? null);
         return {
           on: deps.on(),
@@ -518,7 +637,9 @@ export function looksRuntime(deps: LookDeps) {
                 : on && on.period === period
                   ? dueOf(node.key, period, on.since, sent.get(node.key) ?? null)
                   : gridAfter(node.key, period, now);
-            const blocked = late.find((entry) => entry.node.key === node.key)?.busy ?? null;
+            const blocked = cooling.has(node.key)
+              ? "пауза перед повтором"
+              : late.find((entry) => entry.node.key === node.key)?.busy;
             return {
               key: node.key,
               title: node.title,

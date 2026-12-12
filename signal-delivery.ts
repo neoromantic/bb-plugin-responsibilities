@@ -141,7 +141,13 @@ export function signalDelivery(
           .join("\n");
         return `Сигнал ${numbers(ids)}\n\n${block}`;
       });
-      const look = "review" in claim ? null : await join(thread);
+      const look =
+        "review" in claim
+          ? null
+          : await join(thread).catch((error: Error) => {
+              bb.log.warn(`looks: join: ${error.message}`);
+              return null;
+            });
       const text =
         "review" in claim
           ? claim.review
@@ -156,7 +162,11 @@ export function signalDelivery(
             ].join("\n\n");
       phase = "send";
       const result = await deliver(thread, senderThreadId, text);
-      look?.receipt(result);
+      try {
+        look?.receipt(result);
+      } catch (error) {
+        bb.log.warn(`looks: receipt: ${(error as Error).message}`);
+      }
       return { ...result, senderThreadId, originPluginId: bb.pluginId };
     } catch (error) {
       if (phase === "redeem" || phase === "send") {

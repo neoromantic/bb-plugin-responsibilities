@@ -254,6 +254,7 @@ export default function plugin(bb: BbPluginApi) {
   };
   for (const event of ["thread.active", "thread.failed"] as const)
     bb.events.on(event, ({ thread }) => {
+      if (event === "thread.failed") looks.revisit(thread.id);
       if (backInRecent(thread.id)) changed([thread.id]);
     });
 
@@ -617,9 +618,9 @@ export default function plugin(bb: BbPluginApi) {
     events: (args) => bb.sdk.threads.events.list(args),
     queued: (threadId) => bb.sdk.threads.queuedMessages.list({ threadId }),
     asking: async (threadId) =>
-      (await bb.sdk.threads.interactions.list({ threadId }))
-        .filter((interaction) => interaction.status === "pending")
-        .map((interaction) => interaction.turnId),
+      (await bb.sdk.threads.interactions.list({ threadId })).filter(
+        (interaction) => interaction.status === "pending",
+      ),
     outputAt: (threadId) =>
       (
         db.prepare("SELECT result_at FROM attention WHERE thread_id = ?").get(threadId) as
@@ -627,11 +628,12 @@ export default function plugin(bb: BbPluginApi) {
       )?.result_at ?? null,
     sender: () => savedSignalSender(db),
     send: (threadId, text) => delivery.send(threadId, text),
-    journal: async (key, line) => {
-      await mgr(["journal", "look", key], line);
+    journal: async (key, line, due) => {
+      await mgr(["journal", "look", key, String(due)], line);
     },
     warn: (message) => bb.log.warn(message),
   });
+  bb.events.on("interaction.pending", ({ thread }) => looks.revisit(thread.id));
   const ran = async (threadId: string) => {
     if (!ready() || !board?.nodes.some((node) => node.threadId === threadId)) return;
     const [last] = await bb.sdk.threads.events.list({
