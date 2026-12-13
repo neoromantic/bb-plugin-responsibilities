@@ -128,6 +128,12 @@ Bun 1.4.5 and Node 24, as in the README. The landmines lint rules need Node 22.1
 - `bun run build`: `bb plugin build` from the pinned `bb-app`, writes `dist/` (gitignored).
 - `bun fmt`: formats the repo.
 
+After committing a change to shared statuses, actions or other TypeScript lists, if
+`tools/coherence/node_modules/.bin/coherence` is installed, review the branch once before push:
+`bun run --cwd tools/coherence review "$(git merge-base origin/main HEAD)" | jq -e '.base.born'`.
+Check how both sites handle the same input before acting on a match. This is optional advice.
+Skip it when disabled. See [setup and examples](README.md#optional-coherence-review).
+
 ### Gotchas
 
 - `esbuild`, `tailwindcss`, `@tailwindcss/node` and `@tailwindcss/oxide` are not imported, but

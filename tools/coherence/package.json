@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "review": "cd ../.. && DO_NOT_TRACK=1 ./tools/coherence/node_modules/.bin/coherence query mirrors --no-history --json --base"
+  },
+  "devDependencies": {
+    "@posthog/coherence": "1.18.0"
+  }
+}
