@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { icons, Sheet } from "./need-controls";
 import { delivered, instruction, reference, type NeedItem } from "./need-queue";
 import { secretInput, type Address } from "./needs";
-import type { VoiceState } from "./need-voice";
+import { phases, type VoiceState } from "./need-voice";
 import { message, type Actions } from "./screen";
 
 export function VoiceIntro({
@@ -62,15 +62,6 @@ export function VoiceIntro({
     </Sheet>
   );
 }
-
-const phases = {
-  opening: "Включаю микрофон",
-  speak: "Читаю",
-  listen: "Слушаю",
-  recognize: "Распознаю",
-  confirm: "Жду фразу",
-  send: "Отправляю",
-};
 
 type Props = {
   item: NeedItem;

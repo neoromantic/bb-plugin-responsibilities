@@ -20,8 +20,17 @@ function words(code: number) {
   return tens[Math.floor(code / 10)] + " " + ones[code % 10];
 }
 
+export const phases = {
+  opening: "Включаю микрофон",
+  speak: "Читаю",
+  listen: "Слушаю",
+  recognize: "Распознаю",
+  confirm: "Жду фразу",
+  send: "Отправляю",
+};
+
 export type VoiceState = {
-  phase: "opening" | "speak" | "listen" | "recognize" | "confirm" | "send";
+  phase: keyof typeof phases;
   hint: string;
   recipient?: string;
   code?: number;
