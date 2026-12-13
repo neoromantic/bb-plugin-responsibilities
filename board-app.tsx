@@ -74,7 +74,7 @@ function useQueue(board: ReturnType<typeof ready>, now: number) {
       board?.reviews ?? null,
       threads,
       forms.data ?? [],
-      feed.data ?? { cards: [], marks: [], issue: null },
+      feed.data ?? { cards: [], marks: [], receipts: [], issue: null },
       now,
     );
     queue.loading =
@@ -109,6 +109,10 @@ function useActions() {
       go,
       moveNeed: (input) => rpc.call("moveNeed", input),
       answerNeed: (input) => rpc.call("answerNeed", input),
+      needAddress: (input) => rpc.call("needAddress", input),
+      voiceReady: () => rpc.call("voiceReady", {}),
+      voiceRead: (text) => rpc.call("voiceRead", { text }),
+      voiceHear: (pcm) => rpc.call("voiceHear", { pcm }),
       answerPrompt: (input) => rpc.call("answerPrompt", input),
       needFile: (input) => rpc.call("needFile", input),
       openThread: (threadId) => navigate.toThread(threadId),

@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { needContract, type Submission } from "./needs";
+import { needContract, type Instruction, type Submission } from "./needs";
+import { startOfDay } from "./nodes";
 import { NEED_TABLES, needsStore } from "./need-store";
 
 const account = { threadId: "thr_studio", projectId: "proj_home" };
@@ -30,10 +31,15 @@ function example() {
     id: account.threadId,
     projectId: account.projectId,
     title: "Мастерская",
-    visibility: "visible",
+    visibility: "visible" as const,
+    titleFallback: "Мастерская",
     archivedAt: null as number | null,
     deletedAt: null,
     hasPendingInteraction: false,
+    status: "idle",
+    runtime: { displayStatus: "idle" },
+    queuedWork: "none",
+    latestAttentionAt: Date.now() - 3_600_000,
   };
   const delivered: { threadId: string; input: { text: string }[]; mode: string }[] = [];
   const reads: object[] = [];
@@ -55,7 +61,7 @@ function example() {
           return {
             ok: true,
             delivery: remote.delivery,
-            queuedMessage: { id: "msg_queue" },
+            queuedMessage: { id: "msg_" + delivered.length },
             messageSequence: 17,
           };
         },
@@ -83,12 +89,41 @@ function example() {
     rpc: { experimental_invalidate() {} },
     log: { warn() {} },
   } as unknown as BbPluginApi;
+  const book = {
+    root: "thr_life",
+    owners: [
+      { ...actor, id: "thr_life", title: "Жизнь целиком" },
+      { ...actor, id: "thr_old", archivedAt: 1 },
+    ],
+    reviews: {
+      today: { done: true, focusCandidates: [], toAssess: [] },
+      due: [{ id: "week" as const, about: "Обзор недели" }],
+      rhythms: [{ id: "week", about: "Обзор недели", next: "2026-11-02", last: null }],
+    },
+  };
   const load = () =>
-    needsStore(bb, db as unknown as ReturnType<BbPluginApi["storage"]["database"]>, () => true);
+    needsStore(
+      bb,
+      db as unknown as ReturnType<BbPluginApi["storage"]["database"]>,
+      () => true,
+      async () => book,
+    );
   const store = load();
   const put = (version = 1, post = report, ctx = account) =>
     store.cli(["put", "layout", String(version), JSON.stringify(post)], ctx);
-  return { actor, db, store, put, remote, delivered, answered, reads, load, ...store.handlers };
+  return {
+    actor,
+    book,
+    db,
+    store,
+    put,
+    remote,
+    delivered,
+    answered,
+    reads,
+    load,
+    ...store.handlers,
+  };
 }
 
 test("a thread owns its revisions; repeating a delivery preserves read state and the original file, stale edits lose", async () => {
@@ -143,11 +178,11 @@ test("only a client can submit a supported selection; concurrent devices deliver
   expect(text).toContain('"id":"phone","label":"Исправить на телефоне"');
   expect(text).toContain('"id":"wide","label":"Проверить на ноутбуке"');
   expect(text).not.toContain("Ширина 320");
-  store.settled("msg_queue", "sent");
+  store.settled("another", "sent");
   await expect(answerNeed({ ...target, choice: { action: "decline" } }, client)).rejects.toThrow(
     "уже",
   );
-  expect((await answerNeed(decision, client)).status).toBe("sent");
+  expect((await answerNeed(decision, client)).status).toBe("queued");
   expect(delivered).toHaveLength(1);
   const fix = {
     ...target,
@@ -158,10 +193,25 @@ test("only a client can submit a supported selection; concurrent devices deliver
   expect(delivered[1]!.input[0]!.text).toContain("исправление");
   expect(delivered[1]!.input[0]!.text).not.toContain("Проверить на ноутбуке");
   await expect(answerNeed(decision, client)).rejects.toThrow("уже");
-  store.settled("msg_queue", "sent");
+  store.settled("msg_1", "sent");
+  store.settled("msg_1", "sent");
+  store.settled("msg_1", "cancelled");
+  expect(needs().cards[0]!.answer).toMatchObject({
+    text: fix.choice.text,
+    revision: 1,
+    status: "queued",
+  });
   await put(2, { ...report, changed: "Готово", choices: undefined });
+  store.settled("msg_2", "sent");
   expect(needs().cards[0]).toMatchObject({ answer: null, previous: { status: "sent" } });
   await expect(answerNeed(decision, client)).rejects.toThrow("изменилась");
+  await answerNeed({ ...target, version: 2, choice: { action: "reply", text: "Спасибо" } }, client);
+  await store.cli(["withdraw", "layout", "2"], account);
+  store.settled("msg_3", "sent");
+  expect(needs().cards).toHaveLength(0);
+  await put(3, { ...report, changed: "Истёк срок", expiresAt: Date.now() - 1 });
+  await expect(answerNeed({ ...decision, version: 3 }, client)).rejects.toThrow("истёк");
+  expect(delivered).toHaveLength(3);
 });
 
 test("a lost acknowledgement survives a reload; neither a retry nor a queued cancellation sends a second message", async () => {
@@ -170,12 +220,32 @@ test("a lost acknowledgement survives a reload; neither a retry nor a queued can
     remote.delivery = state;
     await put();
     await answerNeed(decision, client);
-    if (state === "queued") store.settled("msg_queue", "cancelled");
+    if (state === "queued") {
+      store.settled("msg_1", "cancelled");
+      store.settled("msg_1", "sent");
+    }
     const saved = load();
     const attempt = await saved.handlers.answerNeed(decision, client);
     expect(attempt.status).toBe(state === "queued" ? "cancelled" : "uncertain");
     expect(attempt.text).toContain("Проверить на ноутбуке");
     expect(delivered).toHaveLength(1);
+    const request = { ...target, choice: note };
+    await saved.handlers.answerNeed(request, client);
+    const again = { ...target, choice: { ...note, revision: 1 } };
+    if (state === "lost") {
+      expect((await load().handlers.answerNeed(again, client)).status).toBe("uncertain");
+      const choice = { ...again.choice, text: "Уточни размеры." };
+      await expect(saved.handlers.answerNeed({ ...target, choice }, client)).rejects.toThrow("уже");
+      expect(delivered).toHaveLength(2);
+      remote.delivery = "sent";
+      await saved.handlers.answerNeed({ ...target, choice: { ...choice, checked: true } }, client);
+    } else {
+      saved.settled("msg_2", "cancelled");
+      await saved.handlers.answerNeed(again, client);
+      saved.settled("msg_2", "sent");
+      expect(saved.handlers.needs().receipts[0]?.status).toBe("queued");
+    }
+    expect(delivered).toHaveLength(3);
   }
 });
 
@@ -227,6 +297,130 @@ test("pending native confirmations and archived owners stay in BB, no permission
   actor.archivedAt = 1;
   await expect(answerNeed(decision, client)).rejects.toThrow("архиве");
   expect(delivered).toHaveLength(0);
+});
+
+const note: Instruction = {
+  action: "instruct",
+  recipient: account.threadId,
+  redirected: false,
+  revision: 0,
+  text: "Проверь на планшете.",
+};
+
+test("an instruction is separate from the decision, seen and snooze, even on a bookmark and before the first receipt settles", async () => {
+  const bookmark: Submission = {
+    kind: "bookmark",
+    title: "Личная ссылка",
+    summary: "Сохранить",
+    links: [{ url: "https://example.org/", label: "Открыть" }],
+  };
+  for (const post of [
+    bookmark,
+    report,
+    { ...report, kind: "notice" as const, choices: undefined },
+  ]) {
+    const { put, delivered, needAddress, answerNeed, needs, moveNeed, store } = example();
+    await put(1, post);
+    moveNeed({ ...target, move: post.kind === "bookmark" ? "read" : Date.now() + 120000 });
+    const marks = needs().marks;
+    const request = { ...target, choice: note };
+    expect(() => needAddress(target, { experimental_caller: { kind: "plugin" } })).toThrow();
+    expect((await needAddress(target, client)).direct?.id).toBe(account.threadId);
+    await expect(
+      answerNeed({ ...target, choice: { ...note, recipient: "thr_wrong" } }, client),
+    ).rejects.toThrow("Адресат");
+    await Promise.all([answerNeed(request, client), answerNeed(request, client)]);
+    await answerNeed({ ...target, choice: { ...note, revision: 1 } }, client);
+    expect(delivered).toHaveLength(1);
+    const text = delivered[0]!.input[0]!.text;
+    expect(text).toContain(note.text);
+    expect(text).not.toContain(post.title);
+    expect(text).not.toMatch(/https:|select|undo|Проверить на ноутбуке|отклоняю/i);
+    const fix = { ...target, choice: { ...note, revision: 1, text: "Только размеры" } };
+    await answerNeed(fix, client);
+    store.settled("msg_1", "sent");
+    expect(needs().receipts).toMatchObject([{ id: target.id, revision: 1, status: "queued" }]);
+    expect(needs().marks).toEqual(marks);
+    expect(needs().cards[0]!.answer).toBeNull();
+    await put(2, { ...post, changed: "Новая версия" });
+    store.settled("msg_2", "sent");
+    await expect(answerNeed(fix, client)).rejects.toThrow("изменилась");
+    expect(delivered).toHaveLength(2);
+    expect(needs().cards[0]!.answer).toBeNull();
+  }
+});
+
+test("a closed owner requires an explicit live node and reveals none of the old card to it", async () => {
+  const { actor, book, put, delivered, needAddress, answerNeed } = example();
+  await put();
+  actor.archivedAt = 1;
+  const address = await needAddress(target, client);
+  expect(address.direct).toBeNull();
+  expect(address.owners.map((t) => t.id)).toEqual(["thr_life"]);
+  const change = { ...note, redirected: true, recipient: "thr_life" };
+  for (const choice of [
+    note,
+    { ...change, recipient: "thr_old" },
+    { ...change, redirected: false },
+  ])
+    await expect(answerNeed({ ...target, choice }, client)).rejects.toThrow("Адресат");
+  book.owners[0]!.archivedAt = 2;
+  await expect(answerNeed({ ...target, choice: change }, client)).rejects.toThrow("Адресат");
+  book.owners[0]!.archivedAt = null;
+  await answerNeed({ ...target, choice: change }, client);
+  expect(delivered).toHaveLength(1);
+  expect(delivered[0]!.threadId).toBe("thr_life");
+  const text = delivered[0]!.input[0]!.text;
+  expect(text).toContain(note.text);
+  expect(text).not.toMatch(/Макет|thr_studio|layout|Проверить на ноутбуке/);
+});
+
+test("a separate message to a live BB question or approval never calls the form or includes its contents", async () => {
+  const { actor, remote, delivered, answered, needAddress, answerNeed } = example();
+  actor.hasPendingInteraction = true;
+  for (const [i, payload] of [
+    { kind: "user_question", questions: [{ prompt: "private question" }] },
+    { kind: "approval", command: "private command" },
+    { kind: "plugin", data: { value: "private secret" } },
+  ].entries()) {
+    const id = "int_" + i;
+    const form = { id, threadId: actor.id, createdAt: 123, status: "pending", payload };
+    remote.interactions = [form];
+    const ref = { id: "bb:" + id, version: 123, source: actor.id };
+    const request = { id: ref.id, version: ref.version, choice: { ...note, source: actor.id } };
+    expect((await needAddress(ref, client)).direct?.waiting).toBe(true);
+    await expect(
+      answerNeed({ ...request, choice: { ...request.choice, text: "123 456" } }, client),
+    ).rejects.toThrow("Секреты");
+    form.status = "resolved";
+    await expect(answerNeed(request, client)).rejects.toThrow("закрыт");
+    form.status = "pending";
+    const receipt = await answerNeed(request, client);
+    expect(receipt.status).toBe("queued");
+    expect(delivered[i]).toMatchObject({ threadId: actor.id, mode: "queue-if-active" });
+    expect(delivered[i]!.input[0]!.text).not.toContain("private");
+    expect(form.status).toBe("pending");
+  }
+  expect(answered).toHaveLength(0);
+});
+
+test("daily and due reviews address the root of values without starting a guide; a resumed pause cannot receive stale instructions", async () => {
+  const { actor, book, answerNeed, needAddress, delivered, needs } = example();
+  const rev = { id: "review:week", version: Date.parse("2026-11-02") };
+  const choice = { ...note, recipient: "thr_life" };
+  for (const ref of [rev, { id: "review:day", version: startOfDay(Date.now()) }]) {
+    expect((await needAddress(ref, client)).direct?.title).toBe("Жизнь целиком");
+    await answerNeed({ ...ref, choice }, client);
+  }
+  book.reviews.due = [];
+  await expect(needAddress(rev, client)).rejects.toThrow("изменился");
+  expect(needs().marks).toHaveLength(0);
+  expect(delivered.map((d) => d.threadId)).toEqual(["thr_life", "thr_life"]);
+  const pause = { id: "stalled:" + actor.id, version: actor.latestAttentionAt };
+  actor.status = "error";
+  expect((await needAddress(pause, client)).direct?.id).toBe(actor.id);
+  actor.status = "idle";
+  await expect(answerNeed({ ...pause, choice: note }, client)).rejects.toThrow("изменилось");
 });
 
 test("submission rejects path traversal, over-sized files and attempts to write for someone else before publishing", async () => {

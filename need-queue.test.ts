@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DAY } from "./board";
-import { needQueue } from "./need-queue";
+import { instruction, needQueue } from "./need-queue";
 import type { Card, Feed, Prompt } from "./needs";
 
 const now = Date.parse("2026-09-17T07:00:00Z");
@@ -54,6 +54,7 @@ test("a live form and a blocked decision stay above the daily review, optional r
     at: now,
   }));
   const feed: Feed = {
+    receipts: [],
     cards: [
       ...backlog,
       card,
@@ -99,6 +100,7 @@ test("a live form and a blocked decision stay above the daily review, optional r
 test("private batches put an available choice and an applied result before reports, incomplete checks and bookmarks without asking for attention", () => {
   const saved = { ...card, private: true, backlog: true };
   const feed: Feed = {
+    receipts: [],
     cards: [
       {
         ...saved,
@@ -164,6 +166,9 @@ test("private batches put an available choice and an applied result before repor
 
 test("snooze and read apply to just one version; an archived owner keeps a snapshot, never an action or a stale inferred ask", () => {
   const feed: Feed = {
+    receipts: [
+      { id: card.id, version: 1, recipient: thread.id, revision: 0, status: "sent", at: now },
+    ],
     cards: [
       card,
       { ...card, id: "auto", automatic: true, kind: "question" },
@@ -178,6 +183,10 @@ test("snooze and read apply to just one version; an archived owner keeps a snaps
   const live = needQueue(null, [thread], [], feed, now);
   expect(live.open).toHaveLength(0);
   expect(live.later.map((i) => i.id)).toEqual([card.id]);
+  const message = instruction(live.later[0]!, thread.id, "Проверь график.");
+  expect(message.choice).toMatchObject({ action: "instruct", revision: 1 });
+  expect(JSON.parse(JSON.stringify(message))).toStrictEqual(message);
+  expect(Object.keys(message.choice)).not.toContain("source");
   expect(live.done.map((i) => i.id)).toEqual(["auto"]);
   expect(needQueue(null, [thread], [], feed, now + 1000).open[0]?.id).toBe(card.id);
   const updated = needQueue(
@@ -189,6 +198,7 @@ test("snooze and read apply to just one version; an archived owner keeps a snaps
   );
   expect(updated.open.map((i) => i.id)).toEqual(["auto", card.id]);
   expect(updated.open.map((i) => i.title)).toEqual([card.summary, card.title]);
+  expect(updated.open[1]?.receipt).toBeUndefined();
   const archived = needQueue(null, [{ ...thread, isArchived: true }], [], feed, now + 1001);
   expect(archived.done).toHaveLength(0);
   expect(archived.open).toHaveLength(1);
@@ -209,7 +219,7 @@ test("show a persistent failed turn or queue and a disconnected host while a rec
       { ...failed, id: "old", latestAttentionAt: now - 8 * DAY },
     ],
     [],
-    { cards: [], marks: [], issue: null },
+    { cards: [], marks: [], receipts: [], issue: null },
     now,
   );
   expect(list.open.map((i) => i.id).sort()).toEqual([

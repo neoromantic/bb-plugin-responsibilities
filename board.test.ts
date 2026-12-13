@@ -389,7 +389,7 @@ test("«Нужен ты» counts live questions and the day’s review, never th
     queuedWork: "none",
     latestAttentionAt: NOW,
   } as const;
-  const feed = { cards: [], marks: [], issue: null };
+  const feed = { cards: [], marks: [], receipts: [], issue: null };
   expect(needQueue(board.reviews, [active], [], feed, NOW).count).toBe(2);
   expect(
     needQueue(
