@@ -273,14 +273,26 @@ See [demo provenance](assets/README.md). MIT licensed; see THIRD_PARTY_NOTICES f
 
 [PostHog Coherence](https://github.com/PostHog/coherence) spots new copies of lists and rules across files. For example, two views can list the same thread states but disagree on which state wins when a failed thread still has background work. Use the reported locations to compare the decisions for the same input.
 
-On macOS (Apple silicon) or Linux with Node 24 and `jq`, run the first command once per checkout to opt in. Run the second from the repo root after committing and before pushing a branch.
+On macOS (Apple silicon) or Linux with Node 24 and `jq`, opt in once per clone from the root of a trusted checkout. The main checkout and all its linked worktrees share the pinned CLI, even after you remove the worktree used for setup. A separate clone needs its own installation.
 
 ```sh
-bun install --cwd tools/coherence --frozen-lockfile --omit=optional --ignore-scripts
-bun run --cwd tools/coherence review "$(git merge-base origin/main HEAD)" | jq -e '.base.born'
+common=$(git rev-parse --path-format=absolute --git-common-dir) &&
+  tool="$common/coherence/1.18.0" &&
+  mkdir -p "$common/coherence" &&
+  mkdir "$tool" &&
+  cp tools/coherence/package.json tools/coherence/bun.lock "$tool/" &&
+  bun install --cwd "$tool" --frozen-lockfile --omit=optional --ignore-scripts
 ```
 
-The review compares committed snapshots. It skips staged and unstaged edits. To replay two changes to the same view, run these commands with the repository history available.
+After committing and before pushing, run the review from the root of the worktree you are reviewing. Replace `origin/main` with the target branch if needed.
+
+```sh
+set -o pipefail
+base=$(git merge-base origin/main HEAD) &&
+  bun run --cwd tools/coherence review "$base" | jq -e '.base.born'
+```
+
+The review compares committed snapshots. It skips staged and unstaged edits. A successful `[]` means no new matches. An unavailable CLI fails without installing anything. To replay two changes to the same view, run these commands with the repository history available.
 
 ```sh
 bun run --cwd tools/coherence review '5b3e42f^' --rev 5b3e42f | jq -e '.base.born'
@@ -289,4 +301,4 @@ bun run --cwd tools/coherence review 'dc73ee4^' --rev dc73ee4 | jq -e '.base.bor
 
 The first report pairs `working, waiting, failed` in `app.tsx` and `duty-list.tsx`. The second returns `[]` because the menu change added no new matches.
 
-The local review sets `DO_NOT_TRACK=1` to disable telemetry and `COHERENCE_NO_UPDATE_CHECK=1` to disable automatic version checks. These settings apply only to this command. It writes to the ignored `.coherence/` directory. No hooks, CI jobs or plugin settings use it. To opt out, remove `tools/coherence/node_modules/`.
+The local review sets `DO_NOT_TRACK=1` to disable telemetry and `COHERENCE_NO_UPDATE_CHECK=1` to disable automatic version checks. These settings apply only to this command. Each worktree keeps its own ignored `.coherence/` cache. No hooks, CI jobs or plugin settings use it. To opt out for the whole clone, remove only the `coherence/1.18.0` directory under `git rev-parse --path-format=absolute --git-common-dir`.

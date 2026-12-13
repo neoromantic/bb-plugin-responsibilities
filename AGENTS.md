@@ -143,11 +143,11 @@ Bun 1.4.5 and Node 24, as in the README. The landmines lint rules need Node 22.1
 - `bun run build`: `bb plugin build` from the pinned `bb-app`, writes `dist/` (gitignored).
 - `bun fmt`: formats the repo.
 
-After committing a change to shared statuses, actions or other TypeScript lists, if
-`tools/coherence/node_modules/.bin/coherence` is installed, review the branch once before push:
-`bun run --cwd tools/coherence review "$(git merge-base origin/main HEAD)" | jq -e '.base.born'`.
-Check how both sites handle the same input before acting on a match. This is optional advice.
-Skip it when disabled. See [setup and examples](README.md#optional-coherence-review).
+After committing changes to shared statuses, actions or other TypeScript lists or rules, run
+the optional [Coherence review](README.md#optional-coherence-review) once before pushing.
+Use the merge base with the target branch. For each `.base.born` match, compare how both
+sites handle the same input. If the clone has no installation or the command fails, report
+the review as skipped or unavailable. Only a successful `[]` means no new matches.
 
 ### Gotchas
 
