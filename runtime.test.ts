@@ -35,6 +35,7 @@ const off: Switches = {
   collector: false,
   looks: false,
   jevCli: "",
+  decisionSource: "",
   managersFile: "",
 };
 

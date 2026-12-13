@@ -13,7 +13,8 @@ import { questions } from "./board";
 import { contract, type NodesView } from "./contract";
 import type { Threads } from "./duties";
 import { ThreadSubscriptions } from "./monitoring";
-import { needCount, UI, type Request, type Ui } from "./nodes";
+import { needQueue } from "./need-queue";
+import { UI, type Ui } from "./nodes";
 import { NeedGlyph, NeedTab, Page, Sidebar, type Actions, type Chat } from "./screen";
 import { SCREEN_CSS } from "./screen-css";
 import { useAttention } from "./use-attention";
@@ -51,15 +52,39 @@ function useNow() {
   return now;
 }
 
-function useRequests() {
-  const { threads } = useSidebarThreads();
-  return useMemo<Request[]>(
+function useQueue(board: ReturnType<typeof ready>, now: number) {
+  const { threads, status } = useSidebarThreads();
+  const ids = useMemo(
     () =>
       threads
-        .filter((thread) => thread.hasPendingInteraction)
-        .map((thread) => ({ threadId: thread.id, title: thread.displayTitle })),
+        .filter((t) => t.hasPendingInteraction && !t.isHidden && !t.isArchived)
+        .map((t) => t.id)
+        .sort(),
     [threads],
   );
+  const feed = useRpcQuery({ contract, method: "needs", input: {}, enabled: !!board });
+  const forms = useRpcQuery({
+    contract,
+    method: "needPrompts",
+    input: { ids },
+    enabled: !!board && ids.length > 0,
+  });
+  return useMemo(() => {
+    const queue = needQueue(
+      board?.reviews ?? null,
+      threads,
+      forms.data ?? [],
+      feed.data ?? { cards: [], marks: [], issue: null },
+      now,
+    );
+    queue.loading =
+      status === "loading" ||
+      (!feed.data && !feed.error) ||
+      (ids.length > 0 && !forms.data && !forms.error);
+    if (status === "error" || feed.error || forms.error)
+      queue.issue = "Не удалось загрузить часть очереди. Проверь подключение к BB.";
+    return queue;
+  }, [board, now, threads, status, ids, forms.data, forms.error, feed.data, feed.error]);
 }
 
 function useThreads() {
@@ -82,6 +107,10 @@ function useActions() {
       navigate.toPluginPanel(PANEL, { subPath: path, replace });
     return {
       go,
+      moveNeed: (input) => rpc.call("moveNeed", input),
+      answerNeed: (input) => rpc.call("answerNeed", input),
+      answerPrompt: (input) => rpc.call("answerPrompt", input),
+      needFile: (input) => rpc.call("needFile", input),
       openThread: (threadId) => navigate.toThread(threadId),
       subscriptionHistory: (thread, name) => rpc.call("subscriptionHistory", { thread, name }),
       openUrl: (url) => navigate.openUrl(url),
@@ -140,15 +169,15 @@ const ready = (view: NodesView | undefined) => (view?.state === "ready" ? view.b
 function NodesPage({ subPath }: PluginNavPanelProps) {
   const view = useView();
   const actions = useActions();
-  const requests = useRequests();
   const threads = useThreads();
   const now = useNow();
   const state = ui.use();
   const board = ready(view.data);
+  const queue = useQueue(board, now);
   return board ? (
     <Page
       board={board}
-      requests={requests}
+      queue={queue}
       threads={threads}
       now={now}
       subPath={subPath}
@@ -165,14 +194,14 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
 function NodesSidebar({ subPath }: PluginNavPanelProps) {
   const board = ready(useView().data);
   const actions = useActions();
-  const requests = useRequests();
   const threads = useThreads();
   const now = useNow();
   const state = ui.use();
+  const queue = useQueue(board, now);
   return board ? (
     <Sidebar
       board={board}
-      requests={requests}
+      queue={queue}
       threads={threads}
       now={now}
       ui={state}
@@ -186,10 +215,10 @@ function NodesSidebar({ subPath }: PluginNavPanelProps) {
 function NeedThreadTab(_: ExperimentalThreadTabProps) {
   const view = useView();
   const actions = useActions();
-  const requests = useRequests();
   const board = ready(view.data);
+  const queue = useQueue(board, useNow());
   return board ? (
-    <NeedTab board={board} requests={requests} actions={actions} />
+    <NeedTab queue={queue} actions={actions} />
   ) : (
     <Waiting view={view.data} error={view.error} />
   );
@@ -217,8 +246,8 @@ function SubscriptionsTab({ threadId }: ExperimentalThreadTabProps) {
 
 function useNeed() {
   const board = ready(useView().data);
-  const requests = useRequests();
-  return board ? needCount(board, requests) : 0;
+  const queue = useQueue(board, useNow());
+  return board ? queue.count : 0;
 }
 
 function NeedCount() {

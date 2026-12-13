@@ -3,7 +3,6 @@ import type { z } from "zod";
 import {
   counted,
   days,
-  questions,
   type Board,
   type Level,
   type Node,
@@ -19,11 +18,9 @@ import {
   journalToday,
   localDay,
   LEVELS,
-  needCount,
   rhythmLine,
   nodesWord,
   valueRows,
-  type Request,
   type JournalLine,
   type Ui,
   type ValueRow,
@@ -34,12 +31,20 @@ import { DutyList, DutyTimes } from "./duty-list";
 import { Monitoring, ThreadSubscriptions } from "./monitoring";
 import { RhythmsPage } from "./rhythms";
 import { SCREEN_CSS } from "./screen-css";
-import { FocusSection, LifeCard, LifePage, ReviewCard, ValueCard, ValuePage } from "./values";
+import { FocusSection, LifeCard, LifePage, ValueCard, ValuePage } from "./values";
+
+import { NeedPage } from "./need-page";
+import type { Queue } from "./need-queue";
+import type { Attempt, FormAnswer, Move, ResponseInput, Snapshot } from "./needs";
 
 export type Actions = {
+  moveNeed(input: Move): Promise<unknown>;
+  answerNeed(input: ResponseInput): Promise<Attempt>;
+  answerPrompt(input: FormAnswer): Promise<unknown>;
+  needFile(input: { id: string; version: number; index: number }): Promise<Snapshot>;
   go(path: string, replace?: boolean): void;
   openThread(threadId: string): void;
-  openUrl(url: string): void;
+  openUrl(url: string): boolean;
   subscriptionHistory(thread: string, name: string): Promise<SubscriptionRevision[]>;
   createRoot(title: string): Promise<unknown>;
   undo(id: string, words: string): Promise<unknown>;
@@ -354,7 +359,7 @@ export function Chip({ ix, k, actions }: { ix: Index; k: string; actions: Action
 
 export type SideProps = {
   board: Board;
-  requests: readonly Request[];
+  queue: Queue;
   threads: Threads;
   now: number;
   ui: Ui;
@@ -400,11 +405,11 @@ export function Twist({
   );
 }
 
-export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, actions }: SideProps) {
+export function Sidebar({ board, queue, threads, now, ui, setUi, subPath, actions }: SideProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const selected = routeKey(at);
-  const need = needCount(board, requests);
+  const need = queue.count;
   const today = journalToday(ix);
   const values = ui.lens === "values";
   const lens =
@@ -557,6 +562,11 @@ export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, act
       >
         {I.user}
         <span>Нужен ты</span>
+        {queue.open.length > need && (
+          <span className="extra" title="Другие карточки">
+            +{queue.open.length - need}
+          </span>
+        )}
         {need > 0 && <span className="cnt">{need}</span>}
       </button>
       <button
@@ -622,7 +632,7 @@ export function Sidebar({ board, requests, threads, now, ui, setUi, subPath, act
 
 export type PageProps = {
   board: Board;
-  requests: readonly Request[];
+  queue: Queue;
   threads: Threads;
   now: number;
   subPath: string;
@@ -667,17 +677,7 @@ export function Head({
 }
 
 /** The centre and, beside it, the card of what it shows; on a narrow page the card slides over by its button. */
-export function Page({
-  board,
-  requests,
-  threads,
-  now,
-  subPath,
-  actions,
-  chat,
-  ui,
-  setUi,
-}: PageProps) {
+export function Page({ board, queue, threads, now, subPath, actions, chat, ui, setUi }: PageProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const [card, setCard] = useState(false);
@@ -690,7 +690,7 @@ export function Page({
   let centre: ReactNode;
   let side: ReactNode = null;
   let wide = false;
-  if (at.page === "need") centre = <NeedPage ix={ix} requests={requests} actions={actions} />;
+  if (at.page === "need") centre = <NeedPage ix={ix} queue={queue} actions={actions} />;
   else if (at.page === "monitoring")
     centre = (
       <Monitoring board={board} now={now} view={at.view} selected={at.selected} actions={actions} />
@@ -798,48 +798,7 @@ function Gone({ actions }: { actions: Actions }) {
   );
 }
 
-function NeedPage({
-  ix,
-  requests,
-  actions,
-}: {
-  ix: Index;
-  requests: readonly Request[];
-  actions: Actions;
-}) {
-  const today = ix.board.reviews?.today ?? null;
-  const left = needCount(ix.board, requests);
-  return (
-    <>
-      <Head title={<>{I.user}Нужен ты</>} />
-      <div className="c-body">
-        <div className="col">
-          <p className="h1">Нужен ты</p>
-          {!ix.board.nodes.length && <FirstRoot actions={actions} />}
-          {left === 0 ? (
-            <p className="lead">Вопросов нет. Всё, что решено без тебя, — в журнале.</p>
-          ) : (
-            <p className="lead">{questions(left)}.</p>
-          )}
-          <PendingRequests requests={requests} actions={actions} />
-          {today && (
-            <>
-              <div className="sect" style={{ marginTop: 0 }}>
-                Обзор дня <span>спрашивает «Жизнь целиком»</span>
-              </div>
-              <ReviewCard ix={ix} today={today} actions={actions} />
-            </>
-          )}
-          {(ix.board.reviews?.due ?? []).map((due) => (
-            <DueReview key={due.id} id={due.id} about={due.about} actions={actions} />
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}
-
-function FirstRoot({ actions }: { actions: Actions }) {
+export function FirstRoot({ actions }: { actions: Actions }) {
   const [title, setTitle] = useState("");
   const { busy, error, run } = useRun();
   return (
@@ -868,64 +827,24 @@ function FirstRoot({ actions }: { actions: Actions }) {
   );
 }
 
-function PendingRequests({
-  requests,
-  actions,
-}: {
-  requests: readonly Request[];
-  actions: Actions;
-}) {
-  if (!requests.length) return null;
-  return (
-    <>
-      <div className="sect">Вопросы и подтверждения BB</div>
-      {requests.map((request) => (
-        <WaitingRow
-          key={request.threadId}
-          title={request.title}
-          detail="Вопрос или подтверждение в треде"
-          open={() => actions.openThread(request.threadId)}
-        />
-      ))}
-    </>
-  );
-}
-
-function WaitingRow({ title, detail, open }: { title: string; detail: string; open: () => void }) {
-  return (
-    <button type="button" className="wait" onClick={open} title={title}>
-      <div className="w1">
-        <div className="wt">{title}</div>
-        <div className="ws">{detail}</div>
-      </div>
-      <span className="go">{I.chev}</span>
-    </button>
-  );
-}
-
-/** «Нужен ты» as a tab beside a thread: BB's open questions and the day's review, which stays on the page. */
-export function NeedTab({
-  board,
-  requests,
-  actions,
-}: {
-  board: Board;
-  requests: readonly Request[];
-  actions: Actions;
-}) {
+export function NeedTab({ queue, actions }: { queue: Queue; actions: Actions }) {
+  const first = queue.open[0];
   return (
     <div className="nx nx-tab">
       <style>{SCREEN_CSS}</style>
-      <PendingRequests requests={requests} actions={actions} />
-      {board.reviews?.today && !board.reviews.today.done && (
-        <button type="button" className="wait" onClick={() => actions.go("")}>
-          <div className="w1">
-            <div className="wt">Обзор дня не пройден</div>
+      <button type="button" className="wait" onClick={() => actions.go("")}>
+        <div className="w1">
+          <div className="wt">
+            {first?.title ?? (queue.loading ? "Загружаю…" : "Никто не ждёт")}
           </div>
-          <span className="go">{I.chev}</span>
-        </button>
-      )}
-      {needCount(board, requests) === 0 && <p className="lead">Вопросов нет.</p>}
+          <div className="ws">
+            {first ? `${first.label} · ${first.source}` : "Нужен ты"} · Вся очередь (
+            {queue.open.length})
+          </div>
+        </div>
+        <span className="go">{I.chev}</span>
+      </button>
+      {queue.issue && <p role="alert">{queue.issue}</p>}
     </div>
   );
 }
@@ -963,43 +882,6 @@ export function NeedGlyph({ count, className }: { count: number; className?: str
         </>
       )}
     </svg>
-  );
-}
-
-const REVIEWS: Record<string, string> = {
-  week: "Обзор недели",
-  month: "Обзор месяца",
-  quarter: "Обзор квартала",
-  year: "Обзор года",
-};
-
-function DueReview({
-  id,
-  about,
-  actions,
-}: {
-  id: z.infer<typeof reviewSchema>;
-  about: string;
-  actions: Actions;
-}) {
-  const { busy, error, run } = useRun();
-  return (
-    <>
-      <button
-        type="button"
-        className="wait"
-        disabled={busy}
-        onClick={() => run(() => actions.guide({ review: id }))}
-      >
-        <div className="w1">
-          <div className="wt">{REVIEWS[id] ?? "Обзор"}</div>
-          <div className="ws">{about}</div>
-        </div>
-        <span className="ws">{busy ? "запускаю…" : "с проводником"}</span>
-        <span className="go">{I.chev}</span>
-      </button>
-      <Failure error={error} />
-    </>
   );
 }
 

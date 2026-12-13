@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { needQueue } from "./need-queue";
 import { DAY, exportSchema, questions, rhythmName, standing, type Board } from "./board";
 import {
   dueTicks,
@@ -9,7 +10,6 @@ import {
   journalToday,
   levers,
   looksPerDay,
-  needCount,
   rhythmLabels,
   rhythmRows,
   sheet,
@@ -377,16 +377,30 @@ test("the looks a day: the periods of the nodes the plugin wakes, whatever the s
   expect(looksPerDay(new Index(board, NOW))).toBe("1,4 взгляда");
 });
 
-test("«Нужен ты» counts BB's open questions and the day's review while it waits", () => {
-  const requests = [{ threadId: "thr_a", title: "Деплой" }];
-  expect(needCount(board, requests)).toBe(2);
+test("«Нужен ты» counts live questions and the day’s review, never the backlog or optional reviews", () => {
+  const active = {
+    id: "thr_a",
+    displayTitle: "Деплой",
+    hasPendingInteraction: true,
+    status: "active",
+    runtimeStatus: "active",
+    isHidden: false,
+    isArchived: false,
+    queuedWork: "none",
+    latestAttentionAt: NOW,
+  } as const;
+  const feed = { cards: [], marks: [], issue: null };
+  expect(needQueue(board.reviews, [active], [], feed, NOW).count).toBe(2);
   expect(
-    needCount(
-      { ...board, reviews: { ...board.reviews!, today: { ...board.reviews!.today!, done: true } } },
-      requests,
-    ),
+    needQueue(
+      { ...board.reviews!, today: { ...board.reviews!.today!, done: true } },
+      [active],
+      [],
+      feed,
+      NOW,
+    ).count,
   ).toBe(1);
-  expect(needCount({ ...board, reviews: null }, [])).toBe(0);
+  expect(needQueue(null, [], [], feed, NOW).count).toBe(0);
 });
 
 test("the journal: by day, the node apart from its text, «Переиграть» a principle, «Отменить» the rest, nothing for what cannot be undone", () => {

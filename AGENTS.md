@@ -103,8 +103,13 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
   `VAULT_DIR`, `NODES_OWNER`, `NODES_OWNER_NAME`, `BB_CLI` and `BB_SERVER_URL`.
 - `mgr/` documents its data folder, commands and export in `mgr/README.md`; `signals/` documents the
   collector, delivery and Files in `signals/README.md` and `signals/files/README.md`.
+- The default Nodes view is «Нужен ты». `needs.ts` defines the card and RPC schemas,
+  `need-store.ts` handles submissions and receipts, `need-forms.ts` answers supported BB questions
+  and `need-model.ts` runs optional decision scoring. `need-queue.ts` orders the live view in
+  `need-page.tsx`, `need-card.tsx`, `need-controls.tsx` and `need-css.ts`.
 - The migration list in `server.ts` is append-only: v0.4.0's three statements, then `layout`,
-  `signal_sender`, Files folders, the four tables of looks, then `looks.retry_at`. Never change or reorder an applied
+  `signal_sender`, Files folders, the four tables of looks, `looks.retry_at` and the four tables in
+  `NEED_TABLES`. Never change or reorder an applied
   statement.
 - Tests sit beside the code as `*.test.ts`. React comes from BB at runtime, so only
   `@types/react` is listed; tests load the React that the SDK's dependencies install.
@@ -113,7 +118,7 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
 
 ### Commands
 
-Bun 1.4.3 and Node 24, as in the README; the landmines lint rules need Node 22.18 or later.
+Bun 1.4.5 and Node 24, as in the README. The landmines lint rules need Node 22.18 or later.
 
 - `bun install --frozen-lockfile`
 - `bun run check`: `bun fmt --check`, oxlint with landmines, `tsc --noEmit`, Knip.

@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-responsibilities",
-  "version": "0.11.7",
+  "version": "0.12.0",
   "description": "Shows which threads need you, highlights manager threads, filters the BB thread list, adds New child thread, and optionally runs nodes of responsibilities with signal subscriptions.",
   "license": "MIT",
   "repository": {
@@ -23,6 +23,15 @@
     "looks.ts",
     "migrate.ts",
     "monitoring.tsx",
+    "needs.ts",
+    "need-card.tsx",
+    "need-controls.tsx",
+    "need-forms.ts",
+    "need-model.ts",
+    "need-page.tsx",
+    "need-css.ts",
+    "need-queue.ts",
+    "need-store.ts",
     "nodes.ts",
     "quick-action.ts",
     "rhythms.tsx",
@@ -58,6 +67,8 @@
     "assets/nodes-duties.png",
     "assets/nodes-duties-activity.png",
     "assets/nodes-rhythms.png",
+    "assets/needs-you.png",
+    "assets/needs-you-phone.png",
     "assets/README.md",
     "THIRD_PARTY_NOTICES"
   ],
@@ -96,12 +107,21 @@
   },
   "bb": {
     "name": "Responsibilities",
-    "description": "Shows which threads need you: failed, waiting for your answer, or holding an unread result. Highlights manager threads, filters the thread list, and adds New child thread to the thread actions. With Nodes on, adds the screen «Узлы» with responsibilities, values and a journal, and signal subscriptions for agent threads.",
+    "description": "See failed threads, pending questions and unread replies. Filter the sidebar, highlight managers and start child threads. With Nodes on, review questions and results one at a time in «Нужен ты», track responsibilities and subscribe to signals.",
     "branding": {
       "icon": "Filter"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "thread-management",
+    "screenshots": [
+      "./assets/responsibilities.png",
+      "./assets/needs-you.png",
+      "./assets/needs-you-phone.png",
+      "./assets/nodes-rhythms.png"
+    ]
   },
   "packageManager": "bun@1.4.5"
 }

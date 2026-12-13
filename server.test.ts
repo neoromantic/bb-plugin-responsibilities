@@ -6,12 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DAY, type Board } from "./board";
 import { gridAfter, LOOK_TABLES } from "./looks";
+import { NEED_TABLES } from "./need-store";
 import plugin from "./server";
 
 type Page = object[];
 type Rpc = Record<string, (input: never) => unknown>;
 
 const OFF = {
+  decisionSource: "",
   managersFile: "",
   nodes: false,
   dataFolder: "",
@@ -337,6 +339,7 @@ test("the migration list keeps v0.4.0's statements byte for byte, then the layou
     "CREATE TABLE signal_sender (slot INTEGER PRIMARY KEY CHECK (slot = 1), thread TEXT NOT NULL)",
     "CREATE TABLE files (source TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT, enabled INTEGER NOT NULL, types TEXT NOT NULL, changes TEXT NOT NULL, jev_context TEXT NOT NULL, removed_at INTEGER)",
     ...LOOK_TABLES,
+    ...NEED_TABLES,
   ]);
 });
 

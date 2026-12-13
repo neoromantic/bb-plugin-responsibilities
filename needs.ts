@@ -1,0 +1,215 @@
+import { z } from "zod";
+
+const line = (max: number) => z.string().trim().min(1).max(max);
+const code = (max: number) => line(max).regex(/^[a-z0-9][a-z0-9._-]*$/);
+export const cardKey = code(96);
+const option = z.strictObject({ id: code(48), label: line(100), detail: line(240).optional() });
+const link = z.strictObject({
+  label: line(80),
+  url: line(2048).refine((url) => {
+    if (/^tg:\/\/openmessage\?user_id=\d+&message_id=\d+$/.test(url)) return true;
+    if (!/^https?:\/\/[^\s\\]+$/i.test(url) || !URL.canParse(url)) return false;
+    const parsed = new URL(url);
+    return !parsed.username && !parsed.password;
+  }, "Use an HTTP(S) link without credentials or a Telegram message link"),
+});
+const attachment = z.strictObject({
+  label: line(80),
+  path: line(512).refine(
+    (path) =>
+      !/[\\:]/.test(path) &&
+      !path.includes("\0") &&
+      path.split("/").every((part) => part && !part.startsWith(".")) &&
+      /\.(md|txt|log|patch|diff|json|png|jpg|jpeg|webp)$/i.test(path),
+    "Use a relative path to a text file or image in this thread’s storage",
+  ),
+});
+
+const body = z.strictObject({
+  kind: z.enum(["question", "initiative", "result", "notice", "bookmark"]),
+  title: line(120),
+  summary: line(600),
+  context: line(400).optional(),
+  tried: line(400).optional(),
+  applied: line(400).optional(),
+  remaining: line(400).optional(),
+  changed: line(300).optional(),
+  details: line(16_000).optional(),
+  links: z.array(link).min(1).max(5).optional(),
+  files: z.array(attachment).min(1).max(3).optional(),
+  choices: z
+    .strictObject({
+      mode: z.enum(["one", "many"]),
+      options: z.array(option).min(1).max(6),
+    })
+    .optional(),
+  undo: z.strictObject({ action: line(160), condition: line(240), proof: line(240) }).optional(),
+  expiresAt: z.number().int().positive().optional(),
+  backlog: z.boolean().optional(),
+  private: z.boolean().optional(),
+});
+
+export const submission = body.superRefine((post, ctx) => {
+  if (
+    post.kind === "bookmark" &&
+    (!post.links ||
+      post.context ||
+      post.tried ||
+      post.applied ||
+      post.remaining ||
+      post.details ||
+      post.files ||
+      post.choices ||
+      post.undo)
+  )
+    ctx.addIssue({ code: "custom", message: "A bookmark is a title, summary and links only" });
+  if (post.undo && (!post.applied || post.kind !== "result"))
+    ctx.addIssue({ code: "custom", message: "An undo needs a result with its applied change" });
+  const options = post.choices?.options ?? [];
+  if (
+    new Set(options.map((item) => item.id)).size !== options.length ||
+    new Set(options.map((item) => item.label)).size !== options.length
+  )
+    ctx.addIssue({ code: "custom", message: "Use distinct option IDs and labels" });
+});
+export type Submission = z.infer<typeof submission>;
+
+const target = { id: line(300), version: z.number().int().positive() };
+const mark = z.object({ ...target, read: z.boolean(), until: z.number().nullable() });
+const choice = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("select"), ids: z.array(code(48)).min(1).max(6) }),
+  z.strictObject({ action: z.literal("reply"), text: line(2000) }),
+  z.strictObject({
+    action: z.literal("correct"),
+    text: line(2000),
+    revision: z.number().int().positive(),
+  }),
+  z.strictObject({ action: z.literal("decline") }),
+  z.strictObject({ action: z.literal("undo"), confirm: z.literal(true) }),
+]);
+export type Choice = z.infer<typeof choice>;
+const attempt = z.object({
+  text: z.string(),
+  revision: z.number().int().nonnegative(),
+  status: z.enum(["sending", "sent", "queued", "uncertain", "cancelled"]),
+  at: z.number(),
+});
+export type Attempt = z.infer<typeof attempt>;
+const front = body.omit({ details: true, files: true }).extend({
+  ...target,
+  at: z.number(),
+  threadId: z.string(),
+  source: z.string(),
+  details: z.boolean(),
+  files: z.array(z.string()),
+  priority: z.number(),
+  lead: z.enum(["summary", "context", "tried", "applied", "remaining"]),
+  automatic: z.boolean(),
+  assessed: z.boolean(),
+  answer: attempt.nullable(),
+  previous: attempt.nullable(),
+});
+export type Card = z.infer<typeof front>;
+const snapshot = z.object({ type: z.enum(["text", "png", "jpeg", "webp"]), content: z.string() });
+export type Snapshot = z.infer<typeof snapshot>;
+const feed = z.object({
+  cards: z.array(front),
+  marks: z.array(mark),
+  issue: z.string().nullable(),
+});
+export type Feed = z.infer<typeof feed>;
+export const formQuestions = z
+  .array(
+    z.object({
+      id: z.string().min(1),
+      prompt: z.string().min(1),
+      multiSelect: z.boolean(),
+      allowFreeText: z.boolean(),
+      required: z.boolean().default(true),
+      options: z
+        .array(
+          z.object({
+            label: z.string().min(1),
+            value: z.string().min(1),
+            description: z.string().optional(),
+            preview: z.string().optional(),
+          }),
+        )
+        .default([]),
+    }),
+  )
+  .min(1);
+const formAnswer = z.strictObject({
+  threadId: line(160),
+  ...target,
+  answers: z
+    .array(
+      z.strictObject({
+        selected: z.array(z.number().int().nonnegative()),
+        freeText: line(2000).optional(),
+      }),
+    )
+    .min(1),
+});
+export type FormAnswer = z.infer<typeof formAnswer>;
+const prompt = z.object({
+  threadId: z.string(),
+  id: z.string(),
+  at: z.number(),
+  title: z.string(),
+  text: z.string(),
+  questions: formQuestions.nullable(),
+  expires: z.number().nullable(),
+});
+export type Prompt = z.infer<typeof prompt>;
+const move = z.strictObject({
+  ...target,
+  move: z.union([z.enum(["read", "restore"]), z.number().int().positive()]),
+});
+export type Move = z.infer<typeof move>;
+const respond = z.strictObject({ ...target, choice });
+export type ResponseInput = z.infer<typeof respond>;
+export const needContract = {
+  needs: { input: z.object({}), output: feed, tags: () => ["needs"] },
+  needPrompts: {
+    input: z.object({ ids: z.array(z.string()) }),
+    output: z.array(prompt),
+    tags: () => ["needPrompts"],
+  },
+  moveNeed: { input: move, output: z.null() },
+  answerNeed: { input: respond, output: attempt },
+  answerPrompt: { input: formAnswer, output: z.null() },
+  needFile: {
+    input: z.strictObject({ ...target, index: z.number().int().min(-1).max(2) }),
+    output: snapshot,
+  },
+};
+
+export function replyText(post: Submission, response: Choice) {
+  if (post.kind === "bookmark") throw new Error("У закладки нет действий");
+  switch (response.action) {
+    case "reply":
+    case "correct":
+      return response.text;
+    case "decline":
+      if (!post.choices && post.kind !== "initiative" && post.kind !== "question")
+        throw new Error("У карточки нет предложения");
+      return "Отклоняю предложение. Не выполняй его.";
+    case "undo":
+      if (!post.undo || !post.applied) throw new Error("Откат не предусмотрен");
+      return `Прошу отменить только это изменение: ${post.undo.action}. Условие: ${post.undo.condition}. Сначала проверь условие. Если оно не выполнено или отмена небезопасна, остановись.`;
+    case "select": {
+      const options = post.choices?.options.filter((item) => response.ids.includes(item.id));
+      if (
+        !options?.length ||
+        options.length !== response.ids.length ||
+        (post.choices?.mode === "one" && options.length !== 1)
+      )
+        throw new Error("Проверь выбранные варианты");
+      return (
+        "Выбираю только следующие действия:\n" +
+        options.map((o) => `• [${o.id}] ${o.label}${o.detail ? " — " + o.detail : ""}`).join("\n")
+      );
+    }
+  }
+}

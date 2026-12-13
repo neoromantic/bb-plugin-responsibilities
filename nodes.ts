@@ -311,15 +311,8 @@ export function unfolded(ix: Index, flipped: ReadonlySet<string>, key: string) {
   return same ? flipped : next;
 }
 
-/** A thread where BB holds a question or an approval open. */
-export type Request = { threadId: string; title: string };
-
 /** The root of the value side: the value without a parent. */
 export const rootKey = (board: Board) => board.roots.values;
-
-/** The count on the navigation entry and on «Нужен ты»: BB's open questions and the day's review while it waits. */
-export const needCount = (board: Board, requests: readonly Request[]) =>
-  requests.length + (board.reviews?.today && !board.reviews.today.done ? 1 : 0);
 
 export type JournalLine = {
   id: string;
