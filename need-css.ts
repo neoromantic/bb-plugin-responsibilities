@@ -22,7 +22,7 @@ export const NEED_CSS = String.raw`
 .nx [data-band=waits] .nd-why::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .nx [data-band=today] .nd-why { color: var(--pri); }
 .nx .nd-from { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; color: var(--sub); max-width: 100%; }
-.nx .nd-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nx .nd-from span { text-align: left; overflow-wrap: anywhere; white-space: normal; min-width: 0; }
 .nx .nd-from:hover { color: var(--fg); }
 .nx .nd-from .o { width: 9px; height: 9px; border-radius: 50%; border: 1.3px solid currentColor; flex: none; }
 .nx .nd-title { font-size: 22px; line-height: 1.22; font-weight: 660; letter-spacing: -.018em; margin: 5px 0 0; text-wrap: balance; }
@@ -99,7 +99,36 @@ export const NEED_CSS = String.raw`
 .nx .nd-try button.on { background: var(--fg); color: var(--bg); font-weight: 600; }
 .nx .nd-try button.hint { box-shadow: inset 0 0 0 1.5px var(--warn); color: var(--fg); }
 
-.nx .nd-dock { position: sticky; bottom: 0; z-index: 3; background: var(--bg); border-top: 1px solid var(--line2); padding: 10px 16px calc(6px + var(--sab, 0px)); display: grid; gap: 4px; }
+.nx .nd-acts { display: grid; gap: 4px; min-width: 0; }
+.nx .nd-say { min-width: 0; margin-bottom: 4px; overflow-wrap: anywhere; }
+.nx .nd-say .nd-to { margin: 2px 2px 6px; flex-wrap: wrap; row-gap: 2px; }
+.nx .nd-warnl { display: flex; gap: 6px; align-items: flex-start; margin: 0 2px 8px; font-size: 12.5px; line-height: 1.4; color: var(--warn); }
+.nx .nd-whom { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.nx .nd-whom .nd-chip { font-size: 14px; padding: 7px 13px; line-height: 1.3; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.nx .nd-box { position: relative; display: flex; align-items: flex-end; gap: 6px; min-height: 46px; padding: 4px 4px 4px 38px; border: 1px solid var(--line); border-radius: 13px; background: var(--bg); }
+.nx .nd-box:focus-within { border-color: var(--pri); }
+.nx .nd-box > svg { position: absolute; left: 13px; top: 15px; color: var(--sub); }
+.nx .nd-box textarea { flex: 1; min-width: 0; height: 36px; max-height: min(168px, 28dvh); padding: 7px 0; border: 0; outline: none; resize: none; background: none; color: var(--fg); font: inherit; font-size: 16px; line-height: 1.4; }
+.nx .nd-say.open textarea { min-height: 62px; }
+.nx .nd-say:not(.open) textarea { white-space: nowrap; overflow: hidden; }
+.nx .nd-send { flex: none; height: 36px; padding: 0 14px; border-radius: 10px; background: var(--pri); color: var(--prifg); font-size: 14.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
+.nx .nd-send:disabled { background: var(--hover); color: var(--sub); opacity: 1; }
+.nx .nd-say .nd-prov, .nx .nd-say [role=alert] { margin: 6px 2px 0; }
+
+.nx .nd-say .nd-to b { min-width: 55%; flex: 1 1 0; color: var(--fg); }
+.nx .nd-say .nd-to button { color: var(--pri); font-weight: 600; min-height: 32px; margin-left: auto; }
+.nx .nd-say [role=alert] { color: var(--bad); font-size: 13px; }
+.nx .nd-nav .ibtn[aria-pressed=true] { color: var(--pri); background: var(--tint); }
+.nx .nd-voice { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 6px; padding: 8px 8px 9px 12px; border-radius: 13px; border: 1px solid color-mix(in oklab, var(--pri) 38%, var(--bg)); background: var(--tint); }
+.nx .v-top { display: flex; align-items: center; gap: 9px; font-size: 14.5px; }
+.nx .v-top i { width: 9px; height: 9px; border-radius: 2px; background: var(--sub); flex: none; }
+.nx :is([data-phase=listen],[data-phase=confirm]) .v-top i { border-radius: 50%; background: var(--pri); }
+.nx .v-top strong { font: 650 19px/1 ui-monospace, monospace; letter-spacing: .08em; padding: 5px 8px 5px 10px; border-radius: 8px; background: var(--pri); color: var(--prifg); }
+.nx .v-top button { margin-left: auto; min-height: 38px; padding: 0 12px; background: var(--bg); font-weight: 550; border: 1px solid var(--line); border-radius: 8px; }
+.nx .v-line { font-size: 13.5px; line-height: 1.45; max-height: 4.35em; overflow: auto; }
+.nx .nd-voice small { font-size: 12.5px; line-height: 1.4; color: var(--mut); max-height: 3em; overflow: auto; }
+
+.nx .nd-dock { position: sticky; bottom: 0; z-index: 3; max-height: calc(100dvh - 110px); overflow-y: auto; background: var(--bg); border-top: 1px solid var(--line2); padding: 10px 16px calc(6px + var(--sab, 0px)); display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
 .nx .nd-pri { display: flex; gap: 8px; min-width: 0; }
 .nx .nd-b { flex: 1; min-width: 0; height: 50px; border-radius: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 600; border: 1px solid var(--line); white-space: nowrap; padding: 0 12px; }
 .nx .nd-b:hover:enabled { background: var(--hover); }
@@ -115,7 +144,7 @@ export const NEED_CSS = String.raw`
 @keyframes nd-sp { to { transform: rotate(360deg); } }
 .nx .nd-nextup { display: none; }
 
-.nx .nd-toast { position: absolute; z-index: 15; left: 12px; right: 12px; bottom: calc(var(--dockh, 0px) + 12px + var(--tsab, 0px)); display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 13px; background: var(--fg); color: var(--bg); font-size: 14px; line-height: 1.35; box-shadow: 0 8px 28px color-mix(in oklab, #000 22%, transparent); animation: nd-up .18s ease-out; }
+.nx .nd-toast { position: absolute; z-index: 15; left: 12px; right: 12px; top: 55px; display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 13px; background: var(--fg); color: var(--bg); font-size: 14px; line-height: 1.35; box-shadow: 0 8px 28px color-mix(in oklab, #000 22%, transparent); animation: nd-up .18s ease-out; }
 .nx .nd-toast span { flex: 1; min-width: 0; } .nx .nd-toast button { font-weight: 650; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; padding: 6px 2px; }
 @keyframes nd-up { from { opacity: 0; transform: translateY(8px); } }
 
@@ -170,13 +199,19 @@ export const NEED_CSS = String.raw`
   .nx .nd-chip { height: 32px; font-size: 13.5px; padding: 0 12px 0 10px; }
   .nx .nd-rate { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; } .nx .nd-rate .n { font-size: 14px; }
   .nx .nd-try { margin-top: 0; width: 340px; flex: none; } .nx .nd-try button { height: 30px; font-size: 12.5px; }
-  .nx .nd-dock { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 12px 10px; border-radius: 0 0 13px 13px; }
+  .nx .nd-dock { gap: 8px; padding: 12px 14px; border-radius: 0 0 13px 13px; }
+  .nx .nd-acts { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; margin-left: -4px; }
+  .nx .nd-box { min-height: 40px; border-radius: 10px; padding: 3px 3px 3px 34px; }
+  .nx .nd-box > svg { left: 12px; top: 12px; }
+  .nx .nd-box textarea { height: 32px; padding: 6px 0; font-size: 14.5px; }
+  .nx .nd-say.open textarea { min-height: 52px; }
+  .nx .nd-send { height: 32px; font-size: 13px; border-radius: 8px; padding: 0 12px; }
   .nx .nd-pri { flex: none; }
   .nx .nd-b { flex: none; height: 38px; min-width: 160px; font-size: 14px; border-radius: 10px; padding: 0 16px; } .nx .nd-b.no { flex: none; min-width: 0; }
   .nx .nd-sec { gap: 2px; } .nx .nd-s { flex: none; height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
   .nx .nd-nextup { display: flex; gap: 8px; align-items: center; max-width: 660px; width: 100%; margin: 14px auto 0; padding: 4px 6px; color: var(--sub); font-size: 12.5px; border-radius: 8px; }
   .nx .nd-nextup:hover { color: var(--fg); } .nx .nd-nextup span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nx .nd-toast { left: 50%; right: auto; width: min(440px, calc(100% - 40px)); transform: translateX(-50%); bottom: 22px; animation: none; }
+  .nx .nd-toast { left: 50%; right: auto; width: min(440px, calc(100% - 40px)); transform: translateX(-50%); animation: none; }
   .nx .nd-scrim { align-items: center; padding: 24px; }
   .nx .nd-sheet { max-width: 460px; max-height: 84%; border-radius: 16px; padding-bottom: 0; }
   .nx .nd-sheet .grab { display: none; } .nx .sh-h { padding-top: 14px; }
@@ -195,7 +230,10 @@ export const NEED_CSS = String.raw`
   .nx .nd-dock { padding-left: 12px; padding-right: 12px; }
   .nx .nd-b { font-size: 15px; padding: 0 8px; } .nx .nd-s { font-size: 14px; }
   .nx .nd-try button { font-size: 12.5px; }
-  .nx .nd-head { padding-left: 12px; }
+  .nx .nd-head { padding-left: 10px; }
+  .nx .nd-head .tt svg, .nx .nd-count svg { display: none; }
+  .nx .nd-say.open .nd-box:has(.nd-send) { padding-left: 12px; }
+  .nx .nd-say.open .nd-box:has(.nd-send) > svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .nx .nd-body, .nx .nd-sheet, .nx .nd-toast { animation: none !important; } }
 .nx .nd-scrim { color: var(--fg); padding: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: none; margin: 0; position: fixed; }
@@ -207,7 +245,7 @@ export const NEED_CSS = String.raw`
 .nx .nd-scroll { scroll-padding-bottom: 125px; }
 .nx .nd-card > [role=alert] { margin: 10px 18px; overflow-wrap: anywhere; }
 .nx .nd-dock { --sab: env(safe-area-inset-bottom, 0px); }
-.nx .nd-toast { --dockh: 110px; pointer-events: none; }
+.nx .nd-toast { overflow-wrap: anywhere; pointer-events: none; }
 .nx .nd-toast button { pointer-events: auto; }
 .nx .nd-issue { padding: 6px 14px; color: var(--warn); font-size: 13px; }
 .nx .nd-body .nd-ta { margin-top: 10px; }
@@ -217,10 +255,15 @@ export const NEED_CSS = String.raw`
 .nx .nd-scrim img { display: block; max-width: 100%; margin-inline: auto; }
 .nx .nd-b, .nx .nd-s { text-align: center; line-height: 1.2; }
 .nx .nd-sec { flex-wrap: wrap; }
+.nx .nd-sec .nd-s { flex-basis: auto; white-space: normal; }
 .nx .nd-scrim .sh-h h3 { min-width: 0; }
 @container c (max-width: 639px) {
   .nx .nd-tabs button { font-size: clamp(11px, 3.35cqw, 13.5px); }
-  .nx .nd-head .ibtn { width: 36px; }
+  .nx .nd-head .ibtn { width: 34px; }
+  .nx .nd-dock:has(.nd-box textarea:focus) .nd-acts { display: none; }
+  .nx .nd-box:has(.nd-send) { flex-direction: column; align-items: stretch; gap: 2px; padding-right: 10px; }
+  .nx .nd-say .nd-box:has(.nd-send) textarea { flex: none; width: 100%; min-height: 44px; }
+  .nx .nd-send { align-self: flex-end; margin-right: -6px; }
   .nx .nd-count { padding-inline: 7px; gap: 5px; }
   .nx .nd-try button { font-size: clamp(10px, 3.6cqw, 13.5px); }
   .nx .nd-why { white-space: normal; text-align: right; }

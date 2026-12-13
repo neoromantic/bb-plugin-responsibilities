@@ -35,11 +35,23 @@ import { FocusSection, LifeCard, LifePage, ValueCard, ValuePage } from "./values
 
 import { NeedPage } from "./need-page";
 import type { Queue } from "./need-queue";
-import type { Attempt, FormAnswer, Move, ResponseInput, Snapshot } from "./needs";
+import type {
+  Address,
+  Attempt,
+  FormAnswer,
+  Move,
+  Reference,
+  ResponseInput,
+  Snapshot,
+} from "./needs";
 
 export type Actions = {
   moveNeed(input: Move): Promise<unknown>;
   answerNeed(input: ResponseInput): Promise<Attempt>;
+  needAddress(input: Reference): Promise<Address>;
+  voiceReady(): Promise<null>;
+  voiceRead(text: string): Promise<string>;
+  voiceHear(pcm: string): Promise<string>;
   answerPrompt(input: FormAnswer): Promise<unknown>;
   needFile(input: { id: string; version: number; index: number }): Promise<Snapshot>;
   go(path: string, replace?: boolean): void;

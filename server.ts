@@ -32,6 +32,7 @@ import {
 import { RECENT_DEFAULTS } from "./filter";
 import { threadContexts } from "./instructions";
 import { CARD_USAGE, NEED_TABLES, needsStore } from "./need-store";
+import { voiceHandlers } from "./need-voice-host";
 import { MIGRATION_TABLE, importAttention, markScanned, scanCompletedTurns } from "./migrate";
 import {
   expand,
@@ -178,6 +179,16 @@ export default function plugin(bb: BbPluginApi) {
         .string()
         .regex(OWNER_ID, "Use lowercase letters, digits, - and _")
         .refine((id) => id !== "review" && id !== "data", "This ID is taken by the reviews"),
+    },
+    voiceModel: {
+      type: "string",
+      label: "Needs you · Local voice",
+      description:
+        "Path to a multilingual whisper.cpp model on this Mac (GGML). Needs whisper-cli and the Milena voice. No downloads. The microphone stays off until you start a session in «Нужен ты».",
+      default: "",
+      experimental_schema: absolutePath((path) =>
+        kind(path) === "file" ? null : "Model file not found",
+      ),
     },
     decisionSource: {
       type: "string",
@@ -329,7 +340,21 @@ export default function plugin(bb: BbPluginApi) {
   let childRules: string | null = null;
   let contexts: ReturnType<typeof threadContexts> | null = null;
   const ready = () => (current.nodes.on && current.nodes.ready ? current.nodes : null);
-  const needs = needsStore(bb, db, () => !!ready());
+  const needs = needsStore(
+    bb,
+    db,
+    () => !!ready(),
+    async () => {
+      await refreshBoard();
+      if (!board || boardError)
+        throw new Refusal({ code: "invalid", message: "Не удалось проверить владельцев узлов" });
+      return {
+        reviews: board.reviews,
+        root: board.nodes.find((node) => node.key === board!.roots.values)?.threadId ?? null,
+        owners: await listThreads(board.nodes.flatMap((n) => n.threadId ?? [])),
+      };
+    },
+  );
   for (const event of ["thread.archived", "thread.deleted"] as const)
     bb.events.on(event, ({ thread }) => needs.archived(thread.id));
   bb.events.on("message.dispatched", ({ entry }) => needs.settled(entry.id, "sent"));
@@ -1104,6 +1129,7 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(contract, {
     ...needs.handlers,
+    ...voiceHandlers(async () => (ready() ? (await settings.get()).voiceModel : "")),
     list: () => db.prepare(SELECT).all() as z.infer<typeof attentionRow>[],
     seen: ({ threadId, resultAt }) => {
       db.prepare(

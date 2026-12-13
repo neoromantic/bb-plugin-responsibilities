@@ -118,7 +118,11 @@ To start:
 
 **«Узлы» → Нужен ты** shows one card. The **Needs you** sidebar filter still filters the thread list independently. Open the counter to jump to another item, return to a snoozed one or check **Разобрано**. The badge counts items waiting on you and the open daily review. Other cards have a separate muted count.
 
-![A BB question with a single choice and a multiple choice on the same card](assets/needs-you.png)
+![An instruction to the editor below two unanswered BB questions](assets/needs-you.png)
+
+Use **Напиши поручение…** to send your own message without making a choice. For example, ask the editor to check a time zone while the date and delivery channel stay undecided. Check **Кому** and press **Отправить** or ⌘/Ctrl+Enter. The receipt shows whether BB delivered the message or queued it. The card keeps its read state, any snooze and any open form. A receipt says nothing about whether the work is complete.
+
+This also works on bookmarks, results without buttons, notices and cards in **Отложено** or **Разобрано**. A review goes to the root of values. If the original thread is unavailable, choose a live node owner. Only your instruction goes to that owner. With no available recipient you can still edit or copy the text. Drafts stay in memory while you move between cards. Copy anything you want to keep before reloading BB. If the version or recipient changes, check the new card and recipient before sending. Check the thread first if delivery is uncertain.
 
 - Pending BB forms, decisions and stalled work come first. A failed turn, failed queued message or disconnected host appears after 30 minutes and drops out after a week. Scheduled reviews follow, then optional proposals, results and bookmarks. Older batches come last.
 - Within a group, equal scores put available choices first, followed by applied changes, other results and notices. Personal bookmarks come last in their group. More recent cards break remaining ties. This order also works locally for private cards. An unfinished check alone never counts as a request for input.
@@ -127,7 +131,17 @@ To start:
 - **Прочитано** sends nothing. **Пропустить** leaves the card open. **Отложить** sets a return time without extending a deadline. These controls leave the thread's read state alone. A new version replaces the old choices and requires a fresh decision.
 - A submitted answer is stored against its card and version. If delivery is uncertain, check the original thread before acting. The plugin keeps the receipt and will not resend the same decision. A correction is a new message.
 
-![Phone views of a proposal, snooze times, compatible steps and a card revised while open](assets/needs-you-phone.png)
+#### Optional Russian voice mode
+
+On the Mac running BB, make `whisper-cli` available on the host path, enable the Russian **Milena** voice for `say` and set **Needs you · Local voice** to the absolute path of a multilingual whisper.cpp GGML model. The plugin downloads nothing. The field is empty by default. The client needs microphone access and Web Audio with AudioWorklet. Use HTTPS for remote BB.
+
+1. Open a card, tap the microphone, choose **Включить** and grant microphone access. BB reads cards aloud, including private notes. Use headphones or a private space. Keep the page visible.
+2. Dictate after the tone. BB reads the recipient, draft and a number. Say **исправить** to replace the text, **добавить** to continue or **отмена** to discard it. Each new readback has a fresh number.
+3. Say **отправить** and the current number together. BB announces the receipt and moves to the next card in the section. **Пропустить** skips a card, **назад** goes back, **повтори** repeats and **отложить** snoozes an open item for an hour if its deadline allows it. Say **стоп** when listening or tap **Стоп** at any time.
+
+![A second instruction on a read result and a voice draft before correction, after correction and after delivery](assets/needs-you-phone.png)
+
+Each session starts with the microphone off. Capture pauses during playback and recognition and stops when you leave the page or go silent. Short speech clips travel over BB’s connection to the Mac for transcription. The plugin pipes input to whisper.cpp in memory and removes temporary speech playback files. It uses no external speech service. A sent instruction is a normal BB message to the selected thread and its configured provider. The plugin saves the instruction and receipt locally. Keep secrets in BB’s protected forms. Selecting another owner, answering forms, approving actions, declining, undoing and marking a card read all require the screen.
 
 #### Post from a thread
 

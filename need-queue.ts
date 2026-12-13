@@ -1,6 +1,6 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { DAY, type Board } from "./board";
-import type { Card, Feed, Prompt } from "./needs";
+import type { Card, Feed, Prompt, Receipt, Reference, ResponseInput } from "./needs";
 import { startOfDay } from "./nodes";
 
 type Reviews = NonNullable<Board["reviews"]>;
@@ -34,7 +34,11 @@ type Entry = Base &
     | { kind: "review"; due: Reviews["due"][number] }
     | { kind: "post"; card: Card; available: boolean }
   );
-export type NeedItem = Entry & { section: "open" | "later" | "done"; until: number | null };
+export type NeedItem = Entry & {
+  section: "open" | "later" | "done";
+  until: number | null;
+  receipt?: Receipt;
+};
 export type Queue = {
   open: NeedItem[];
   later: NeedItem[];
@@ -58,6 +62,71 @@ const REVIEWS = {
   year: "Обзор года",
 };
 const order = { waits: 0, today: 1, anytime: 2 };
+
+export function reference(item: NeedItem) {
+  const { id, version } = item;
+  return {
+    id,
+    version,
+    ...(item.kind === "prompt" ? { source: item.threadId } : {}),
+  } satisfies Reference;
+}
+
+export function instruction(
+  item: NeedItem,
+  recipient: string,
+  text: string,
+  redirected = false,
+  checked = false,
+) {
+  const { id, version, source } = reference(item);
+  return {
+    id,
+    version,
+    choice: {
+      action: "instruct",
+      ...(source ? { source } : {}),
+      recipient,
+      redirected,
+      text: text.trim(),
+      revision: (item.receipt?.revision ?? -1) + 1,
+      ...(checked ? { checked: true } : {}),
+    },
+  } satisfies ResponseInput;
+}
+
+export const delivered = {
+  sent: "Поручение доставлено в тред",
+  queued: "Поручение в очереди треда",
+  sending: "Поручение отправляется",
+  uncertain: "BB не подтвердил доставку поручения. Проверь тред",
+  cancelled: "BB отменил отправку поручения",
+};
+
+export function stalled(
+  t: Pick<
+    Live,
+    "status" | "runtimeStatus" | "queuedWork" | "latestAttentionAt" | "hasPendingInteraction"
+  >,
+  now: number,
+) {
+  const offline = t.runtimeStatus === "waiting-for-host";
+  const age = now - t.latestAttentionAt;
+  return (
+    !t.hasPendingInteraction &&
+    (t.queuedWork === "failed" || t.status === "error" || offline) &&
+    (offline || t.queuedWork !== "waiting") &&
+    age >= 30 * 60_000 &&
+    age < 7 * DAY
+  );
+}
+
+export function reviewVersion(reviews: Board["reviews"], id: string, now: number) {
+  if (id === "day") return reviews?.today ? startOfDay(now) : null;
+  if (!reviews?.due.some((r) => r.id === id)) return null;
+  const next = reviews.rhythms.find((r) => r.id === id)?.next;
+  return next ? Date.parse(next) : startOfDay(now);
+}
 
 function localOrder(item: Entry) {
   if (item.kind !== "post" || item.band !== "anytime") return 0;
@@ -84,12 +153,19 @@ export function needQueue(
     loading: false,
   };
   const marks = new Map(feed.marks.map((m) => [m.id, m]));
+  const receipts = new Map(feed.receipts.map((receipt) => [receipt.id, receipt]));
   const add = (item: Entry, done = false) => {
     const mark = marks.get(item.id);
     const same = mark?.version === item.version;
     const until = same && mark.until && mark.until > now ? mark.until : null;
     const section = done || (same && mark.read) ? "done" : until ? "later" : "open";
-    queue[section].push({ ...item, section, until });
+    const receipt = receipts.get(item.id);
+    queue[section].push({
+      ...item,
+      section,
+      until,
+      receipt: receipt?.version === item.version ? receipt : undefined,
+    });
     if (section === "open" && (item.band === "waits" || item.kind === "day")) queue.count++;
   };
   const live = new Map<string, Live>();
@@ -120,12 +196,7 @@ export function needQueue(
     }
     const failed = t.queuedWork === "failed";
     const offline = t.runtimeStatus === "waiting-for-host";
-    if (
-      (failed || t.status === "error" || offline) &&
-      (offline || t.queuedWork !== "waiting") &&
-      now - at >= 30 * 60_000 &&
-      now - at < 7 * DAY
-    )
+    if (stalled(t, now))
       add({
         kind: "stalled",
         band: "waits",
@@ -145,8 +216,8 @@ export function needQueue(
       });
   }
 
-  const date = startOfDay(now);
   if (reviews?.today) {
+    const date = reviewVersion(reviews, "day", now)!;
     add(
       {
         kind: "day",
@@ -164,8 +235,7 @@ export function needQueue(
     );
   }
   for (const due of reviews?.due ?? []) {
-    const rhythm = reviews!.rhythms.find((r) => r.id === due.id);
-    const at = rhythm?.next ? Date.parse(rhythm.next) : date;
+    const at = reviewVersion(reviews, due.id, now)!;
     add({
       kind: "review",
       due,

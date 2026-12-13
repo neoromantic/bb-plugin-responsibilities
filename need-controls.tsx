@@ -19,6 +19,12 @@ const draw = (body: ReactNode) => (
   </svg>
 );
 export const icons = {
+  mic: draw(
+    <>
+      <rect x="5" y="1" width="4" height="8" rx="2" />
+      <path d="M2.6 6.8a4.4 4.4 0 0 0 8.8 0M7 11.2V13" />
+    </>,
+  ),
   pencil: draw(<path d="M3 9.5 9.8 2.7a1.1 1.1 0 0 1 1.6 1.6L4.6 11 2 12zM8.3 4.2 10 5.9" />),
   chev: draw(
     <>

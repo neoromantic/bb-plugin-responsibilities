@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 import { expand } from "./runtime";
-import type { Card, Submission } from "./needs";
+import { sensitive, type Card, type Submission } from "./needs";
 
 type Lead = Card["lead"];
 const topics = ["summary", "context", "tried", "applied", "remaining"] as const;
@@ -14,8 +14,6 @@ const answers = z.object({
   }),
 });
 
-export const sensitive =
-  /password|passcode|secret|credential|1password|api[ _-]?key|token|bearer |authorization|private key|verification code|access code|pin[ -]?code|(?:sms|смс|\botp\b|2fa|touch[ -]?id)|парол|секрет|одноразов|ключ (?:доступа|api)|токен|отправь код|код(?:а|ом)? (?:из|подтвержд|входа|доступа)|(?:gh[pousr]_|github_pat_|sk-|AIza|xox[bpa]-)[\w-]{8,}/i;
 const clean = (text: string) =>
   text
     .replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g, " … ")

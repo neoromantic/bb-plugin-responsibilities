@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { VoiceAudio } from "./need-audio";
 import { NeedCard } from "./need-card";
 import { icons, QueueSheet, token } from "./need-controls";
 import { NEED_CSS } from "./need-css";
+import { InstructionBox, VoiceIntro } from "./need-instruction";
 import type { NeedItem, Queue } from "./need-queue";
+import { Voice, type VoiceState } from "./need-voice";
 import type { Index } from "./nodes";
 import { FirstRoot, I, message, type Actions } from "./screen";
+
+let unsent: Record<string, { version: number; text: string }> = {};
 
 export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; actions: Actions }) {
   const [selected, setSelected] = useState<NeedItem | null>(null);
@@ -12,19 +17,33 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
   const [tab, setTab] = useState<NeedItem["section"] | null>(null);
   const [notice, setNotice] = useState<{ text: string; restore?: NeedItem } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState(unsent);
+  const [intro, setIntro] = useState(false);
+  const [voice, setVoice] = useState<VoiceState | null>(null);
+  const [session, setSession] = useState<Voice | null>(null);
+  const audio = useRef<VoiceAudio | null>(null);
+  const locked = busy || !!voice;
   const all = [...queue.open, ...queue.later, ...queue.done];
   const passed = new Set(trail);
   const remaining = queue.open.filter((item) => !passed.has(token(item)));
   const latest = all.find((item) => item.id === selected?.id);
-  const revised =
-    selected?.kind === "post" && latest && latest.version !== selected.version ? latest : undefined;
+  const revised = selected && latest && latest.version !== selected.version ? latest : undefined;
   const stale = !!selected && !latest;
   const current = revised || stale ? selected! : (latest ?? remaining[0]);
   const key = current && token(current);
+  const draft = current && drafts[current.id];
+  const edit = (item: NeedItem, text: string) => {
+    unsent = { ...unsent };
+    if (text) unsent[item.id] = { text, version: item.version };
+    else delete unsent[item.id];
+    setDrafts(unsent);
+  };
   const index = current ? queue.open.indexOf(revised ?? current) : -1;
+  const section = voice && current ? queue[current.section] : queue.open;
+  const offset = current ? section.indexOf(revised ?? current) + 1 : 0;
   const following =
-    queue.open.slice(index + 1).find((item) => !passed.has(token(item))) ??
-    remaining.find((item) => item !== current && item !== revised);
+    section.slice(offset).find((item) => !passed.has(token(item))) ??
+    section.find((item) => item !== current && item !== revised && !passed.has(token(item)));
   const total = queue.open.length;
   const loading = queue.loading && !selected;
   const previous = trail.findLastIndex((k) => k !== key && all.some((item) => token(item) === k));
@@ -52,6 +71,80 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
     show(following);
     if (text) setNotice({ text, restore });
   };
+  const stop = (text = "Голосовой режим выключен.") => {
+    audio.current?.close();
+    audio.current = null;
+    setSession(null);
+    setVoice(null);
+    setNotice({ text });
+  };
+  useEffect(() => {
+    const hide = () => {
+      if (audio.current) stop();
+    };
+    const changed = () => {
+      if (document.hidden) hide();
+    };
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", changed);
+      audio.current?.close();
+    };
+  }, []);
+  const start = async () => {
+    if (audio.current || document.hidden) return;
+    setIntro(false);
+    setNotice(null);
+    let mic: VoiceAudio | null = null;
+    try {
+      mic = new VoiceAudio();
+      audio.current = mic;
+      setVoice({ phase: "opening", hint: "Разреши доступ к микрофону в BB." });
+      await mic.open(() => {
+        if (audio.current === mic) stop("Микрофон отключён. Черновик сохранён.");
+      });
+      if (!mic.signal.aborted) setSession(new Voice(mic, actions, setVoice));
+    } catch (cause) {
+      if (audio.current === mic) stop("Не удалось включить микрофон. " + message(cause));
+    }
+  };
+  const obsolete = stale || !!revised;
+  useEffect(() => {
+    if (obsolete && audio.current && !session?.sending)
+      stop("Карточка изменилась. Проверь черновик перед отправкой.");
+  }, [obsolete]);
+  useEffect(() => {
+    const mic = audio.current;
+    if (!mic) return;
+    if (!current || obsolete || (draft && draft.version !== current.version)) {
+      stop("Карточка изменилась. Проверь черновик перед отправкой.");
+      return;
+    }
+    if (!session) return;
+    session
+      .card(
+        current,
+        draft?.text ?? "",
+        (text) => {
+          if (!mic.signal.aborted) edit(current, text);
+        },
+        previous >= 0,
+        !!following,
+      )
+      .then((result) => {
+        if (mic.signal.aborted) return;
+        if (result === "back") back();
+        else if (result === "next") {
+          if (following || current.section === "open") next();
+          if (!following) stop("Раздел пройден. Микрофон выключен.");
+        } else stop();
+      })
+      .catch((cause) => {
+        if (!mic.signal.aborted) stop("Голосовой режим выключен. " + message(cause));
+      });
+  }, [session, key]);
   const restore = async (item: NeedItem) => {
     setBusy(true);
     try {
@@ -88,7 +181,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           e.ctrlKey ||
           e.metaKey ||
           e.shiftKey ||
-          busy ||
+          locked ||
           tab ||
           (e.target as HTMLElement).closest("dialog,textarea,input,[contenteditable=true]")
         )
@@ -103,11 +196,24 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           <h2>{I.user}Нужен ты</h2>
         </div>
         <div className="nd-nav">
+          {current && (
+            <button
+              className="ibtn"
+              type="button"
+              aria-label={voice ? "Выключить голосовой режим" : "Голосовой режим"}
+              title="Голосовой режим"
+              aria-pressed={!!voice}
+              disabled={busy || loading || obsolete}
+              onClick={() => (voice ? stop() : setIntro(true))}
+            >
+              {icons.mic}
+            </button>
+          )}
           <button
             type="button"
             className="ibtn"
             aria-label="Вернуться к предыдущей"
-            disabled={previous < 0 || busy}
+            disabled={previous < 0 || locked}
             onClick={back}
           >
             {icons.back}
@@ -116,7 +222,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
             type="button"
             className="nd-count"
             aria-label="Вся очередь"
-            disabled={busy}
+            disabled={locked}
             onClick={() => setTab(current?.section ?? "open")}
           >
             {icons.list}
@@ -126,7 +232,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
             type="button"
             className="ibtn"
             aria-label="Дальше"
-            disabled={busy || !current || loading}
+            disabled={locked || !current || loading}
             onClick={() => next()}
           >
             {icons.chev}
@@ -157,6 +263,21 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           revised={revised}
           stale={stale}
           replace={show}
+          voicing={!!voice}
+          composer={
+            <InstructionBox
+              item={current}
+              actions={actions}
+              voice={voice}
+              stop={() => stop()}
+              text={draft?.text ?? ""}
+              edit={(text) => edit(current, text)}
+              sent={next}
+              disabled={busy}
+              obsolete={obsolete}
+              setBusy={setBusy}
+            />
+          }
         />
       ) : (
         <div className="nd-scroll">
@@ -171,7 +292,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
             </h3>
             <p>
               {total
-                ? `Пропущено карточек — ${total}. Они остались в очереди.`
+                ? `Карточек в очереди — ${total}. К ним можно вернуться.`
                 : "Всё, что решено без тебя, — в журнале."}
             </p>
             <div className="acts">
@@ -184,7 +305,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
                     setSelected(null);
                   }}
                 >
-                  Пройти пропущенные
+                  Пройти ещё раз
                 </button>
               ) : (
                 <button className="nd-b" type="button" onClick={() => actions.go("journal")}>
@@ -207,6 +328,9 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
             {!ix.board.nodes.length && <FirstRoot actions={actions} />}
           </div>
         </div>
+      )}
+      {intro && !obsolete && (
+        <VoiceIntro actions={actions} start={start} close={() => setIntro(false)} />
       )}
       {tab && (
         <QueueSheet

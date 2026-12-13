@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const sensitive =
+  /password|passcode|secret|credential|1password|api[ _-]?key|token|bearer |authorization|private key|verification code|access code|pin[ -]?code|(?:sms|смс|\botp\b|2fa|touch[ -]?id)|парол|секрет|одноразов|ключ (?:доступа|api)|токен|отправь код|код(?:а|ом)? (?:из|подтвержд|входа|доступа)|(?:gh[pousr]_|github_pat_|sk-|AIza|xox[bpa]-)[\w-]{8,}/i;
+
+export const secretInput =
+  /^(?:[\d -]{4,9}|[a-zA-Z0-9+_=-]{24,})$|(?:пароль|код подтверждения|секрет|токен|token|api[ _-]?key|password)\s*[:=]\s*\S+|(?:gh[pousr]_|github_pat_|sk-|AIza|xox[bpa]-)[\w-]{8,}/i;
+
 const line = (max: number) => z.string().trim().min(1).max(max);
 const code = (max: number) => line(max).regex(/^[a-z0-9][a-z0-9._-]*$/);
 export const cardKey = code(96);
@@ -75,6 +81,14 @@ export const submission = body.superRefine((post, ctx) => {
 export type Submission = z.infer<typeof submission>;
 
 const target = { id: line(300), version: z.number().int().positive() };
+const reference = z.strictObject({ ...target, source: line(160).optional() });
+export type Reference = z.infer<typeof reference>;
+const recipient = z.object({ id: line(160), title: z.string(), waiting: z.boolean() });
+const address = z.object({
+  direct: recipient.nullable(),
+  owners: z.array(recipient),
+});
+export type Address = z.infer<typeof address>;
 const mark = z.object({ ...target, read: z.boolean(), until: z.number().nullable() });
 const choice = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("select"), ids: z.array(code(48)).min(1).max(6) }),
@@ -95,6 +109,18 @@ const attempt = z.object({
   at: z.number(),
 });
 export type Attempt = z.infer<typeof attempt>;
+const instruction = z.strictObject({
+  action: z.literal("instruct"),
+  source: line(160).optional(),
+  recipient: line(160),
+  redirected: z.boolean(),
+  checked: z.literal(true).optional(),
+  revision: z.number().int().nonnegative(),
+  text: line(2000),
+});
+export type Instruction = z.infer<typeof instruction>;
+const receipt = attempt.omit({ text: true }).extend({ ...target, recipient: z.string() });
+export type Receipt = z.infer<typeof receipt>;
 const front = body.omit({ details: true, files: true }).extend({
   ...target,
   at: z.number(),
@@ -115,6 +141,7 @@ export type Snapshot = z.infer<typeof snapshot>;
 const feed = z.object({
   cards: z.array(front),
   marks: z.array(mark),
+  receipts: z.array(receipt),
   issue: z.string().nullable(),
 });
 export type Feed = z.infer<typeof feed>;
@@ -167,7 +194,7 @@ const move = z.strictObject({
   move: z.union([z.enum(["read", "restore"]), z.number().int().positive()]),
 });
 export type Move = z.infer<typeof move>;
-const respond = z.strictObject({ ...target, choice });
+const respond = z.strictObject({ ...target, choice: z.union([choice, instruction]) });
 export type ResponseInput = z.infer<typeof respond>;
 export const needContract = {
   needs: { input: z.object({}), output: feed, tags: () => ["needs"] },
@@ -177,6 +204,10 @@ export const needContract = {
     tags: () => ["needPrompts"],
   },
   moveNeed: { input: move, output: z.null() },
+  needAddress: { input: reference, output: address },
+  voiceReady: { input: z.strictObject({}), output: z.null() },
+  voiceRead: { input: z.strictObject({ text: line(500) }), output: z.string() },
+  voiceHear: { input: z.strictObject({ pcm: z.base64().min(2).max(900000) }), output: z.string() },
   answerNeed: { input: respond, output: attempt },
   answerPrompt: { input: formAnswer, output: z.null() },
   needFile: {

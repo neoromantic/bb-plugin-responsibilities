@@ -114,6 +114,10 @@ const actions: Actions = {
   },
   moveNeed: nothing,
   answerNeed: async () => ({ status: "sent", text: "", at: NOW, revision: 0 }),
+  needAddress: async () => ({ direct: null, owners: [] }),
+  voiceReady: nothing,
+  voiceRead: async () => "",
+  voiceHear: async () => "",
   answerPrompt: nothing,
   needFile: async () => ({ type: "text", content: "Разбор" }),
   subscriptionHistory: async () => [],
@@ -200,7 +204,7 @@ const queueFor = (data: Board, forms: Prompt[] = []) =>
       latestAttentionAt: p.at,
     })),
     forms,
-    { cards: [], marks: [], issue: null },
+    { cards: [], marks: [], receipts: [], issue: null },
     NOW,
   );
 function render(
@@ -383,6 +387,9 @@ test("«Нужен ты» starts with one live question above both reviews and n
   expect(page.match(/aria-checked="false"/g)).toHaveLength(3);
   expect(page).toContain("Выбери вариант");
   expect(page).toContain("Свой ответ…");
+  expect(page).toContain('aria-label="Поручение"');
+  expect(page).toContain('aria-label="Голосовой режим"');
+  expect(page).not.toContain("Включаю микрофон");
   expect(page).not.toContain("Как сейчас?");
   expect(page).not.toContain("Узлов пока нет.");
   expect(page).not.toMatch(/thr_|int_color/);
@@ -390,6 +397,7 @@ test("«Нужен ты» starts with one live question above both reviews and n
     queue: queueFor(board, [{ ...prompt, questions: null, title: "Нужно подтверждение" }]),
   }).page;
   expect(permission).toContain("Открыть тред");
+  expect(permission).toContain('aria-label="Поручение"');
   expect(permission).not.toContain("Отправить ответ");
   const empty = render("need-empty", "", { data: { ...board, reviews: null } }).page;
   expect(empty).toContain("Никто не ждёт");

@@ -47,9 +47,9 @@ Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize o
 
 ## Needs you
 
-`needs-you.png` and `needs-you-phone.png` show **«Узлы» → Нужен ты** in an isolated BB 0.50.1 runtime on 13 December 2026. Responsibilities was installed from the local source of this change. All data is synthetic. A local ACP fixture asked the built-in BB question tool for a single and a multiple choice. The other thread posted proposals with `bb signals card`. No provider credentials were used.
+`needs-you.png` and `needs-you-phone.png` show **«Узлы» → Нужен ты** in an isolated BB 0.52.0 runtime on 14 December 2026. Responsibilities was installed from the local source folder. All threads, messages and forms are synthetic.
 
-- `needs-you.png` is a 1440×1050 desktop screenshot with three options selected across two questions, before submission.
-- `needs-you-phone.png` places four 390×844 mobile browser screenshots side by side, separated by 8 px gutters. They show a single choice, a snooze sheet, two compatible steps and an update from the owner while those choices were selected. The old version can no longer be submitted.
+- `needs-you.png` is a 1440×1150 desktop screenshot with a draft instruction below a live BB form. Both questions are unanswered.
+- `needs-you-phone.png` places four 320×740 mobile browser screenshots side by side with 8 px gutters. The first shows a read result and a follow-up instruction. The other three show a voice draft, a correction with a new confirmation number and a delivery receipt. The selection stays empty. Synthetic Russian speech entered the browser through a virtual audio stream. The plugin read it with whisper.cpp and played prompts using the Mac’s local voice.
 
-Dark compact warm theme, 1× scale. No cropping, resampling or UI redrawing.
+Dark theme at 1× scale. No cropping, resampling or UI redrawing.

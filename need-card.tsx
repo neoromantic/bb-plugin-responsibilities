@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { clock, counted, days, questions as questionCount } from "./board";
 import { Choices, groups, icon, icons, Sheet, Snooze, token } from "./need-controls";
 import type { Attempt, Card, Choice, FormAnswer, Snapshot } from "./needs";
-import type { NeedItem } from "./need-queue";
+import { delivered, type NeedItem } from "./need-queue";
 import { daysAgo, type Index } from "./nodes";
 import { Failure, I, useRun, type Actions } from "./screen";
 import { ReviewFields } from "./values";
@@ -73,6 +73,8 @@ type Props = {
   revised?: NeedItem;
   stale: boolean;
   replace(item: NeedItem): void;
+  composer: ReactNode;
+  voicing: boolean;
 };
 
 export function NeedCard({
@@ -88,6 +90,8 @@ export function NeedCard({
   revised,
   stale,
   replace,
+  composer,
+  voicing,
 }: Props) {
   const post = item.kind === "post" ? item.card : null;
   const thread =
@@ -327,7 +331,7 @@ export function NeedCard({
     item.kind === "day" && item.today.done
       ? "Обзор записан"
       : section === "done"
-        ? "Прочитано. Ответ не отправлялся."
+        ? "Прочитано"
         : item.until
           ? `Отложено до ${days.format(item.until)}, ${clock.format(item.until)}`
           : null;
@@ -349,7 +353,7 @@ export function NeedCard({
     <>
       <div className="nd-scroll">
         <article className="nd-card" data-band={section === "open" ? item.band : ""}>
-          <div className={stale ? "nd-body past" : "nd-body in"}>
+          <div className={stale ? "nd-body past" : "nd-body in"} inert={voicing}>
             {!!open.length && (
               <button
                 type="button"
@@ -385,6 +389,29 @@ export function NeedCard({
                   <span>{state}</span>
                 </div>
               )
+            )}
+            {item.receipt && (
+              <div
+                className={
+                  ["cancelled", "uncertain"].includes(item.receipt.status)
+                    ? "nd-state bad"
+                    : "nd-state ok"
+                }
+              >
+                {item.receipt.status === "sent" ? icons.check : icons.clock}
+                <div>
+                  <b>
+                    {delivered[item.receipt.status]} · {clock.format(item.receipt.at)}
+                  </b>
+                  <button
+                    type="button"
+                    className="nd-s"
+                    onClick={() => actions.openThread(item.receipt!.recipient)}
+                  >
+                    Открыть тред
+                  </button>
+                </div>
+              </div>
             )}
             {post?.changed && (
               <div className="nd-state upd">
@@ -565,7 +592,7 @@ export function NeedCard({
                       <b>Тред «{item.source}»</b>
                       <small>
                         {item.kind === "post" && !item.available
-                          ? "Ответ из карточки недоступен"
+                          ? "Проверь получателя поручения"
                           : "Весь разговор"}
                       </small>
                     </span>
@@ -585,11 +612,16 @@ export function NeedCard({
           </div>
           {!sheet && <Failure error={error} />}
           <div className="nd-dock">
-            <div className="nd-pri">{main}</div>
-            {secondary && <div className="nd-sec">{secondary}</div>}
+            {composer}
+            {!voicing && (
+              <div className="nd-acts">
+                <div className="nd-pri">{main}</div>
+                {secondary && <div className="nd-sec">{secondary}</div>}
+              </div>
+            )}
           </div>
         </article>
-        {after && (
+        {after && !voicing && (
           <button type="button" className="nd-nextup" disabled={busy} onClick={() => next()}>
             Дальше
             <span>
