@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { experimental_PluginRpcRefusal as Refusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { answerForm, describePrompt } from "./need-forms";
 import { DAY } from "./board";
-import { assess, candidate, decisionInput } from "./need-model";
+import { assess, candidate, decisionInput, explicitChoice } from "./need-model";
 import {
   cardKey,
   submission,
@@ -139,7 +139,7 @@ export function needsStore(bb: BbPluginApi, db: Db, enabled: () => boolean) {
         }
         const result = input ? await assess(setting, input, signal) : null;
         if (signal.aborted) return;
-        const skip = row.automatic && !result?.waiting;
+        const skip = row.automatic && (!result || (!result.waiting && !explicitChoice(post)));
         const updated = db
           .prepare(
             "UPDATE need_cards SET assessed=?, priority=?, lead=?, withdrawn=? WHERE id=? AND version=? AND withdrawn=0",
@@ -207,7 +207,10 @@ export function needsStore(bb: BbPluginApi, db: Db, enabled: () => boolean) {
     if (
       db
         .prepare(
-          "INSERT INTO need_cards (id,version,thread,source,at,body,automatic) VALUES (?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET version=excluded.version, source=excluded.source, at=excluded.at, body=excluded.body, withdrawn=0, assessed=0 WHERE version<excluded.version",
+          `INSERT INTO need_cards (id,version,thread,source,at,body,automatic) VALUES (?,?,?,?,?,?,1)
+           ON CONFLICT(id) DO UPDATE SET version=excluded.version, source=excluded.source,
+           at=excluded.at, body=excluded.body, withdrawn=0, assessed=0
+           WHERE version<excluded.version OR (version=excluded.version AND withdrawn=1 AND body<>excluded.body)`,
         )
         .run(id, at, thread.id, title(thread), at, JSON.stringify(post)).changes
     )
@@ -230,11 +233,12 @@ export function needsStore(bb: BbPluginApi, db: Db, enabled: () => boolean) {
       for (const t of threads) {
         if (signal.aborted) return;
         const time = at.get(t.id)!;
+        const previous = get(`auto:${t.id}`);
         if (
           t.status !== "idle" ||
           t.queuedWork !== "none" ||
           t.hasPendingInteraction ||
-          get(`auto:${t.id}`)?.version === time
+          (previous?.version === time && !previous.withdrawn)
         )
           continue;
         const { output } = await sdk.threads.output({ threadId: t.id, signal });

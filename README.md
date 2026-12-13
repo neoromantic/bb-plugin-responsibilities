@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.12.0 release:
+For the published 0.12.1 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.12.0 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.12.1 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.12.0 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.12.1 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -151,7 +151,7 @@ Use `choices.mode` of `one` for alternatives or `many` for compatible steps only
 
 Leave **Needs you · Gemini Decision 1** blank for local operation. To enable it, set the field to `env` for the BB server’s `GEMINI_API_KEY` or the absolute path of a dotenv file containing it. Never paste a key in plugin settings. The plugin calls the [Google Decisions API](https://aistudio.google.com/docs/decisions-api) directly. Your provider’s [rates](https://aistudio.google.com/docs/pricing) and data terms apply.
 
-The model ranks cards within their group, chooses a lead from the author's facts and checks whether a recent reply really asks for your input. It receives a title and short facts, or a possible request and adjacent sentences from an idle thread's latest reply. On startup the plugin checks unread results from the last 72 hours. Inferred questions expire after 72 hours or when work resumes. **Уже решено** dismisses one without replying.
+The model ranks cards within their group, chooses a lead from the author's facts and checks whether a recent reply really asks for your input. It receives a title and short facts, or a possible request and adjacent sentences from an idle thread's latest reply. A numbered question with an explicit default stays together with its recommendation even if the model is unsure. No option is selected. On startup the plugin checks unread results from the last 72 hours. Inferred questions expire after 72 hours or when work resumes. **Уже решено** dismisses one without replying.
 
 Use `private: true` to exclude a submitted card from model processing. Bookmarks, form contents, actions, details, links and attachments are excluded. Text is filtered for credentials, URLs and paths before transmission. This cannot guarantee that a passage contains no personal information. Keep the setting empty if replies must stay local. The model cannot create an action, grant permissions or send a message. When a model error is shown, forms and posted cards remain available.
 
