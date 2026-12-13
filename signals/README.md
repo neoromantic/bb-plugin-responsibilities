@@ -106,6 +106,26 @@ same numbers for every thread without texts, plus the sources and metrics.
 `revision`. For a batch of file changes, `brief` holds the batch summary and the paths chosen for this
 subscription's interest, never another interest's evidence.
 
+### SideQuestions
+
+For repeated, costly mistakes, check the input and the decision rule first. In Signals, check the
+interest revision, source, object and file filters, and whether `--exact` bypassed Jev. Use the
+existing bar adjustment above as the baseline. Raising the bar cannot fix a noisy item scoring
+higher than a useful one. `ack` and `noise` cover only matches, so include independently labelled
+cases that the current rule misses.
+
+1. Use only made-up cases with live actions disabled. Decide up front what each error costs and what
+   improvement would justify extra calls. Keep related events, revisions and retellings of the
+   same task together. Reserve whole groups for a final test before tuning anything.
+2. Compare three variants on the same model version, starting state and information available at
+   decision time. Ask the direct question alone, retune it without new questions, then try adding
+   questions about independent features (e.g. “Did the deadline change?” and “Is the task closed?”).
+   Choose questions, weights and thresholds on the tuning groups only.
+3. Freeze the variants. On the held-out groups, compare which errors each variant fixes or adds.
+   Count misses and false alarms separately. Score other outputs against their own goals. Measure
+   cost per decision and latency (median and p95). Account for tuning costs separately. Keep the
+   simpler approach unless the gain over the best simple variant justifies the cost and delay.
+
 ## Delivery
 
 For each due thread the tick claims up to 30 matched items (about 12,000 characters) in SQLite
