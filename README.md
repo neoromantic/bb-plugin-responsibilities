@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.12.1 release:
+For the published 0.12.2 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.12.1 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.12.2 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.12.1 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.12.2 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -121,6 +121,7 @@ To start:
 ![A BB question with a single choice and a multiple choice on the same card](assets/needs-you.png)
 
 - Pending BB forms, decisions and stalled work come first. A failed turn, failed queued message or disconnected host appears after 30 minutes and drops out after a week. Scheduled reviews follow, then optional proposals, results and bookmarks. Older batches come last.
+- Within a group, equal scores put available choices first, followed by applied changes, other results and notices. Personal bookmarks come last in their group. More recent cards break remaining ties. This order also works locally for private cards. An unfinished check alone never counts as a request for input.
 - On an ordinary BB question, choose an option, several when allowed or write your own. **Отправить ответ** submits the whole form. Approvals, secrets and unsupported prompts open in BB. There is no automatic answer or retry.
 - On a thread's proposal, accept compatible steps, decline or send a correction. The owner gets a BB message with the decision. A request to undo an applied change requires confirmation, including its safety condition. The owner must verify the condition, perform the change and report back. Delivery alone never confirms an undo.
 - **Прочитано** sends nothing. **Пропустить** leaves the card open. **Отложить** sets a return time without extending a deadline. These controls leave the thread's read state alone. A new version replaces the old choices and requires a fresh decision.

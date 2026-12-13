@@ -59,6 +59,15 @@ const REVIEWS = {
 };
 const order = { waits: 0, today: 1, anytime: 2 };
 
+function localOrder(item: Entry) {
+  if (item.kind !== "post" || item.band !== "anytime") return 0;
+  const { card, available } = item;
+  if (available && (card.choices || card.kind === "initiative" || card.kind === "question"))
+    return 0;
+  if (card.kind === "result") return card.applied ? 1 : 2;
+  return card.kind === "bookmark" ? 4 : 3;
+}
+
 export function needQueue(
   reviews: Board["reviews"],
   threads: readonly Live[],
@@ -190,7 +199,7 @@ export function needQueue(
         label: LABELS[card.kind],
         source: t?.displayTitle ?? card.source,
         band: waits || lost ? "waits" : "anytime",
-        priority: lost ? 4 : card.priority,
+        priority: lost ? 4 : card.kind === "bookmark" ? 0 : card.priority,
       },
       pending === "sent" || pending === "queued",
     );
@@ -201,6 +210,7 @@ export function needQueue(
       Number(a.kind === "post" && a.card.backlog === true) -
         Number(b.kind === "post" && b.card.backlog === true) ||
       b.priority - a.priority ||
+      localOrder(a) - localOrder(b) ||
       b.at - a.at ||
       a.id.localeCompare(b.id),
   );
