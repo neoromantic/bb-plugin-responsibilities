@@ -99,6 +99,8 @@ export const SCREEN_CSS = String.raw`
   & .pin { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0 6px; padding: 0 8px; border-radius: 6px; width: calc(100% - 12px); color: var(--fg); }
   & .pin:hover { background: var(--hover); } & .pin.sel { background: var(--sel); box-shadow: inset 2px 0 var(--pri); }
   & .pin .cnt { margin-left: auto; }
+  & .pin .extra { margin-left: auto; color: var(--sub); font-size: 12px; font-weight: 400; }
+  & .pin .extra + .cnt { margin-left: 0; }
   & .cnt { background: var(--pri); color: var(--prifg); border-radius: 999px; font-size: 10.5px; font-weight: 600; padding: 0 6px; line-height: 16px; min-width: 16px; text-align: center; white-space: nowrap; }
   & .cnt.soft { background: none; color: var(--sub); font-weight: 500; padding: 0; }
   & .seg { display: flex; margin: 8px 8px 6px; padding: 2px; background: color-mix(in oklab, var(--fg) 7%, var(--bg)); border-radius: 8px; }
@@ -121,11 +123,7 @@ export const SCREEN_CSS = String.raw`
   & .grp span { margin-left: auto; font-weight: 400; }
   & .empty { color: var(--sub); padding: 14px 10px; font-size: 12.5px; }
 
-  /* «Нужен ты» as a tab beside a thread, 320–420px: the answer field takes its own line once the button no longer fits */
   &.nx-tab { height: 100%; overflow: auto; padding: 12px; }
-  &.nx-tab .ask { padding: 12px 13px 10px; }
-  &.nx-tab .ask-meta { flex-wrap: wrap; }
-  &.nx-tab .ask-foot { flex-wrap: wrap; } &.nx-tab .ask-foot input { flex: 1 1 180px; }
 
   /* the page: centre and card */
   &.nx-page { height: 100%; container: nxp / inline-size; position: relative; }
@@ -156,28 +154,7 @@ export const SCREEN_CSS = String.raw`
   & .via { color: var(--sub); font-size: 12px; } & .grow { flex: 1; }
   & .hint { color: var(--mut); font-size: 12.5px; margin: 7px 0 0; }
 
-  /* asks */
-  & .ask { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 12px; margin-bottom: 10px; background: var(--bg); }
-  & .ask.value { background: var(--tint); border-color: color-mix(in oklab, var(--pri) 30%, var(--bg)); }
-  & .ask-meta { display: flex; gap: 8px; align-items: center; font-size: 11.5px; color: var(--sub); margin-bottom: 5px; }
-  & .ask-meta .due { margin-left: auto; white-space: nowrap; } & .ask-meta .due.you { color: var(--warn); }
-  & .ask h3 { font-size: 14.5px; line-height: 1.4; font-weight: 600; margin: 0 0 4px; } & .ask.value h3 { font-size: 16px; }
-  & .ask .ctx { color: var(--mut); margin: 0 0 10px; white-space: pre-line; }
-  & .opts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-  & .opt { display: grid; grid-template-columns: 20px 1fr auto; gap: 2px 8px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; width: 100%; align-items: baseline; background: var(--bg); }
-  & .opt:hover:enabled { border-color: var(--pri); background: color-mix(in oklab, var(--pri) 5%, var(--bg)); }
-  & .opt .n { font: 11px/16px var(--font-mono, ui-monospace, monospace); color: var(--sub); border: 1px solid var(--line); border-radius: 4px; width: 17px; text-align: center; }
-  & .opt .ol { font-weight: 550; } & .opt .oe { grid-column: 2 / 4; color: var(--mut); font-size: 12.5px; }
-  & .opt .tag { font-size: 11px; color: var(--sub); white-space: nowrap; }
-  & .opt.pick { border-color: var(--pri); box-shadow: inset 0 0 0 1px var(--pri); }
-  & .ask.value .opt { padding: 10px 12px; } & .ask.value .ol { font-size: 13.5px; font-weight: 500; line-height: 1.4; grid-column: 2 / 4; }
-  & .voices { margin: 8px 0 0; padding: 0 0 0 10px; border-left: 2px solid var(--line); list-style: none; color: var(--mut); font-size: 12.5px; }
-  & .ask-foot { display: flex; gap: 10px; align-items: center; margin-top: 9px; }
-  & .ask-foot input { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 0 10px; outline: none; }
-  & .ask-foot input:focus { border-color: var(--pri); } & .ask-foot input::placeholder { color: var(--sub); }
   & .note { font-size: 12px; color: var(--sub); margin: 9px 0 0; }
-  & .done { display: flex; gap: 9px; align-items: center; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 14px; margin-bottom: 10px; color: var(--mut); }
-  & .done .ok { color: var(--ok); } & .done .link { margin-left: auto; } & .done b { font-weight: 600; }
   & .wait { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 6px; width: 100%; }
   & .wait:hover { background: var(--hover); } & .wait .w1 { flex: 1; min-width: 0; }
   & .wait .wt { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -340,9 +317,6 @@ export const SCREEN_CSS = String.raw`
   & .tile { border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; display: block; width: 100%; } & .tile:hover { border-color: var(--pri); }
   & .tile .tn { font-weight: 600; display: flex; gap: 6px; align-items: center; } & .tile .ts { color: var(--mut); font-size: 12.5px; margin-top: 3px; display: flex; gap: 6px; align-items: center; }
   & .bar { height: 8px; border-radius: 99px; background: var(--hover); overflow: hidden; margin: 8px 0 4px; } & .bar i { display: block; height: 100%; background: var(--pri); border-radius: 99px; min-width: 4px; }
-  & .rpick { display: flex; flex-wrap: wrap; gap: 6px; } & .rpick .tag2.on { background: var(--fg); color: var(--bg); border-color: var(--fg); } & .rpick .tag2.on .gl { color: var(--bg); }
-  & .rrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line2); }
-  & .rn { font-weight: 550; } & .rn small { display: block; font-weight: 400; color: var(--sub); font-size: 11.5px; }
 
   /* «Ритмы»: the tree with a strip of weeks per node; the marks keep their hue in both themes */
   --look: #2a6bc0; --ask: #a86e00;

@@ -44,3 +44,12 @@ Dark theme, BB's default sidebar width, 1440×900 CSS pixels at 2× scale; PNGs 
 `nodes-rhythms.png` is an unmodified screenshot of official BB 0.50.1 with Responsibilities from this change, installed from its local source into an isolated disposable runtime with its own data and notes folders, captured on 7 December 2026. It shows **«Узлы» → Ритмы** for two synthetic responsibilities, «Мастерская» and «Блог», each with a real thread. **Looks** sent every look in the picture and the threads answered them; to show several days at once, the times of the earlier looks and the start of the watched stretch were moved back in the isolated plugin database. No real cards, threads or names appear.
 
 Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize or UI redraw.
+
+## Needs you
+
+`needs-you.png` and `needs-you-phone.png` show **«Узлы» → Нужен ты** in an isolated BB 0.50.1 runtime on 13 December 2026. Responsibilities was installed from the local source of this change. All data is synthetic. A local ACP fixture asked the built-in BB question tool for a single and a multiple choice. The other thread posted proposals with `bb signals card`. No provider credentials were used.
+
+- `needs-you.png` is a 1440×1050 desktop screenshot with three options selected across two questions, before submission.
+- `needs-you-phone.png` places four 390×844 mobile browser screenshots side by side, separated by 8 px gutters. They show a single choice, a snooze sheet, two compatible steps and an update from the owner while those choices were selected. The old version can no longer be submitted.
+
+Dark compact warm theme, 1× scale. No cropping, resampling or UI redrawing.

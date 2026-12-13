@@ -2,7 +2,7 @@
 
 Find the BB threads that need your attention, including subthreads. Responsibilities marks failures, questions and unread results, and filters the sidebar so you can work through them. It also adds **New child thread** and optional highlighting for threads you list as managers.
 
-Optionally, **Nodes** keeps a tree of responsibilities and values as Markdown notes, each node with its own BB thread, and lets agent threads subscribe to signals from sources and watched folders. Nodes is off until you turn it on; the rest of the plugin works without it.
+When **Nodes** is on, **«Узлы»** opens on **«Нужен ты»**. Review one question, decision or result at a time, across threads. Nodes also keeps a tree of responsibilities and values as Markdown notes, each node with its own BB thread, and lets agent threads subscribe to signals from sources and watched folders. Nodes is optional and off by default.
 
 ![Responsibilities in BB with synthetic example threads](assets/responsibilities.png)
 
@@ -22,13 +22,13 @@ For the published 0.11.7 release:
 bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.11.7 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. To change a pinned version or source, save the plugin settings, remove its registration, install the desired version, then restore those settings individually. Removal resets settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.11.7 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
 The plugin's stable ID is `responsibilities`. No external account or service is needed.
 
-Updating from an earlier version changes nothing that runs: the new Nodes, collector and Files switches start off, and your Recent, theme and managers settings, hidden-from-Recent marks and seen records stay.
+Updates preserve your Nodes, collector, Files, Recent, theme and managers settings, hidden-from-Recent marks and seen records. If you already use Nodes, the new queue is its starting screen. Model processing is a separate opt-in.
 
 Existing users: [migration reference](https://github.com/neoromantic/bb-plugin-subthread-columns/blob/main/MIGRATION.md).
 
@@ -111,8 +111,49 @@ Nodes is a tree of responsibilities and values kept as Markdown notes in a folde
 To start:
 
 1. In the plugin settings, set **Nodes data folder** (state, the journal and your own rule overrides; created if missing) and **Nodes notes folder** (an existing folder of Markdown notes, outside the data folder), then turn on **Nodes («Узлы»)**.
-2. Open **«Узлы»** and name your first responsibility. The plugin creates it and the root of values in the notes folder, filed under BB's personal project.
+2. Open **«Узлы»** and name your first responsibility. If a card is already open, tap the queue counter to find the setup form. The plugin creates it and the root of values in the notes folder, filed under BB's personal project.
 3. Grow the tree from the screen or from an agent thread with the `mgr` command.
+
+### Needs you
+
+**«Узлы» → Нужен ты** shows one card. The **Needs you** sidebar filter still filters the thread list independently. Open the counter to jump to another item, return to a snoozed one or check **Разобрано**. The badge counts items waiting on you and the open daily review. Other cards have a separate muted count.
+
+![A BB question with a single choice and a multiple choice on the same card](assets/needs-you.png)
+
+- Pending BB forms, decisions and stalled work come first. A failed turn, failed queued message or disconnected host appears after 30 minutes and drops out after a week. Scheduled reviews follow, then optional proposals, results and bookmarks. Older batches come last.
+- On an ordinary BB question, choose an option, several when allowed or write your own. **Отправить ответ** submits the whole form. Approvals, secrets and unsupported prompts open in BB. There is no automatic answer or retry.
+- On a thread's proposal, accept compatible steps, decline or send a correction. The owner gets a BB message with the decision. A request to undo an applied change requires confirmation, including its safety condition. The owner must verify the condition, perform the change and report back. Delivery alone never confirms an undo.
+- **Прочитано** sends nothing. **Пропустить** leaves the card open. **Отложить** sets a return time without extending a deadline. These controls leave the thread's read state alone. A new version replaces the old choices and requires a fresh decision.
+- A submitted answer is stored against its card and version. If delivery is uncertain, check the original thread before acting. The plugin keeps the receipt and will not resend the same decision. A correction is a new message.
+
+![Phone views of a proposal, snooze times, compatible steps and a card revised while open](assets/needs-you-phone.png)
+
+#### Post from a thread
+
+With Nodes enabled, run these commands in the thread that owns the result. The signals collector may be off.
+
+```sh
+bb signals card help
+bb signals card put cover 1 '{"kind":"result","title":"Cover on a phone","summary":"The new headline fits on two lines.","tried":"Checked narrow and wide screens.","choices":{"mode":"many","options":[{"id":"print","label":"Prepare a print version"},{"id":"tablet","label":"Check a tablet"}]}}'
+bb signals card show cover
+bb signals card put cover 2 '{"kind":"result","title":"Cover on a phone","summary":"The headline fits on a phone and a tablet.","changed":"Added tablet verification."}'
+bb signals card list
+bb signals card withdraw cover 2
+```
+
+Keep the same lowercase key within a thread. Repeating a version with the same fields returns the existing state. To update, send the full card at the next version with `changed`. Withdraw a resolved request or set `expiresAt` in epoch milliseconds. Use `backlog: true` for historical work.
+
+A card requires `kind` (question, initiative, result, notice or bookmark), `title` and `summary`. Add concise facts in `context`, `tried`, `applied` and `remaining`. Use `details` for a longer account. Include up to five `links` with a label and HTTP(S) or Telegram message URL, and up to three `files` with a label and relative path in the owner's BB thread storage. Text, PNG, JPEG or WebP files up to 1 MiB each are copied into the card. A personal bookmark has a title, summary and links, with no suggested actions.
+
+Use `choices.mode` of `one` for alternatives or `many` for compatible steps only, with up to six options. Offer `undo` only for a verified reversible result with `applied`. Include its `action`, `condition` and `proof`. Keep credentials, system confirmations and raw logs out of cards. The [submission schema](needs.ts) lists field limits.
+
+#### Optional model processing
+
+Leave **Needs you · Gemini Decision 1** blank for local operation. To enable it, set the field to `env` for the BB server’s `GEMINI_API_KEY` or the absolute path of a dotenv file containing it. Never paste a key in plugin settings. The plugin calls the [Google Decisions API](https://aistudio.google.com/docs/decisions-api) directly. Your provider’s [rates](https://aistudio.google.com/docs/pricing) and data terms apply.
+
+The model ranks cards within their group, chooses a lead from the author's facts and checks whether a recent reply really asks for your input. It receives a title and short facts, or a possible request and adjacent sentences from an idle thread's latest reply. On startup the plugin checks unread results from the last 72 hours. Inferred questions expire after 72 hours or when work resumes. **Уже решено** dismisses one without replying.
+
+Use `private: true` to exclude a submitted card from model processing. Bookmarks, form contents, actions, details, links and attachments are excluded. Text is filtered for credentials, URLs and paths before transmission. This cannot guarantee that a passage contains no personal information. Keep the setting empty if replies must stay local. The model cannot create an action, grant permissions or send a message. When a model error is shown, forms and posted cards remain available.
 
 ### Responsibilities
 
@@ -203,13 +244,13 @@ Other plugins can read the same records through BB's cross-plugin RPC with `plug
 
 ## Data and access
 
-This is a full-trust BB plugin. It reads thread metadata and thread events. It stores result and seen timestamps, hidden-from-Recent marks, the layout of the values scheme, the sender thread and the Files folders in its own local SQLite database. It reads the managers file you configure. If an older attention database exists, it imports records from a temporary copy and scans thread history for missed completed results; see the migration reference above. It adds no telemetry.
+This is a full-trust BB plugin. It reads thread metadata and thread events. It stores result and seen timestamps, hidden-from-Recent marks, the layout of the values scheme, the sender thread the Files folders, posted cards, attachment snapshots, review state and delivery receipts in its own local SQLite database. It reads the managers file you configure. If an older attention database exists, it imports records from a temporary copy and scans thread history for missed completed results; see the migration reference above. It adds no telemetry.
 
-With Nodes on, the plugin runs the bundled `mgr` (Bun) and the signals runtime (Python) on the BB server's machine. They read and write only the data folder and the notes folder you set, and talk to BB through the `bb` CLI. If the notes folder is a Git repository, `vault-note commit`, which node threads run after editing a note, commits that note and, when the repository has an `origin` remote, merges and pushes the current branch there (`--no-push` keeps the commit local). The collector runs the source adapters you register, which reach their services with your local credentials, and the Jev command you set, which receives the items' text and, for folders, the folder, kinds of change and what each folder allows to send (paths, or paths with excerpts), up to 1,800 characters per question. Apart from that push, the plugin itself calls no external service. Threads that `mgr` starts for nodes, the guide and executors use BB's **Full Access** permission mode, so their provider can run commands and edit files without asking. Delivering signals sends messages in BB from the hidden «Сигналы» thread, and starting a node's thread runs its provider like any BB thread. BB and your configured providers have their own data handling and telemetry settings. It uses BB’s SDK and SQLite driver plus Zod; React and the composer come from BB. Sending a child thread uses the provider and account you select in BB, with that provider’s normal access requirements and costs.
+With Nodes on, the plugin runs the bundled `mgr` (Bun) and the signals runtime (Python) on the BB server's machine. They read and write only the data folder and the notes folder you set, and talk to BB through the `bb` CLI. If the notes folder is a Git repository, `vault-note commit`, which node threads run after editing a note, commits that note and, when the repository has an `origin` remote, merges and pushes the current branch there (`--no-push` keeps the commit local). The collector runs the source adapters you register, which reach their services with your local credentials, and the Jev command you set, which receives the items' text and, for folders, the folder, kinds of change and what each folder allows to send (paths, or paths with excerpts), up to 1,800 characters per question. If enabled, [model processing](#optional-model-processing) sends short excerpts to Google. Threads that `mgr` starts for nodes, the guide and executors use BB's **Full Access** permission mode, so their provider can run commands and edit files without asking. Delivering signals sends messages in BB from the hidden «Сигналы» thread, and starting a node's thread runs its provider like any BB thread. BB and your configured providers have their own data handling and telemetry settings. It uses BB’s SDK and SQLite driver plus Zod; React and the composer come from BB. Sending a child thread uses the provider and account you select in BB, with that provider’s normal access requirements and costs.
 
 ## Develop
 
-Use Bun 1.4.3 and Node 24, and Python 3.11 or later for the signals tests (the runtime itself runs on 3.9). The lockfile pins BB 0.50.1, SDK 0.6.157 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
+Use Bun 1.4.5 and Node 24, and Python 3.11 or later for the signals tests (the runtime itself runs on 3.9). The lockfile pins BB 0.50.1, SDK 0.6.157 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
 
 ```sh
 bun install --frozen-lockfile

@@ -4,6 +4,10 @@ The signals runtime collects new items from sources, matches them to the interes
 registered, and delivers matches through the plugin. Threads use it as `bb signals …`. The plugin
 runs it with Python 3.9 or later; it needs no packages beyond the standard library.
 
+To put a question or result into **«Нужен ты»**, use [`bb signals card`](../README.md#post-from-a-thread)
+in the thread that owns it. The plugin handles cards directly when Nodes is on, even with the
+collector off. They do not create a subscription or acknowledge a signal.
+
 ## Processes and environment
 
 | Command                                                                                                           | Who runs it                     | What it does                                                                                                                                             |

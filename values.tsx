@@ -55,38 +55,30 @@ const said = (quote: string) => (quote.startsWith("«") ? quote : `«${quote}»`
 
 type Today = NonNullable<NonNullable<Board["reviews"]>["today"]>;
 
-/** The day's review from «Жизнь целиком»: what matters today (up to three, the focus of the day) and how the values of the day are. */
-export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; actions: Actions }) {
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+export function ReviewFields({
+  ix,
+  today,
+  picked,
+  setPicked,
+  states,
+  setStates,
+}: {
+  ix: Index;
+  today: Today;
+  picked: ReadonlySet<string>;
+  setPicked(next: Set<string>): void;
+  states: ReadonlyMap<string, number>;
+  setStates(next: Map<string, number>): void;
+}) {
   const [other, setOther] = useState<string | null>(null);
-  const [states, setStates] = useState<ReadonlyMap<string, number>>(
-    () =>
-      new Map(
-        today.toAssess.flatMap((row) => (row.prefill ? [[row.key, row.prefill.s] as const] : [])),
-      ),
-  );
-  const { busy, error, run } = useRun();
   if (today.done) {
     const chosen = ix.board.focus
       .filter((focus) => focus.by === "review:day")
       .map((focus) => ix.title(focus.key));
     return (
-      <div className="done">
-        <span className="ok">✓</span>
-        <span>
-          <b>Обзор дня:</b> пройден
-          {chosen.length ? `; сегодня в фокусе — ${chosen.join(", ")}` : ""}
-        </span>
-        <button
-          type="button"
-          className="link"
-          disabled={busy}
-          onClick={() => run(actions.reviewUndo)}
-        >
-          Отменить
-        </button>
-        <Failure error={error} />
-      </div>
+      <p className="nd-lead">
+        {chosen.length ? `В фокусе сегодня — ${chosen.join(", ")}.` : "Обзор дня пройден."}
+      </p>
     );
   }
   const offered = new Set(today.focusCandidates.map((candidate) => candidate.key));
@@ -108,14 +100,9 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
     setPicked(next);
   };
   return (
-    <article className="ask rev">
-      <div className="ask-meta">
-        <span>Жизнь целиком · обзор дня</span>
-        <span className="due you">минута</span>
-      </div>
-      <h3>Что тебе сегодня важнее?</h3>
-      <p className="ctx">До трёх: ценность, проект или человек. Это фокус на сегодня.</p>
-      <div className="rpick">
+    <>
+      <p className="nd-lead">Выбери до трёх ценностей, проектов или людей. Это фокус на сегодня.</p>
+      <div className="nd-pick">
         {[
           ...today.focusCandidates,
           ...[...picked].filter((key) => !offered.has(key)).map((key) => ({ key, why: null })),
@@ -125,7 +112,8 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
             <button
               key={candidate.key}
               type="button"
-              className={`tag2${picked.has(candidate.key) ? " on" : ""}`}
+              className="nd-chip"
+              disabled={picked.size >= 3 && !picked.has(candidate.key)}
               aria-pressed={picked.has(candidate.key)}
               title={candidate.why ?? undefined}
               onClick={() => pick(candidate.key)}
@@ -138,7 +126,7 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
         {other === null ? (
           <button
             type="button"
-            className="tag2 plain"
+            className="nd-chip"
             style={{ cursor: "pointer" }}
             onClick={() => setOther("")}
           >
@@ -158,12 +146,12 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
         )}
       </div>
       {found.length > 0 && (
-        <div className="rpick" style={{ marginTop: 6 }}>
+        <div className="nd-pick" style={{ marginTop: 6 }}>
           {found.map((node) => (
             <button
               key={node.key}
               type="button"
-              className="tag2"
+              className="nd-chip"
               disabled={picked.size >= 3}
               onClick={() => {
                 pick(node.key);
@@ -176,20 +164,36 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
           ))}
         </div>
       )}
-      {today.toAssess.length > 0 && <h3 style={{ marginTop: 16 }}>Как сейчас?</h3>}
+      {today.toAssess.length > 0 && <h4 className="nd-h2">Как сейчас?</h4>}
       {today.toAssess.map((row) => (
-        <div key={row.key} className="rrow">
-          <span className="rn">
+        <div key={row.key} className="nd-rate">
+          <span className="n">
             {ix.title(row.key)}
-            {row.prefill && <small>{row.prefill.text}. Верно?</small>}
+            {row.prefill && !states.has(row.key) && (
+              <small>{row.prefill.text}. Нажми, если верно.</small>
+            )}
           </span>
-          <span className="try">
+          <span className="nd-try">
             {ix.board.arithmetic.states.map((word, index) => (
               <button
                 key={word}
                 type="button"
-                className={states.get(row.key) === index - 2 ? "on" : ""}
-                onClick={() => setStates(new Map(states).set(row.key, index - 2))}
+                aria-pressed={states.get(row.key) === index - 2}
+                className={
+                  states.has(row.key)
+                    ? states.get(row.key) === index - 2
+                      ? "on"
+                      : ""
+                    : row.prefill?.s === index - 2
+                      ? "hint"
+                      : ""
+                }
+                onClick={() => {
+                  const next = new Map(states);
+                  if (next.get(row.key) === index - 2) next.delete(row.key);
+                  else next.set(row.key, index - 2);
+                  setStates(next);
+                }}
               >
                 {word}
               </button>
@@ -197,21 +201,7 @@ export function ReviewCard({ ix, today, actions }: { ix: Index; today: Today; ac
           </span>
         </div>
       ))}
-      <div className="ask-foot" style={{ justifyContent: "flex-end" }}>
-        <button
-          type="button"
-          className="btn pri"
-          disabled={busy || (!picked.size && !states.size)}
-          onClick={() => run(() => actions.review([...picked], [...states]))}
-        >
-          Готово
-        </button>
-      </div>
-      <p className="note">
-        Оценки лягут на схему. У недели, месяца, квартала и года свои обзоры, длиннее.
-      </p>
-      <Failure error={error} />
-    </article>
+    </>
   );
 }
 

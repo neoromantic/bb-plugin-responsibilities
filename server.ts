@@ -31,6 +31,7 @@ import {
 } from "./files";
 import { RECENT_DEFAULTS } from "./filter";
 import { threadContexts } from "./instructions";
+import { CARD_USAGE, NEED_TABLES, needsStore } from "./need-store";
 import { MIGRATION_TABLE, importAttention, markScanned, scanCompletedTurns } from "./migrate";
 import {
   expand,
@@ -178,6 +179,17 @@ export default function plugin(bb: BbPluginApi) {
         .regex(OWNER_ID, "Use lowercase letters, digits, - and _")
         .refine((id) => id !== "review" && id !== "data", "This ID is taken by the reviews"),
     },
+    decisionSource: {
+      type: "string",
+      label: "Needs you · Gemini Decision 1",
+      description:
+        "Off when empty. Use env for the server’s GEMINI_API_KEY or give the absolute path of a .env file containing it. Sends short card facts and possible requests from recent unread replies to Google. Never paste a key.",
+      default: "",
+      experimental_schema: z.union([
+        z.literal("env"),
+        absolutePath((path) => (kind(path) === "file" ? null : "File not found")),
+      ]),
+    },
     collector: {
       type: "boolean",
       label: "Signals collector",
@@ -225,6 +237,7 @@ export default function plugin(bb: BbPluginApi) {
     SIGNAL_SENDER_TABLE,
     FILES_TABLE,
     ...LOOK_TABLES,
+    ...NEED_TABLES,
   ]);
   const places = () =>
     Object.fromEntries(
@@ -254,11 +267,12 @@ export default function plugin(bb: BbPluginApi) {
   };
   for (const event of ["thread.active", "thread.failed"] as const)
     bb.events.on(event, ({ thread }) => {
+      needs.retire(thread.id);
       if (event === "thread.failed") looks.revisit(thread.id);
       if (backInRecent(thread.id)) changed([thread.id]);
     });
 
-  bb.events.on("thread.idle", async ({ thread }) => {
+  bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     if (thread.originPluginId === bb.pluginId && thread.id === savedSignalSender(db)) {
       await bb.sdk.threads.stop({ threadId: thread.id });
       return;
@@ -283,6 +297,7 @@ export default function plugin(bb: BbPluginApi) {
       db.prepare(
         "INSERT INTO attention (thread_id, result_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET result_at = max(coalesce(result_at, 0), excluded.result_at)",
       ).run(thread.id, at);
+      if (lastAssistantText) needs.consider(thread, at, lastAssistantText);
     } else if (thread.parentThreadId === null) {
       db.prepare(
         "INSERT INTO attention (thread_id, quiet_attention_at) VALUES (?, ?) ON CONFLICT DO UPDATE SET quiet_attention_at = max(coalesce(quiet_attention_at, 0), excluded.quiet_attention_at)",
@@ -305,6 +320,7 @@ export default function plugin(bb: BbPluginApi) {
       collector: false,
       looks: false,
       jevCli: "",
+      decisionSource: "",
       managersFile: "",
     },
     tools,
@@ -313,6 +329,11 @@ export default function plugin(bb: BbPluginApi) {
   let childRules: string | null = null;
   let contexts: ReturnType<typeof threadContexts> | null = null;
   const ready = () => (current.nodes.on && current.nodes.ready ? current.nodes : null);
+  const needs = needsStore(bb, db, () => !!ready());
+  for (const event of ["thread.archived", "thread.deleted"] as const)
+    bb.events.on(event, ({ thread }) => needs.archived(thread.id));
+  bb.events.on("message.dispatched", ({ entry }) => needs.settled(entry.id, "sent"));
+  bb.events.on("message.cancelled", ({ entry }) => needs.settled(entry.id, "cancelled"));
   const collecting = () => current.collector.on && current.collector.ready;
 
   const findTools = async () => {
@@ -570,6 +591,7 @@ export default function plugin(bb: BbPluginApi) {
       boardText = "";
     }
     signals = null;
+    needs.configure(home ? next.decisionSource : "");
     rewatch();
     generation++;
     wake.dispatchEvent(new Event("change"));
@@ -578,6 +600,7 @@ export default function plugin(bb: BbPluginApi) {
   };
 
   const switchesOf = (values: Awaited<ReturnType<typeof settings.get>>) => ({
+    decisionSource: values.decisionSource,
     nodes: values.nodes,
     dataFolder: values.dataFolder,
     notesFolder: values.notesFolder,
@@ -598,9 +621,13 @@ export default function plugin(bb: BbPluginApi) {
       loaded.resolve();
       while (!signal.aborted) {
         await sleep(BOARD_REFRESH_MS, undefined, { signal }).catch(() => {});
-        if (!signal.aborted) await refreshBoard();
+        if (!signal.aborted) {
+          needs.resume();
+          await refreshBoard();
+        }
       }
       watcher?.close();
+      needs.configure("");
     },
   });
 
@@ -633,7 +660,10 @@ export default function plugin(bb: BbPluginApi) {
     },
     warn: (message) => bb.log.warn(message),
   });
-  bb.events.on("interaction.pending", ({ thread }) => looks.revisit(thread.id));
+  bb.events.on("interaction.pending", ({ thread }) => {
+    bb.rpc.experimental_invalidate(["needPrompts"]);
+    looks.revisit(thread.id);
+  });
   const ran = async (threadId: string) => {
     if (!ready() || !board?.nodes.some((node) => node.threadId === threadId)) return;
     const [last] = await bb.sdk.threads.events.list({
@@ -782,6 +812,11 @@ export default function plugin(bb: BbPluginApi) {
     name: "signals",
     summary: "Подписки текущего BB-треда",
     commands: [
+      {
+        name: "card",
+        summary: "Post or update a result or a decision for «Нужен ты» in this thread",
+        usage: CARD_USAGE,
+      },
       { name: "add", summary: "Register an interest", usage: addUsage },
       { name: "update", summary: "Update an interest in this thread", usage: updateUsage },
       {
@@ -822,6 +857,7 @@ export default function plugin(bb: BbPluginApi) {
         return {
           exitCode: 0,
           stdout: [
+            CARD_USAGE,
             addUsage,
             updateUsage,
             historyUsage,
@@ -837,6 +873,13 @@ export default function plugin(bb: BbPluginApi) {
         };
       const off = (stdout: string) =>
         collecting() ? stdout : `${stdout.replace(/\n?$/, "\n")}collector: off\n`;
+      if (argv[0] === "card") {
+        try {
+          return { exitCode: 0, stdout: JSON.stringify(await needs.cli(argv.slice(1), ctx)) };
+        } catch (error) {
+          return { exitCode: 1, stderr: (error as Error).message };
+        }
+      }
       if (argv[0] === "dispatch") {
         const result = await delivery.dispatch(argv.slice(1), ctx.threadId);
         return { exitCode: result.ok ? 0 : 1, stdout: JSON.stringify(result) };
@@ -1060,6 +1103,7 @@ export default function plugin(bb: BbPluginApi) {
     switches ? folders(db, switches.notesFolder).filter((folder) => folder.source !== source) : [];
 
   bb.rpc.register(contract, {
+    ...needs.handlers,
     list: () => db.prepare(SELECT).all() as z.infer<typeof attentionRow>[],
     seen: ({ threadId, resultAt }) => {
       db.prepare(

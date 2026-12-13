@@ -3,7 +3,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DAY, exportSchema, type Board, type Look } from "./board";
 import type { Threads } from "./duties";
-import { Index, UI, unfolded, type Request, type Ui } from "./nodes";
+import { Index, UI, unfolded, type Ui } from "./nodes";
+import { needQueue, type Queue } from "./need-queue";
+import type { Prompt } from "./needs";
 import { ThreadSubscriptions } from "./monitoring";
 import { SCREEN_CSS } from "./screen-css";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
@@ -107,7 +109,13 @@ const nothing = async () => null;
 const actions: Actions = {
   go() {},
   openThread() {},
-  openUrl() {},
+  openUrl() {
+    return true;
+  },
+  moveNeed: nothing,
+  answerNeed: async () => ({ status: "sent", text: "", at: NOW, revision: 0 }),
+  answerPrompt: nothing,
+  needFile: async () => ({ type: "text", content: "Разбор" }),
   subscriptionHistory: async () => [],
   createRoot: nothing,
   undo: nothing,
@@ -156,6 +164,45 @@ body > main { min-width: 0; min-height: 0; }
 @media (max-width: 600px) { body { grid-template-columns: minmax(0, 1fr); } body > aside { display: none; } }
 `;
 
+const prompt: Prompt = {
+  id: "int_color",
+  threadId: "thr_a",
+  title: "Какую обложку поставить?",
+  text: "",
+  expires: null,
+  at: NOW - 600_000,
+  questions: [
+    {
+      id: "color",
+      prompt: "Какую обложку поставить?",
+      required: true,
+      allowFreeText: true,
+      multiSelect: false,
+      options: [
+        { label: "Весна", value: "spring" },
+        { label: "Зима", value: "winter" },
+      ],
+    },
+  ],
+};
+const queueFor = (data: Board, forms: Prompt[] = []) =>
+  needQueue(
+    data.reviews,
+    forms.map((p) => ({
+      id: p.threadId,
+      displayTitle: "Проверка сайта",
+      status: "active",
+      runtimeStatus: "active",
+      isHidden: false,
+      isArchived: false,
+      queuedWork: "none",
+      hasPendingInteraction: true,
+      latestAttentionAt: p.at,
+    })),
+    forms,
+    { cards: [], marks: [], issue: null },
+    NOW,
+  );
 function render(
   name: string,
   subPath: string,
@@ -163,14 +210,14 @@ function render(
     theme = "",
     ui = UI,
     data = board,
-    requests = [],
+    queue = queueFor(data),
     threads = { status: "loading" },
     now = NOW,
   }: {
     theme?: string;
     ui?: Ui;
     data?: Board;
-    requests?: Request[];
+    queue?: Queue;
     threads?: Threads;
     now?: number;
   } = {},
@@ -178,7 +225,7 @@ function render(
   const side = renderToStaticMarkup(
     <Sidebar
       board={data}
-      requests={requests}
+      queue={queue}
       threads={threads}
       now={now}
       ui={ui}
@@ -190,7 +237,7 @@ function render(
   const page = renderToStaticMarkup(
     <Page
       board={data}
-      requests={requests}
+      queue={queue}
       threads={threads}
       now={now}
       subPath={subPath}
@@ -225,7 +272,9 @@ test("a subPath names the page; an empty one opens «Нужен ты»", () => {
 test("the left panel: «Нужен ты» with its count, the journal of today, both lists", () => {
   for (const theme of ["", "dark"]) render("need", "", { theme });
   const { side } = render("need", "");
-  expect(side).toContain('<span>Нужен ты</span><span class="cnt">1</span>');
+  expect(side).toContain(
+    '<span>Нужен ты</span><span class="extra" title="Другие карточки">+1</span><span class="cnt">1</span>',
+  );
   expect(side).toContain('<span class="cnt soft">3 сегодня</span>');
   expect(side).toContain("Жизнь целиком");
   expect(side).toContain('<span class="cnt soft">1 открыт</span>');
@@ -326,17 +375,24 @@ test("«Ответственности»: the tree with each thread's last momen
   expect(changed.match(/class="dl-row/g)).toHaveLength(10);
 });
 
-test("«Нужен ты»: BB's open questions, the day's review and the due reviews; a first responsibility to create when there are no nodes", () => {
-  const requests = [{ threadId: "thr_a", title: "Проверка сайта" }];
-  const { page } = render("need", "", { requests });
-  expect(page).toContain("2 вопроса.");
-  expect(page).toContain("Вопросы и подтверждения BB");
+test("«Нужен ты» starts with one live question above both reviews and never preselects an answer", () => {
+  const { page } = render("need-question", "", { queue: queueFor(board, [prompt]) });
+  expect(page).toContain("1 из 3");
+  expect(page).toContain("Какую обложку поставить?");
   expect(page).toContain("Проверка сайта");
-  expect(page).toContain("Обзор дня");
+  expect(page.match(/aria-checked="false"/g)).toHaveLength(3);
+  expect(page).toContain("Выбери вариант");
+  expect(page).toContain("Свой ответ…");
+  expect(page).not.toContain("Как сейчас?");
   expect(page).not.toContain("Узлов пока нет.");
-  expect(page).not.toMatch(/thr_|j_/);
+  expect(page).not.toMatch(/thr_|int_color/);
+  const permission = render("need-approval", "", {
+    queue: queueFor(board, [{ ...prompt, questions: null, title: "Нужно подтверждение" }]),
+  }).page;
+  expect(permission).toContain("Открыть тред");
+  expect(permission).not.toContain("Отправить ответ");
   const empty = render("need-empty", "", { data: { ...board, reviews: null } }).page;
-  expect(empty).toContain("Вопросов нет. Всё, что решено без тебя, — в журнале.");
+  expect(empty).toContain("Никто не ждёт");
   const first = render("need-first", "", { data: { ...board, nodes: [], reviews: null } }).page;
   expect(first).toContain("Узлов пока нет.");
   expect(first).toContain('aria-label="Название первой ответственности"');
@@ -344,10 +400,10 @@ test("«Нужен ты»: BB's open questions, the day's review and the due rev
 
 function renderTab(
   name: string,
-  requests: Request[],
+  forms: Prompt[],
   { theme = "", data = board }: { theme?: string; data?: Board } = {},
 ) {
-  const tab = renderToStaticMarkup(<NeedTab board={data} requests={requests} actions={actions} />);
+  const tab = renderToStaticMarkup(<NeedTab queue={queueFor(data, forms)} actions={actions} />);
   const dir = process.env.BOARD_RENDER_DIR;
   if (dir) {
     mkdirSync(dir, { recursive: true });
@@ -360,12 +416,12 @@ function renderTab(
   return tab.replace(/<style>[\s\S]*?<\/style>/g, "");
 }
 
-test("«Нужен ты» beside a thread: BB's open questions and the day's review as one line", () => {
-  const requests = [{ threadId: "thr_a", title: "Проверка сайта" }];
+test("the thread tab opens the same queue from its first item", () => {
+  const requests = [prompt];
   for (const theme of ["", "dark"]) renderTab("tab", requests, { theme });
   const tab = renderTab("tab", requests);
   expect(tab).toContain("Проверка сайта");
-  expect(tab).toContain('<div class="wt">Обзор дня не пройден</div>');
+  expect(tab).toContain("Вся очередь (3)");
   expect(tab).not.toContain("Обзор месяца");
   expect(tab).not.toMatch(/thr_/);
   const done = {
@@ -374,7 +430,7 @@ test("«Нужен ты» beside a thread: BB's open questions and the day's rev
   };
   expect(renderTab("tab-reviewed", [], { data: done })).not.toContain("Обзор дня");
   const empty = renderTab("tab-empty", [], { data: { ...board, reviews: null } });
-  expect(empty).toContain('<p class="lead">Вопросов нет.</p>');
+  expect(empty).toContain("Никто не ждёт");
   expect(empty).not.toContain("Обзор дня");
 });
 
@@ -671,25 +727,22 @@ test("a value: its picture with the state, the links now, who worked with it, di
   expect(limit).not.toContain("Разговор");
 });
 
-test("the day's review: what matters today, how the values of the day are with the data prefilled; once done, one line with «Отменить»", () => {
+test("the day review waits for explicit ratings, moves to done and makes room for the next due review", () => {
   const { page } = render("need", "");
-  expect(page).toContain("<h3>Что тебе сегодня важнее?</h3>");
-  expect(page).toContain("по данным — плохо. Верно?");
-  expect(page).toMatch(
-    /Отдых<small>по данным — плохо\. Верно\?<\/small><\/span><span class="try"><button type="button" class="on">плохо<\/button>/,
-  );
+  expect(page).toContain("Что тебе сегодня важнее?");
+  expect(page).toContain("по данным — плохо. Нажми, если верно.");
+  expect(page).toContain('aria-pressed="false" class="hint">плохо</button>');
   expect(page).toContain(">Заметки</button>");
+  expect(page).toContain(">Другое…</button>");
   const done = {
     ...board,
     reviews: { ...board.reviews!, today: { ...board.reviews!.today!, done: true } },
   };
   const after = render("need-reviewed", "", { data: done }).page;
-  expect(after).toContain("<b>Обзор дня:</b> пройден; сегодня в фокусе — Родители");
+  expect(after).toContain("Обзор месяца");
+  expect(after).toContain("связи без силы и открытые споры");
   expect(after).not.toContain("Что тебе сегодня важнее?");
-  expect(page).toContain(">Другое…</button>");
-  expect(page).toContain(
-    '<div class="wt">Обзор месяца</div><div class="ws">связи без силы и открытые споры</div>',
-  );
+  expect(queueFor(done).done.map((item) => item.kind)).toEqual(["day"]);
 });
 
 test("focus on the cards: «◎ Взять в фокус» for ordinary attention, who raised it and «Снять» while in focus", () => {

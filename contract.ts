@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boardSchema, levelSchema, reviewSchema, rhythmSchema } from "./board";
+import { needContract } from "./needs";
 
 /** One thread's attention record (epoch ms, null when never); the shape Model & Effort Badges served. */
 export const attentionRow = z.object({
@@ -80,6 +81,7 @@ export type Saved = z.infer<typeof saved>;
 
 /** Shared by the server and the app. Subthread Columns reads `list` and writes `seen` through `pluginId: "responsibilities"`. */
 export const contract = {
+  ...needContract,
   list: { input: z.object({}), output: z.array(attentionRow), tags: () => ["attention"] },
   seen: { input: z.object({ threadId: z.string(), resultAt: z.number() }), output: z.null() },
   hideRecent: { input: z.object({ threadId: z.string() }), output: z.null() },
