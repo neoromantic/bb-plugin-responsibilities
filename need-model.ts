@@ -28,11 +28,29 @@ const clean = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+export function explicitChoice({ summary, context }: Pick<Submission, "summary" | "context">) {
+  return (
+    /^\d{1,2}[.)] [^?]+\?$/.test(summary) &&
+    /(?:^|[.!?] )(?:предлагаю|рекомендую|по умолчанию|мой вариант|default|recommended)\s*[:—–-]\s*\S/i.test(
+      context ?? "",
+    )
+  );
+}
+
 export function candidate(text: string) {
   if (!text || sensitive.test(text)) return null;
-  const lines = text
+  const plain = text
     .replace(/```[\s\S]*?(?:```|$)/g, "")
-    .replace(/^\s*(?:>|(?:USER|ASSISTANT|SYSTEM):|\[bb_delivery).*$/gim, "")
+    .replace(/^\s*(?:>|(?:USER|ASSISTANT|SYSTEM):|\[bb_delivery).*$/gim, "");
+  const closed =
+    /вопрос (?:снят|закрыт)|ответ(?:а)? (?:больше )?не (?:нуж|требу)|already resolved|no reply needed/i;
+  for (const block of plain.split(/\n(?=\s*\d{1,2}[.)]\s)|\n\s*\n/).reverse()) {
+    const match = /^(\d{1,2}[.)] [^?]{6,315}\?) (.+)$/.exec(clean(block));
+    if (!match) continue;
+    const choice = { summary: match[1]!, context: match[2]!.slice(0, 400) };
+    if (explicitChoice(choice)) return closed.test(plain) ? null : choice;
+  }
+  const lines = plain
     .split(/\n+|(?<=[.!?])\s+/)
     .map(clean)
     .filter((line) => line.length >= 8 && line.length <= 320);

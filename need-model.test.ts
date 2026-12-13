@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { candidate, decisionInput } from "./need-model";
+import { candidate, decisionInput, explicitChoice } from "./need-model";
 import type { Submission } from "./needs";
 
 test("candidate excerpts keep the actual decision and adjacent qualification, skipping quotes, code, and private messages", () => {
@@ -16,6 +16,24 @@ test("candidate excerpts keep the actual decision and adjacent qualification, sk
   });
   expect(candidate("Какой код подтверждения из SMS?")).toBeNull();
   expect(candidate("Заголовок выбран. Ответ уже доставлен.")).toBeNull();
+});
+
+test("a numbered decision keeps its default past a qualification, separate from reports and withdrawn requests", () => {
+  const choice =
+    "1. Перенести встречу на четверг? Зал ещё свободен. Предлагаю — да. Иначе оставим среду.";
+  const first = candidate(`Прошлый выпуск доставлен.\n\n${choice}\n\nСводка готова.`)!;
+  expect(first).toEqual({
+    summary: "1. Перенести встречу на четверг?",
+    context: "Зал ещё свободен. Предлагаю — да. Иначе оставим среду.",
+  });
+  expect(explicitChoice(first)).toBe(true);
+  const second = candidate("2) **Which cover should we print?**\nDefault: the garden.")!;
+  expect(explicitChoice(second)).toBe(true);
+  expect(second.context).toBe("Default: the garden.");
+  expect(explicitChoice(candidate("Заголовок готов. Открыть зал в среду?")!)).toBe(false);
+  expect(candidate(`${choice}\n\nВопрос снят.`)).toBeNull();
+  expect(candidate(`> ${choice}`)).toBeNull();
+  expect(candidate("1. Ввести пароль? Предлагаю — нет.")).toBeNull();
 });
 
 test("sent facts are separate from model instructions and never include links, files, details, choices, or private cards", () => {
