@@ -116,6 +116,21 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
 - The plugin relies on experimental BB APIs and internal sidebar attributes; check them against
   the pinned BB when it changes.
 
+### Gemini Decision for «Нужен ты»
+
+For recurring costly mistakes, check candidate extraction and queue rules first. Use the
+[SideQuestions comparison](signals/README.md#sidequestions) to evaluate each output separately.
+
+- `waiting` — count missed requests for input and false prompts. Preserve numbered questions with
+  explicit defaults even when the score falls below the bar.
+- `priority` — compare the order of cards within the same group by the harm of delaying each one.
+  Preserve manual priorities and backlog placement.
+- `lead` — when several facts are available, check which one adds the most useful context to the title.
+
+Keep local mode and the [input exclusions](README.md#optional-model-processing). Check that the
+thread is still eligible for an inferred question. Apply results only to the current version of an
+active card. Keep answers, permissions and approvals under the user's control.
+
 ### Commands
 
 Bun 1.4.5 and Node 24, as in the README. The landmines lint rules need Node 22.18 or later.
