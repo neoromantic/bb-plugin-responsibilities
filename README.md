@@ -289,4 +289,4 @@ bun run --cwd tools/coherence review 'dc73ee4^' --rev dc73ee4 | jq -e '.base.bor
 
 The first report pairs `working, waiting, failed` in `app.tsx` and `duty-list.tsx`. The second returns `[]` because the menu change added no new matches.
 
-The command runs locally with telemetry and update checks off. It writes to the ignored `.coherence/` directory. No hooks, CI jobs or plugin settings use it. To opt out, remove `tools/coherence/node_modules/`.
+The local review sets `DO_NOT_TRACK=1` to disable telemetry and `COHERENCE_NO_UPDATE_CHECK=1` to disable automatic version checks. These settings apply only to this command. It writes to the ignored `.coherence/` directory. No hooks, CI jobs or plugin settings use it. To opt out, remove `tools/coherence/node_modules/`.
