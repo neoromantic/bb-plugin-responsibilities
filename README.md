@@ -268,3 +268,25 @@ bun run build
 Build output is generated in `dist/`; the npm allowlist includes runtime sources, the bundled `mgr/` and `signals/` runtimes and prebuilt bundles, without source maps. A Git install ships the whole repository tree. The same build on a clean frozen-lock install must produce identical bundle bytes.
 
 See [demo provenance](assets/README.md). MIT licensed; see THIRD_PARTY_NOTICES for Zod attribution.
+
+### Optional Coherence review
+
+[PostHog Coherence](https://github.com/PostHog/coherence) spots new copies of lists and rules across files. For example, two views can list the same thread states but disagree on which state wins when a failed thread still has background work. Use the reported locations to compare the decisions for the same input.
+
+On macOS (Apple silicon) or Linux with Node 24 and `jq`, run the first command once per checkout to opt in. Run the second from the repo root after committing and before pushing a branch.
+
+```sh
+bun install --cwd tools/coherence --frozen-lockfile --omit=optional --ignore-scripts
+bun run --cwd tools/coherence review "$(git merge-base origin/main HEAD)" | jq -e '.base.born'
+```
+
+The review compares committed snapshots. It skips staged and unstaged edits. To replay two changes to the same view, run these commands with the repository history available.
+
+```sh
+bun run --cwd tools/coherence review '5b3e42f^' --rev 5b3e42f | jq -e '.base.born'
+bun run --cwd tools/coherence review 'dc73ee4^' --rev dc73ee4 | jq -e '.base.born'
+```
+
+The first report pairs `working, waiting, failed` in `app.tsx` and `duty-list.tsx`. The second returns `[]` because the menu change added no new matches.
+
+The command runs locally with telemetry and update checks off. It writes to the ignored `.coherence/` directory. No hooks, CI jobs or plugin settings use it. To opt out, remove `tools/coherence/node_modules/`.
