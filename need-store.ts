@@ -735,7 +735,12 @@ export function needsStore(
       needs: feed,
       answerPrompt,
       needPrompts: ({ ids }: { ids: string[] }) => (enabled() ? prompts(ids) : []),
-      moveNeed: (input: Move) => (enabled() ? move(input) : invalid("Узлы выключены")),
+      moveNeed: (input: Move) => {
+        if (!enabled()) return invalid("Узлы выключены");
+        if (input.move === "read" && input.id.startsWith("stalled:"))
+          return address(input).then(() => move(input));
+        return move(input);
+      },
       needAddress: (input: Reference, ctx: Caller) =>
         enabled() && ctx.experimental_caller.kind === "client"
           ? address(input)

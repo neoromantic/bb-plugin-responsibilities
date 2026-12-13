@@ -51,5 +51,6 @@ Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize o
 
 - `needs-you.png` is a 1440×1150 desktop screenshot with a draft instruction below a live BB form. Both questions are unanswered.
 - `needs-you-phone.png` places four 320×740 mobile browser screenshots side by side with 8 px gutters. The first shows a read result and a follow-up instruction. The other three show a voice draft, a correction with a new confirmation number and a delivery receipt. The selection stays empty. Synthetic Russian speech entered the browser through a virtual audio stream. The plugin read it with whisper.cpp and played prompts using the Mac’s local voice.
+- `needs-you-read.png` uses the same layout. A result and a notice move to **Разобрано** after two spoken **прочитано** commands. The browser received two synthetic Russian speech clips over one virtual microphone. After BB stopped listening, the list was opened to show both cards.
 
 Dark theme at 1× scale. No cropping, resampling or UI redrawing.

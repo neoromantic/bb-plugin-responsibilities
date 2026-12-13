@@ -404,8 +404,8 @@ test("a separate message to a live BB question or approval never calls the form 
   expect(answered).toHaveLength(0);
 });
 
-test("daily and due reviews address the root of values without starting a guide; a resumed pause cannot receive stale instructions", async () => {
-  const { actor, book, answerNeed, needAddress, delivered, needs } = example();
+test("daily and due reviews address the root of values; a resumed pause cannot be marked read or receive stale instructions", async () => {
+  const { actor, book, answerNeed, needAddress, moveNeed, delivered, needs } = example();
   const rev = { id: "review:week", version: Date.parse("2026-11-02") };
   const choice = { ...note, recipient: "thr_life" };
   for (const ref of [rev, { id: "review:day", version: startOfDay(Date.now()) }]) {
@@ -419,7 +419,12 @@ test("daily and due reviews address the root of values without starting a guide;
   const pause = { id: "stalled:" + actor.id, version: actor.latestAttentionAt };
   actor.status = "error";
   expect((await needAddress(pause, client)).direct?.id).toBe(actor.id);
+  await moveNeed({ ...pause, move: "read" });
+  expect(needs().marks).toEqual([{ ...pause, read: true, until: null }]);
+  await moveNeed({ ...pause, move: "restore" });
   actor.status = "idle";
+  await expect(moveNeed({ ...pause, move: "read" })).rejects.toThrow("изменилось");
+  expect(needs().marks[0]!.read).toBe(false);
   await expect(answerNeed({ ...pause, choice: note }, client)).rejects.toThrow("изменилось");
 });
 
