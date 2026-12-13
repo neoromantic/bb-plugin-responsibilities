@@ -96,6 +96,72 @@ test("a live form and a blocked decision stay above the daily review, optional r
   ).toBe(false);
 });
 
+test("private batches put an available choice and an applied result before reports, incomplete checks and bookmarks without asking for attention", () => {
+  const saved = { ...card, private: true, backlog: true };
+  const feed: Feed = {
+    cards: [
+      {
+        ...saved,
+        id: "reference",
+        kind: "bookmark",
+        links: [{ label: "List", url: "https://example.org" }],
+        at: now,
+      },
+      {
+        ...saved,
+        id: "incomplete",
+        kind: "notice",
+        remaining: "Delivery was not tested.",
+        at: now - 1,
+      },
+      { ...saved, id: "later-report", at: now - 2 },
+      { ...saved, id: "earlier-report", at: now - 3 },
+      {
+        ...saved,
+        id: "applied",
+        applied: "Added a shelf.",
+        remaining: "Labels still need a check.",
+        at: now - 4,
+      },
+      {
+        ...saved,
+        id: "optional",
+        kind: "initiative",
+        choices: { mode: "one", options: [{ id: "draft", label: "Prepare a draft" }] },
+        at: now - 5,
+      },
+      { ...card, id: "ranked", assessed: true, backlog: true, priority: 1.2 },
+      { ...card, id: "low", kind: "notice", assessed: true, backlog: true, priority: 0.9 },
+      { ...card, id: "question", kind: "question" },
+    ],
+    marks: [],
+    issue: null,
+  };
+  const queue = needQueue(null, [thread], [], feed, now);
+  expect(queue.open.map((item) => item.id)).toEqual([
+    "question",
+    "ranked",
+    "optional",
+    "applied",
+    "later-report",
+    "earlier-report",
+    "incomplete",
+    "low",
+    "reference",
+  ]);
+  expect(queue.count).toBe(1);
+  expect(queue.open.filter((item) => item.band === "waits").map((item) => item.id)).toEqual([
+    "question",
+  ]);
+  const archived = needQueue(null, [{ ...thread, isArchived: true }], [], feed, now);
+  expect(
+    archived.open
+      .filter((item) => item.id === "optional" || item.id === "applied")
+      .map((item) => item.id),
+  ).toEqual(["applied", "optional"]);
+  expect(archived.count).toBe(0);
+});
+
 test("snooze and read apply to just one version; an archived owner keeps a snapshot, never an action or a stale inferred ask", () => {
   const feed: Feed = {
     cards: [
