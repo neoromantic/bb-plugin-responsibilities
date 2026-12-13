@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Phrase } from "./need-audio";
-import type { NeedItem } from "./need-queue";
+import { readButton, type NeedItem } from "./need-queue";
 import { needContract, type Move, type ResponseInput } from "./needs";
 import { Voice, type VoiceState } from "./need-voice";
 
@@ -36,6 +36,36 @@ const item: NeedItem = {
       },
     ],
   },
+};
+
+const card = {
+  id: "post:thr_lib:schedule",
+  version: 1,
+  at: 1,
+  title: "Расписание зала",
+  kind: "result" as const,
+  private: true,
+  summary: "Вечером зал свободен.",
+  lead: "summary" as const,
+  priority: 1,
+  details: true,
+  files: ["Вложение"],
+  source: "Библиотека",
+  threadId: item.threadId,
+  automatic: false,
+  assessed: false,
+  answer: null,
+  previous: null,
+};
+const result = {
+  ...item,
+  id: card.id,
+  title: card.title,
+  kind: "post" as const,
+  label: "Результат",
+  section: "open" as const,
+  card,
+  available: true,
 };
 
 function session(...speech: (string | ((code?: number) => string))[]) {
@@ -75,10 +105,88 @@ function session(...speech: (string | ((code?: number) => string))[]) {
     },
   };
   const voice = new Voice(audio, actions, (state) => states.push(state));
-  const run = (card: NeedItem = item) =>
-    voice.card(card, "", (text) => drafts.push(text), true, true);
+  const run = (card: NeedItem = item, canRead = () => !!readButton(card, false)) =>
+    voice.card(card, "", (text) => drafts.push(text), true, true, canRead);
   return { run, posts, moves, drafts, playback, states, pending, actions };
 }
+
+test("only the exact read command marks each current card locally and then advances", async () => {
+  const { run, moves, playback, posts, drafts, states } = session(
+    "Прочитано.",
+    "прочитано",
+    "Пропустить.",
+  );
+  const notice: NeedItem = {
+    ...result,
+    id: "post:thr_lib:update",
+    version: 2,
+    card: { ...card, id: "post:thr_lib:update", version: 2, kind: "notice" },
+  };
+  expect(await run(result)).toBe("read");
+  expect(playback.at(-1)).toContain("Прочитано");
+  expect(await run(notice)).toBe("read");
+  expect(await run()).toBe("next");
+  expect(playback.filter((text) => text.includes("«прочитано»"))).toHaveLength(1);
+  expect(
+    states.filter((s) => s.phase === "listen").map((s) => s.hint.includes("Прочитано")),
+  ).toEqual([true, true, false]);
+  expect(moves).toEqual([
+    { id: result.id, version: 1, move: "read" },
+    { id: notice.id, version: 2, move: "read" },
+  ]);
+  expect(posts).toEqual([]);
+  expect(drafts).toEqual([]);
+});
+
+test("unavailable or late read commands never become drafts or acknowledge a different card", async () => {
+  const withChoice: NeedItem = {
+    ...result,
+    card: { ...card, choices: { mode: "one", options: [{ id: "book", label: "Забронировать" }] } },
+  };
+  expect(readButton(withChoice, false)).toBe("primary");
+  expect(readButton(withChoice, true)).toBeNull();
+  const blocked: NeedItem[] = [
+    item,
+    { ...item, form: null },
+    { ...result, card: { ...card, kind: "question" } },
+    { ...result, card: { ...card, kind: "initiative" } },
+    { ...result, section: "later", until: Date.now() + 3600000 },
+    { ...result, section: "done" },
+  ];
+  for (const target of blocked) {
+    const s = session("Прочитано", "Стоп");
+    expect(await s.run(target)).toBe("stop");
+    expect(s.states.find((state) => state.phase === "listen")?.hint).not.toContain("Прочитано");
+    expect(s.moves).toEqual([]);
+    expect(s.posts).toEqual([]);
+    expect(s.drafts).toEqual([]);
+  }
+  let current = true;
+  const late = session(() => {
+    current = false;
+    return "Прочитано.";
+  });
+  expect(await late.run(result, () => current)).toBe("stop");
+  expect(late.moves).toEqual([]);
+  expect(late.drafts).toEqual([]);
+});
+
+test("a read word in an instruction, readback or correction leaves the card open", async () => {
+  const text = "Проверь, прочитано ли письмо.";
+  const { run, moves, drafts, posts } = session(
+    text,
+    "Прочитано.",
+    "Исправить.",
+    "Прочитано.",
+    "Добавить.",
+    "Прочитано.",
+    "Стоп.",
+  );
+  expect(await run(result)).toBe("stop");
+  expect(drafts).toEqual([text]);
+  expect(moves).toEqual([]);
+  expect(posts).toEqual([]);
+});
 
 test("reading and editing the draft replace the challenge; only a fresh full phrase can send the instruction", async () => {
   let stale: number | undefined;
@@ -159,40 +267,18 @@ test("late recognition after leaving or replacing a card cannot authorize the he
   await expect(run()).rejects.toThrow("closed");
   expect(drafts).toEqual(["Перенеси на утро."]);
   expect(posts).toHaveLength(0);
+  const late = session("Прочитано.");
+  late.actions.voiceHear = async (pcm) => {
+    late.pending.abort(new Error("changed"));
+    return pcm;
+  };
+  await expect(late.run(result)).rejects.toThrow("changed");
+  expect(late.moves).toHaveLength(0);
 });
 
 test("local playback identifies a private result but leaves sensitive facts and attachments out", async () => {
   const { run, playback, posts } = session("Пропустить.");
-  const card = {
-    id: "post:thr_lib:schedule",
-    version: 1,
-    at: 1,
-    title: "Расписание зала",
-    kind: "result" as const,
-    private: true,
-    summary: "Вечером зал свободен.",
-    lead: "summary" as const,
-    priority: 1,
-    details: true,
-    files: ["Вложение"],
-    source: "Библиотека",
-    threadId: item.threadId,
-    automatic: false,
-    assessed: false,
-    answer: null,
-    previous: null,
-  };
-  const result = {
-    ...item,
-    id: card.id,
-    title: card.title,
-    kind: "post" as const,
-    label: "Результат",
-    section: "done" as const,
-    card,
-    available: true,
-  };
-  expect(await run(result)).toBe("next");
+  expect(await run({ ...result, section: "done" })).toBe("next");
   expect(playback[0]).toContain("Расписание зала. Вечером зал свободен.");
   expect(playback[0]).not.toContain("Вложение");
   await run({ ...result, card: { ...card, summary: "Не забудь пароль." } });

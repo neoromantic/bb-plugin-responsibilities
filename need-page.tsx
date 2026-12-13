@@ -4,7 +4,7 @@ import { NeedCard } from "./need-card";
 import { icons, QueueSheet, token } from "./need-controls";
 import { NEED_CSS } from "./need-css";
 import { InstructionBox, VoiceIntro } from "./need-instruction";
-import type { NeedItem, Queue } from "./need-queue";
+import { readNotice, type NeedItem, type Queue } from "./need-queue";
 import { Voice, type VoiceState } from "./need-voice";
 import type { Index } from "./nodes";
 import { FirstRoot, I, message, type Actions } from "./screen";
@@ -22,6 +22,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
   const [voice, setVoice] = useState<VoiceState | null>(null);
   const [session, setSession] = useState<Voice | null>(null);
   const audio = useRef<VoiceAudio | null>(null);
+  const canMarkRead = useRef<(target: NeedItem) => boolean>(null);
   const locked = busy || !!voice;
   const all = [...queue.open, ...queue.later, ...queue.done];
   const passed = new Set(trail);
@@ -132,12 +133,14 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
         },
         previous >= 0,
         !!following,
+        () => canMarkRead.current?.(current) === true,
       )
       .then((result) => {
         if (mic.signal.aborted) return;
         if (result === "back") back();
-        else if (result === "next") {
-          if (following || current.section === "open") next();
+        else if (result === "next" || result === "read") {
+          if (result === "read") next(readNotice);
+          else if (following || current.section === "open") next();
           if (!following) stop("Раздел пройден. Микрофон выключен.");
         } else stop();
       })
@@ -264,6 +267,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           stale={stale}
           replace={show}
           voicing={!!voice}
+          canMarkRead={canMarkRead}
           composer={
             <InstructionBox
               item={current}

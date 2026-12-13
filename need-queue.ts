@@ -63,6 +63,25 @@ const REVIEWS = {
 };
 const order = { waits: 0, today: 1, anytime: 2 };
 
+export const readNotice = "Прочитано. Автору ничего не отправлено.";
+
+export function asksForDecision(card: Card) {
+  return card.kind === "initiative" || card.kind === "question";
+}
+
+export function answered(card: Card) {
+  return card.answer?.status === "sent" || card.answer?.status === "queued";
+}
+
+export function readButton(item: NeedItem, selected: boolean) {
+  if (item.section !== "open") return null;
+  if (item.kind === "stalled") return "secondary";
+  if (item.kind !== "post") return null;
+  if (item.card.answer) return "secondary";
+  if (asksForDecision(item.card)) return item.available ? null : "secondary";
+  return selected ? null : "primary";
+}
+
 export function reference(item: NeedItem) {
   const { id, version } = item;
   return {
@@ -131,8 +150,7 @@ export function reviewVersion(reviews: Board["reviews"], id: string, now: number
 function localOrder(item: Entry) {
   if (item.kind !== "post" || item.band !== "anytime") return 0;
   const { card, available } = item;
-  if (available && (card.choices || card.kind === "initiative" || card.kind === "question"))
-    return 0;
+  if (available && (card.choices || asksForDecision(card))) return 0;
   if (card.kind === "result") return card.applied ? 1 : 2;
   return card.kind === "bookmark" ? 4 : 3;
 }
@@ -271,7 +289,7 @@ export function needQueue(
         band: waits || lost ? "waits" : "anytime",
         priority: lost ? 4 : card.kind === "bookmark" ? 0 : card.priority,
       },
-      pending === "sent" || pending === "queued",
+      answered(card),
     );
   }
   queue.open.sort(

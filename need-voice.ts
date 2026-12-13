@@ -47,6 +47,7 @@ export class Voice {
   private codes = Array.from({ length: 72 }, (_, i) => 21 + i + Math.floor(i / 9));
   private first = true;
   private taught = false;
+  private taughtRead = false;
 
   constructor(
     private audio: Pick<VoiceAudio, "signal" | "play" | "listen">,
@@ -73,6 +74,7 @@ export class Voice {
     edit: (text: string) => void,
     canBack: boolean,
     hasNext: boolean,
+    canRead: () => boolean,
   ) {
     const { signal } = this.audio;
     this.sending = false;
@@ -108,14 +110,15 @@ export class Voice {
         ? "Адресата выбери на экране. Могу сохранить черновик."
         : !secure && "Кому. " + recipient + (direct.waiting ? ". Форма останется открыта." : "."),
       blocked && "Проверь предыдущее поручение в треде.",
-      this.first && !secure && "Диктуй поручение.",
-      this.first && "Команды. Пропустить, отложить на час, назад, повтори, стоп.",
     ]
       .filter(Boolean)
       .join(" ");
-    this.first = false;
     let prompt = intro;
-    let mode: "dictate" | "append" | "confirm" = draft && !secure ? "confirm" : "dictate";
+    let mode: "command" | "dictate" | "append" | "confirm" =
+      draft && !secure ? "confirm" : "command";
+    if (this.first && !secure && !draft) prompt += " Диктуй поручение.";
+    if (this.first) prompt += " Команды. Пропустить, отложить на час, назад, повтори, стоп.";
+    this.first = false;
     let heard = "";
     let misses = 0;
     for (;;) {
@@ -143,7 +146,12 @@ export class Voice {
           this.taught = true;
         }
       }
+      if (!this.taughtRead && mode === "command" && canRead()) {
+        prompt += " Здесь можно сказать «прочитано».";
+        this.taughtRead = true;
+      }
       await this.say(prompt.trim(), recipient, heard);
+      const offerRead = mode === "command" && canRead();
       this.show({
         phase: code ? "confirm" : "listen",
         recipient,
@@ -151,8 +159,10 @@ export class Voice {
         heard,
         hint: code
           ? `Скажи «отправить ${code}» или «исправить», «добавить», «отмена»`
-          : (secure ? "" : mode === "append" ? "Диктуй продолжение. " : "Диктуй поручение. ") +
-            "Пропустить · отложить · назад · повтори · стоп",
+          : (offerRead
+              ? "Диктуй. Прочитано\u00a0· пропустить"
+              : (secure ? "" : mode === "append" ? "Диктуй продолжение. " : "Диктуй поручение. ") +
+                "Пропустить") + "\u00a0· отложить\u00a0· назад\u00a0· повтори\u00a0· стоп",
       });
       const input = await this.audio.listen();
       signal.throwIfAborted();
@@ -178,11 +188,19 @@ export class Voice {
       }
       const skip = command === "пропустить" || command === "дальше";
       const later = command === "отложить" || command === "отложить на час";
+      const read = command === "прочитано";
       const send =
         code && (command === "отправить " + code || command === "отправить " + words(code));
-      if (skip || later || send) {
+      if (skip || later || (read && mode === "command" && !secure) || send) {
         let result = "Пропускаю.";
-        if (later) {
+        if (read) {
+          if (!offerRead || !canRead()) {
+            prompt = "Здесь нет кнопки «Прочитано». Скажи пропустить или стоп.";
+            continue;
+          }
+          await this.actions.moveNeed({ id: item.id, version: item.version, move: "read" });
+          result = "Прочитано.";
+        } else if (later) {
           const move = Date.now() + 3600000;
           const expires =
             item.kind === "post"
@@ -212,7 +230,7 @@ export class Voice {
           recipient,
           heard,
         );
-        return "next";
+        return read ? "read" : "next";
       }
       if (command === "повтори" || command === "повторить" || command === "прослушать") {
         prompt = intro;
@@ -224,10 +242,11 @@ export class Voice {
       } else if (command === "отмена" || command === "отменить") {
         edit("");
         draft = "";
-        mode = "dictate";
+        mode = "command";
         prompt = "Черновик удалён. Диктуй заново.";
       } else if (
         !heard ||
+        read ||
         code ||
         /^(?:отправить|отправь|да|нет|подтверждаю|одобрить)(?: |$)/.test(command) ||
         /^[([]/.test(raw)

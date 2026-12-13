@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DAY } from "./board";
-import { instruction, needQueue } from "./need-queue";
+import { instruction, needQueue, readButton } from "./need-queue";
 import type { Card, Feed, Prompt } from "./needs";
 
 const now = Date.parse("2026-09-17T07:00:00Z");
@@ -78,6 +78,12 @@ test("a live form and a blocked decision stay above the daily review, optional r
     card.id,
   ]);
   expect(list.count).toBe(3);
+  expect(list.open.slice(0, 4).map((entry) => readButton(entry, false))).toEqual([
+    null,
+    null,
+    null,
+    "primary",
+  ]);
   expect(list.open[3]).toMatchObject({ kind: "post", available: false });
   const later = needQueue(
     reviews,
@@ -203,6 +209,20 @@ test("snooze and read apply to just one version; an archived owner keeps a snaps
   expect(archived.done).toHaveLength(0);
   expect(archived.open).toHaveLength(1);
   expect(archived.open[0]).toMatchObject({ available: false, id: card.id });
+  const answer = { at: now, revision: 0, text: "Проверить места." };
+  const replies: Feed = {
+    ...feed,
+    cards: [
+      { ...card, answer: { ...answer, status: "uncertain" } },
+      { ...card, id: "sent", answer: { ...answer, status: "sent" } },
+    ],
+    marks: [{ id: card.id, read: true, version: 1, until: null }],
+  };
+  expect(needQueue(null, [thread], [], replies, now).done).toHaveLength(2);
+  const restored = needQueue(null, [thread], [], { ...replies, marks: [] }, now);
+  expect(restored.done.map((i) => i.id)).toEqual(["sent"]);
+  expect(readButton(restored.open[0]!, false)).toBe("secondary");
+  expect(readButton(restored.done[0]!, false)).toBeNull();
 });
 
 test("show a persistent failed turn or queue and a disconnected host while a recent retry, hidden helper and old error stay out", () => {

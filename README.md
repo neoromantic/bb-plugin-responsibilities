@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.13.0 release:
+For the published 0.13.1 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.0 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.1 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.0 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.1 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -136,12 +136,15 @@ This also works on bookmarks, results without buttons, notices and cards in **О
 On the Mac running BB, make `whisper-cli` available on the host path, enable the Russian **Milena** voice for `say` and set **Needs you · Local voice** to the absolute path of a multilingual whisper.cpp GGML model. The plugin downloads nothing. The field is empty by default. The client needs microphone access and Web Audio with AudioWorklet. Use HTTPS for remote BB.
 
 1. Open a card, tap the microphone, choose **Включить** and grant microphone access. BB reads cards aloud, including private notes. Use headphones or a private space. Keep the page visible.
-2. Dictate after the tone. BB reads the recipient, draft and a number. Say **исправить** to replace the text, **добавить** to continue or **отмена** to discard it. Each new readback has a fresh number.
-3. Say **отправить** and the current number together. BB announces the receipt and moves to the next card in the section. **Пропустить** skips a card, **назад** goes back, **повтори** repeats and **отложить** snoozes an open item for an hour if its deadline allows it. Say **стоп** when listening or tap **Стоп** at any time.
+2. When **Прочитано** is available, say **прочитано** on its own after the tone. BB moves just this card to **Разобрано**, reads the next one and listens again. The author gets no message and the thread's read state stays the same. To undo, stop voice mode, open the card in **Разобрано** and tap **Вернуть в очередь**. The command is inactive while you edit or confirm a draft.
+3. To give an instruction, dictate it after the tone. BB reads the recipient, draft and a number. Say **исправить** to replace the text, **добавить** to continue or **отмена** to discard it. Each new readback has a fresh number.
+4. Say **отправить** and the current number together. BB announces the receipt and moves to the next card in the section. **Пропустить** skips a card, **назад** goes back, **повтори** repeats and **отложить** snoozes an open item for an hour if its deadline allows it. Say **стоп** when listening or tap **Стоп** at any time.
+
+[See two cards marked read by voice](assets/needs-you-read.png).
 
 ![A second instruction on a read result and a voice draft before correction, after correction and after delivery](assets/needs-you-phone.png)
 
-Each session starts with the microphone off. Capture pauses during playback and recognition and stops when you leave the page or go silent. Short speech clips travel over BB’s connection to the Mac for transcription. The plugin pipes input to whisper.cpp in memory and removes temporary speech playback files. It uses no external speech service. A sent instruction is a normal BB message to the selected thread and its configured provider. The plugin saves the instruction and receipt locally. Keep secrets in BB’s protected forms. Selecting another owner, answering forms, approving actions, declining, undoing and marking a card read all require the screen.
+Each session starts with the microphone off. Capture pauses during playback and recognition and stops when you leave the page or go silent. Short speech clips travel over BB’s connection to the Mac for transcription. The plugin pipes input to whisper.cpp in memory and removes temporary speech playback files. It uses no external speech service. A sent instruction is a normal BB message to the selected thread and its configured provider. The plugin saves the instruction and receipt locally. Keep secrets in BB’s protected forms. Selecting another owner, answering forms, approving actions, declining and undoing still require the screen.
 
 #### Post from a thread
 

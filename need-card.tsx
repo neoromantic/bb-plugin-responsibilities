@@ -1,8 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 import { clock, counted, days, questions as questionCount } from "./board";
 import { Choices, groups, icon, icons, Sheet, Snooze, token } from "./need-controls";
 import type { Attempt, Card, Choice, FormAnswer, Snapshot } from "./needs";
-import { delivered, type NeedItem } from "./need-queue";
+import {
+  answered,
+  asksForDecision,
+  delivered,
+  readButton,
+  readNotice,
+  type NeedItem,
+} from "./need-queue";
 import { daysAgo, type Index } from "./nodes";
 import { Failure, I, useRun, type Actions } from "./screen";
 import { ReviewFields } from "./values";
@@ -75,6 +82,7 @@ type Props = {
   replace(item: NeedItem): void;
   composer: ReactNode;
   voicing: boolean;
+  canMarkRead: Ref<(target: NeedItem) => boolean>;
 };
 
 export function NeedCard({
@@ -92,6 +100,7 @@ export function NeedCard({
   replace,
   composer,
   voicing,
+  canMarkRead,
 }: Props) {
   const post = item.kind === "post" ? item.card : null;
   const thread =
@@ -125,7 +134,7 @@ export function NeedCard({
       if (value !== "restore")
         next(
           value === "read"
-            ? "Прочитано. Автору ничего не отправлено."
+            ? readNotice
             : `Отложено до ${days.format(value)}, ${clock.format(value)}.`,
           item,
         );
@@ -146,7 +155,11 @@ export function NeedCard({
   };
   const active = section === "open" && !busy && !revised && !stale;
   const canRespond = item.kind === "post" && item.available && item.card.kind !== "bookmark";
-  const canRead = post && post.kind !== "initiative" && post.kind !== "question";
+  const readAt = readButton(item, selected.length > 0);
+  useImperativeHandle(
+    canMarkRead,
+    () => (target) => active && !!readAt && token(item) === token(target),
+  );
   const canUndo = canRespond && post?.applied && post.undo && !post.answer;
   const expires = post?.expiresAt ?? form?.expires;
   const choices = post?.choices;
@@ -226,15 +239,17 @@ export function NeedCard({
     secondary = skip;
   } else if (section !== "open") {
     main = button("Дальше", () => next());
+    const restore = small("Вернуть в очередь", () => move("restore"));
     secondary = post?.answer ? (
       <>
+        {section === "done" && !answered(post) && restore}
         {canRespond && small("Исправить ответ", () => setSheet("reply"))}
         {small("Открыть тред", openThread)}
       </>
     ) : item.kind === "day" && item.today.done ? (
       small("Отменить обзор", () => act(actions.reviewUndo))
     ) : (
-      small("Вернуть в очередь", () => move("restore"))
+      restore
     );
   } else if (item.kind === "day") {
     main = button(
@@ -283,9 +298,9 @@ export function NeedCard({
       "pri",
       !!left,
     );
-  } else if (!post || post.answer || (!canRespond && !canRead)) {
+  } else if (!post || readAt === "secondary") {
     main = source;
-    if (item.kind === "stalled" || post?.answer || post)
+    if (readAt === "secondary")
       secondary = (
         <>
           {later}
@@ -309,7 +324,7 @@ export function NeedCard({
       <>
         {decline}
         {approve ??
-          (canRead
+          (readAt === "primary"
             ? button("Прочитано", () => move("read"))
             : choices
               ? button(multiple ? "Отметь шаги" : "Выбери вариант", () => {}, "hold", true)
@@ -321,7 +336,7 @@ export function NeedCard({
         {later}
         {post.automatic && small("Уже решено", () => move("read"))}
         {canRespond &&
-          (choices || canRead) &&
+          (choices || readAt === "primary") &&
           small(post.kind === "initiative" ? "Поправить" : "Свой ответ", reply)}
         {skip}
       </>
@@ -530,9 +545,9 @@ export function NeedCard({
                 {(!post.automatic || post.lead !== "summary") && (
                   <p className="nd-lead">{post[post.lead]}</p>
                 )}
-                {(post.kind === "question" || post.kind === "initiative") && options}
+                {asksForDecision(post) && options}
                 <Facts card={post} />
-                {canRead && options}
+                {!asksForDecision(post) && options}
                 {canUndo && active && (
                   <div className="nd-rev">
                     <div className="t">
