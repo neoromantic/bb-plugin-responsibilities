@@ -833,6 +833,8 @@ export default function plugin(bb: BbPluginApi) {
   const updateUsage =
     "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--object ID|PREFIX* … | --all-objects] [--tier immediate|digest|pull] [--if-revision N]";
   const historyUsage = "bb signals history NAME";
+  const reportSummary =
+    "This thread’s activity and automatic closures over 7 days, plus all unread matches now";
   bb.cli.register({
     name: "signals",
     summary: "Подписки текущего BB-треда",
@@ -868,7 +870,7 @@ export default function plugin(bb: BbPluginApi) {
       },
       {
         name: "report",
-        summary: "This thread’s interests over the last week: judged, matched, acked, noise",
+        summary: reportSummary,
         usage: "bb signals report",
       },
       ...["list", "ack", "remove", "sources"].map((name) => ({
@@ -886,7 +888,8 @@ export default function plugin(bb: BbPluginApi) {
             addUsage,
             updateUsage,
             historyUsage,
-            "bb signals list | read [ID…] | ack ID… | noise ID… | report | remove NAME | sources",
+            `bb signals report — ${reportSummary}`,
+            "bb signals list | read [ID…] | ack ID… | noise ID… | remove NAME | sources",
           ].join("\n"),
         };
       }
@@ -939,7 +942,7 @@ export default function plugin(bb: BbPluginApi) {
         return (
           option.startsWith("--") &&
           option.length > 2 &&
-          ("--thread".startsWith(option) || (verb === "report" && option === "--all"))
+          ("--thread".startsWith(option) || (verb === "report" && "--all".startsWith(option)))
         );
       });
       if (ownerOverride) return { exitCode: 1, stderr: "The subscriber is the invoking thread" };

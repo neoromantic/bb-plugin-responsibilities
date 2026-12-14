@@ -141,8 +141,10 @@ title, and it closes one thread per call.
 `mgr watch` passes its arguments to the signals runtime; `bb signals` is the same contract from the plugin, with the
 invoking thread as the subscriber. Verbs: `add NAME --scope "…" [--tier immediate|digest|pull] [--source NAME]…
 [--exact]`, `update NAME [--if-revision N] …`, `history NAME`, `remove NAME`, `list`, `read [ID…]`, `ack ID…`,
-`status`; `source` registers a source ([signals/README.md](../signals/README.md#sources)); `tick` and `redeem` are for
-the runtime. File sources deliver only to interests that name them (`--source <instance>`, or `--source files:*` for
+`noise ID…` and `report`. The operator can run `mgr watch report --all` for [weekly activity, automatic closures
+and the current unread queue](../signals/README.md#reports) across threads, or `mgr watch status` for live state.
+`source` registers a source ([signals/README.md](../signals/README.md#sources)). The runtime uses `tick` and `redeem`.
+File sources deliver only to interests that name them (`--source <instance>`, or `--source files:*` for
 every added folder; the notes folder only by `--source vault`) and always as pull.
 
 ### Rhythm and looks

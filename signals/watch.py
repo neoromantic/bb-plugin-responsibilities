@@ -42,7 +42,7 @@ THREAD_BATCH = 200
 # A match nobody read is closed after this long; only pull and file matches can wait that long.
 UNREAD = 14 * 86400
 WEEK = 7 * 86400
-MATCHED = ("ready", "sending", "delivered", "read", "noise", "expired")
+MATCHED = ("ready", "sending", "delivered", "read", "noise")
 TIER_WORDS = {"immediate": "сразу", "digest": "раз в 30 минут", "pull": "читать самому"}
 # A thread's verdicts tune the bar of its interest for this long.
 VERDICTS = 30 * 86400
@@ -207,6 +207,14 @@ def connect():
                 db.execute("""create table verdicts(sub integer references subs on delete cascade, event integer,
                               kind text not null, score real, at integer not null, primary key(sub,event))""")
                 db.execute("pragma user_version=8")
+    if db.execute("pragma user_version").fetchone()[0] < 9:
+        with db:
+            db.execute("begin immediate")
+            if db.execute("pragma user_version").fetchone()[0] < 9:
+                db.execute("""create table expirations(sub integer not null references subs on delete cascade,
+                              at integer not null)""")
+                db.execute("create index expirations_by_sub on expirations(sub,at)")
+                db.execute("pragma user_version=9")
     return db
 
 
@@ -569,6 +577,11 @@ def queue_rows(db, thread, clause="j.state in ('ready','sending')", params=(), l
     return rows
 
 
+WAITING = """j.state in ('ready','sending') or
+    (j.state='delivered' and exists(select 1 from bb_wake_receipts r
+                                  where r.thread=s.thread and r.event=j.event))"""
+
+
 def read_signals(db, thread, ids):
     if ids:
         return queue_rows(
@@ -576,11 +589,7 @@ def read_signals(db, thread, ids):
                 and j.state in ('ready','sending','delivered','read','noise','expired')""",
             (json.dumps(ids),), limit=-1,
         )
-    return queue_rows(
-        db, thread, """j.state in ('ready','sending') or
-            (j.state='delivered' and exists(select 1 from bb_wake_receipts r
-                                           where r.thread=s.thread and r.event=e.id))"""
-    )
+    return queue_rows(db, thread, WAITING)
 
 
 def redeem(db, ticket):
@@ -806,13 +815,27 @@ def deliver_thread(db, at, thread, times):
             db.execute("delete from dispatch_tickets where digest=?", (digest,))
 
 
-def report(db, thread, examples=True, days=7):
-    """What each interest of a thread was given, matched and how the thread answered, over the last days."""
-    since = now() - days * 86400
+def report_queue(db, since, sub=None):
+    """All unread matches now and closures in the window, even after the source items are gone."""
+    scope = "and j.sub=:sub" if sub is not None else ""
+    args = {"sub": sub, "since": since}
+    waiting = dict(db.execute(
+        f"""select j.state,count(*) from jobs j join subs s on s.id=j.sub
+            where ({WAITING}) {scope} group by j.state""", args))
+    expired = db.execute(
+        f"select count(*) from expirations j where j.at>=:since {scope}", args).fetchone()[0]
+    return waiting, expired
+
+
+def report(db, thread, examples=True, since=None):
+    """Weekly activity, the current queue and recent automatic closures for each interest."""
+    if since is None:
+        since = now() - WEEK
     rows = []
     for sub in db.execute("select * from subs where thread=? order by name", (thread,)):
         states = dict(db.execute(
             "select state,count(*) from jobs where sub=? and changed>=? group by state", (sub["id"], since)))
+        waiting, expired = report_queue(db, since, sub["id"])
         marks = ",".join("?" * len(MATCHED))
         tops = db.execute(
             f"""select e.source,e.object,count(*) n from jobs j join events e on e.id=j.event
@@ -824,8 +847,7 @@ def report(db, thread, examples=True, days=7):
             "judged": sum(states.get(state, 0) for state in ("miss", *MATCHED)),
             "matched": sum(states.get(state, 0) for state in MATCHED),
             "acked": states.get("read", 0), "noise": states.get("noise", 0),
-            "waiting": sum(states.get(state, 0) for state in ("ready", "sending", "delivered")),
-            "expired": states.get("expired", 0),
+            "waiting": sum(waiting.values()), "expired": expired,
             "judgedObjects": db.execute(
                 """select count(distinct e.source||char(10)||e.object) from jobs j join events e on e.id=j.event
                    where j.sub=? and j.changed>=? and j.state!='retired' and e.object is not null""",
@@ -856,7 +878,7 @@ def container_of(obj):
 
 def review_text(rows):
     """The weekly note to a subscribed thread. It holds numbers, names and IDs only, never source text."""
-    if not any(row["judged"] or row["waiting"] for row in rows):
+    if not any(row["judged"] for row in rows):
         return None
     lines = ["Недельный обзор твоих подписок на сигналы за 7 дней. Это служебное сообщение сборщика, "
              "а не событие из источника.", ""]
@@ -868,7 +890,8 @@ def review_text(rows):
         counts = [f"проверено {row['judged']}" + (f" (объектов: {row['judgedObjects']})" if spread else ""),
                   f"совпало {row['matched']}" + (f" (объектов: {row['matchedObjects']})" if spread else "")]
         counts += [f"{word} {row[key]}" for key, word in (("acked", "подтверждено"), ("noise", "шум"),
-                                                           ("waiting", "ждут"), ("expired", "закрыто непрочитанными"))
+                                                           ("waiting", "сейчас ждут"),
+                                                           ("expired", "за неделю закрыто непрочитанными"))
                    if row[key]]
         lines.append("  " + ", ".join(counts))
         if not row["exact"] and not row["objects"] and row["matched"] >= 3 and row["matchedObjects"] <= 2 \
@@ -1087,19 +1110,20 @@ def collect(db, at, started, deadline):
             result = "delivery-deferred"
     with db:
         db.execute("delete from verdicts where at<?", (at - VERDICTS,))
-        db.execute(
-            f"""update jobs set state='expired' where state='ready' and changed<? and (
-                sub in (select id from subs where tier='pull')
-                or event in (select id from events where {file_sql('source')}))""",
-            (at - UNREAD,),
-        )
+        closed_at = now()
+        db.execute("delete from expirations where at<?", (closed_at - WEEK,))
+        expiring = f"""state='ready' and changed<? and (
+            sub in (select id from subs where tier='pull')
+            or event in (select id from events where {file_sql('source')}))"""
+        db.execute(f"insert into expirations(sub,at) select sub,? from jobs where {expiring}", (closed_at, at - UNREAD))
+        db.execute(f"update jobs set state='expired' where {expiring}", (at - UNREAD,))
         db.execute(
             """delete from events where ts<? and not exists
           (select 1 from jobs j join subs s on s.id=j.sub
            left join bb_wake_receipts r on r.thread=s.thread and r.event=j.event
            where j.event=events.id and (j.state in ('new','ready','sending')
                or (j.state='delivered' and r.event is not null)))""",
-            (at - 7 * 86400,),
+            (at - WEEK,),
         )
     return result
 
@@ -1257,7 +1281,8 @@ def main():
         if action in ("ack", "noise", "read"):
             p.add_argument("ids", nargs="*" if action == "read" else "+", type=int)
         if action == "report":
-            p.add_argument("--all", action="store_true", help="every thread, with sources; for the operator")
+            p.description = "Activity and automatic closures over 7 days, plus all unread matches now."
+            p.add_argument("--all", action="store_true", help="operator report for all threads, with sources and metrics")
     sp.add_parser("redeem").add_argument("ticket")
     sp.add_parser("files-remove", help="archive a removed folder source and retire its name").add_argument("name")
     p = sp.add_parser("source")
@@ -1390,15 +1415,22 @@ def main():
                           "Если шум пришёл из чата, задачи или репозитория, который интересу не нужен, "
                           "ограничь объекты: добавь --object ID.")
         elif args.action == "report":
+            db.execute("begin")
             if not args.all:
                 output(report(db, args.thread))
             else:
+                since = now() - WEEK
+                jobs = dict(db.execute("""select state,count(*) from jobs where changed>=?
+                    and state not in ('ready','sending','delivered','expired') group by state""", (since,)))
+                waiting, expired = report_queue(db, since)
+                jobs.update(waiting)
+                if expired:
+                    jobs["expired"] = expired
                 output({
-                    "threads": {r[0]: report(db, r[0], examples=False)
+                    "threads": {r[0]: report(db, r[0], examples=False, since=since)
                                 for r in db.execute("select distinct thread from subs order by thread")},
                     "sources": [dict(r) for r in db.execute("select * from source_status order by name")],
-                    "jobs": dict(db.execute("select state,count(*) from jobs where changed>=? group by state",
-                                            (now() - WEEK,))),
+                    "jobs": jobs,
                     "metrics": dict(db.execute("select name,value from metrics")),
                 })
         else:

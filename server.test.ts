@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, setSystemTime, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DAY, type Board } from "./board";
@@ -366,6 +366,35 @@ test("with Nodes off nothing runs: no tick, no agent rules, «Узлы» says of
   });
   expect(plugin.setup).toEqual([]);
   await stop();
+});
+
+test("the signals report belongs to the invoking thread", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-report-"));
+  mkdirSync(join(root, "notes"));
+  const plugin = load(async () => [], {
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  try {
+    const owner = { threadId: "thr_owner" };
+    const other = { threadId: "thr_other" };
+    const cli = plugin.cli();
+    expect(await cli.run(["add", "invoices", "--scope", "Invoices"], owner)).toMatchObject({
+      exitCode: 0,
+    });
+    const mine = await cli.run(["report"], owner);
+    expect(JSON.parse(mine.stdout!)).toMatchObject([{ name: "invoices", waiting: 0, expired: 0 }]);
+    expect(JSON.parse((await cli.run(["report"], other)).stdout!)).toEqual([]);
+    for (const args of [["--all"], ["--al"], ["--thread", owner.threadId]]) {
+      expect(await cli.run(["report", ...args], other)).toEqual({
+        exitCode: 1,
+        stderr: "The subscriber is the invoking thread",
+      });
+    }
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true });
+  }
 });
 
 test("Nodes switched on without a data folder asks for configuration and says what is missing", async () => {
