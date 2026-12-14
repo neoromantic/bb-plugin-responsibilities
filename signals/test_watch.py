@@ -171,6 +171,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
         row = watch.read_signals(self.db, "thr_a", [1])[0]
         self.assertEqual((row["state"], row["brief"]), ("delivered", quote))
+        self.assertEqual(watch.report(self.db, "thr_a")[0]["waiting"], 1)
         self.assertEqual(watch.read_signals(self.db, "thr_other", [1]), [])
         self.assertEqual(watch.queue_rows(self.db, "thr_b")[0]["state"], "ready")
         receipt = self.db.execute("select receipt from bb_wake_receipts").fetchone()[0]
@@ -352,7 +353,7 @@ class Routing(unittest.TestCase):
             for undo in ("drop index event_object", "alter table events drop column object",
                          "alter table events drop column own", "alter table subs drop column objects",
                          "alter table sub_versions drop column objects", "drop table reviews",
-                         "alter table jobs drop column score", "drop table verdicts"):
+                         "alter table jobs drop column score", "drop table verdicts", "drop table expirations"):
                 self.db.execute(undo)
             self.db.execute("pragma user_version=5")
         with closing(watch.connect()) as db:
@@ -460,7 +461,8 @@ class Routing(unittest.TestCase):
             watch.review(self.db, monday + watch.WEEK - 60)
         [claim] = sent
         self.assertEqual(claim["thread"], "thr_a")
-        self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), совпало 3 (объектов: 1), ждут 3", claim["review"])
+        self.assertIn("topic · раз в 30 минут · общие источники\n  проверено 12 (объектов: 10), "
+                      "совпало 3 (объектов: 1), сейчас ждут 3", claim["review"])
         self.assertIn("все совпадения из 1 объектов при 10 проверенных: 1\n  ограничивай интерес таким объектом, "
                       "только если это постоянное место вроде чата", claim["review"])
         self.assertNotIn("--object 1", claim["review"])
@@ -496,21 +498,80 @@ class Routing(unittest.TestCase):
         self.assertNotIn(f"--object {chat}", text)
         self.assertEqual([watch.container_of(o) for o in (chat, "JUP-12", item, link)], [None, None, "'acme/tool/*'", None])
 
-    def test_an_unread_pull_match_is_closed_after_two_weeks(self):
+    def test_upgrade_counts_beyond_one_page_without_guessing_past_closure_times(self):
         self.subscribe("thr_a", "pull", 1)
-        self.subscribe("thr_b", "digest", 1)
-        with self.db:
-            self.db.execute("""update subs set sources='["site"]'""")
+        self.page["events"] = [{"id": str(i), "text": "item", "time": 100} for i in range(61)]
         self.ingest()
         with self.db:
-            self.db.execute("update jobs set changed=?", (watch.now() - watch.UNREAD - 5,))
-            self.db.execute("update sources set due=?", (watch.now() + 999,))
-        waiting = [{"id": "thr_a"}, {"id": "thr_b", "hasPendingInteraction": True}]
-        with patch.object(watch, "call", return_value=waiting):
-            watch.collect(self.db, watch.now(), time.monotonic(), time.monotonic() + 200)
-        self.assertEqual([tuple(r) for r in self.db.execute(
-            "select s.thread,j.state from jobs j join subs s on s.id=j.sub order by 1")],
-            [("thr_a", "expired"), ("thr_b", "ready")])
+            self.db.execute("""insert into subs(thread,name,scope,sources,tier,exact,since)
+                               values('thr_a','older','topic','[]','pull',1,50)""")
+            self.db.execute("insert into jobs(event,sub,state,changed) values(1,2,'expired',100)")
+            self.db.execute("drop table expirations")
+            self.db.execute("pragma user_version=8")
+        with closing(watch.connect()) as db:
+            self.assertEqual(len(watch.read_signals(db, "thr_a", [])), 60)
+            self.assertEqual([(row["name"], row["waiting"], row["expired"]) for row in watch.report(db, "thr_a")],
+                             [("older", 0, 0), ("topic", 61, 0)])
+
+    def test_reports_keep_the_whole_queue_and_count_closures_once_after_event_cleanup(self):
+        self.subscribe("thr_a", "pull")
+        self.subscribe("thr_b", "digest")
+        at = watch.now()
+        with self.db:
+            self.db.execute("update sources set due=?", (at + 1,))
+            self.db.execute("insert into metrics values('lifecycle_checked',?)", (at,))
+            for event, source, age, subs in (
+                (1, "site", watch.UNREAD + 1, [1]),
+                (2, "site", watch.UNREAD + 1, [1, 2]),
+                (3, "vault", watch.UNREAD + 1, [2]),
+                (4, "site", watch.UNREAD, [1]),
+                (5, "site", watch.WEEK + 1, [1]),
+                (6, "site", watch.WEEK, [1]),
+            ):
+                self.db.execute("""insert into events(id,source,native,ts,brief,ref,object)
+                                   values(?,?,?,?,'private','ref',?)""", (event, source, event, at - age, event))
+                self.db.executemany("insert into jobs(event,sub,state,changed) values(?,?,'ready',?)",
+                                    [(event, sub, at - age) for sub in subs])
+
+        def report(*args):
+            with patch.object(sys, "argv", ["watch", "report", *args]), redirect_stdout(StringIO()) as out:
+                watch.main()
+            return json.loads(out.getvalue())
+
+        with patch.object(watch, "now", return_value=at):
+            for _ in range(2):
+                watch.collect(self.db, at, time.monotonic(), time.monotonic() + 20)
+            [mine] = report("--thread", "thr_a")
+            all_threads = report("--all")
+        self.assertEqual([tuple(r) for r in self.db.execute("select event,sub,state from jobs order by 1,2")],
+                         [(2, 1, "expired"), (2, 2, "ready"), (4, 1, "ready"), (5, 1, "ready"), (6, 1, "ready")])
+        self.assertEqual([r[0] for r in self.db.execute("select id from events order by id")], [2, 4, 5, 6])
+        [a], [b] = (all_threads["threads"][thread] for thread in ("thr_a", "thr_b"))
+        fields = ("waiting", "expired", "judged", "matched", "judgedObjects", "matchedObjects")
+        for row in (mine, a):
+            self.assertEqual(tuple(row[k] for k in fields), (3, 2, 1, 1, 1, 1))
+            self.assertEqual([top["object"] for top in row["topObjects"]], ["6"])
+        self.assertEqual(tuple(b[k] for k in fields), (1, 1, 0, 0, 0, 0))
+        self.assertEqual(all_threads["jobs"], {"ready": 4, "expired": 3})
+        self.assertNotIn("private", json.dumps(all_threads))
+        self.assertIn("сейчас ждут 3, за неделю закрыто непрочитанными 2", watch.review_text([a]))
+        self.assertIsNone(watch.review_text([b]))
+        with patch.object(watch, "now", return_value=at + watch.WEEK):
+            [row] = report("--thread", "thr_a")
+            self.assertEqual(tuple(row[k] for k in fields), (3, 2, 0, 0, 0, 0))
+        later = at + watch.WEEK + 1
+        with patch.object(watch, "now", return_value=later):
+            self.assertEqual(report("--thread", "thr_a")[0]["expired"], 0)
+        watch.suspend_thread(self.db, "thr_a")
+        self.subscribe("thr_a", "pull")
+        self.assertEqual(report("--thread", "thr_a")[0]["expired"], 0)
+        self.assertEqual(report("--thread", "thr_b")[0]["expired"], 1)
+        with self.db:
+            self.db.execute("update metrics set value=? where name='lifecycle_checked'", (later,))
+            self.db.execute("update sources set due=?", (later + 1,))
+        with patch.object(watch, "now", return_value=later):
+            watch.collect(self.db, later, time.monotonic(), time.monotonic() + 20)
+        self.assertEqual(self.db.execute("select count(*) from expirations").fetchone()[0], 0)
 
     def test_a_wrapped_command_reaches_the_built_in_adapter_of_this_install(self):
         wrapped = {"argv": json.dumps(["/bin/zsh", "-c", 'exec "$@"', "x", "python3", "-B",

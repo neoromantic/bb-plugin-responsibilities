@@ -10,12 +10,12 @@ collector off. They do not create a subscription or acknowledge a signal.
 
 ## Processes and environment
 
-| Command                                                                                                           | Who runs it                     | What it does                                                                                                                                             |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `python3 -B signals/watch.py tick`                                                                                | the plugin, once a minute       | Polls due sources, classifies new jobs with Jev, delivers due matches. Exits at once when another tick holds `runner.lock`. Finishes within 220 seconds. |
-| `python3 -B signals/watch.py add\|update\|history\|remove\|list\|read\|ack\|redeem\|status\|source\|files-remove` | the plugin and `mgr watch`      | Subscription and operator verbs, below.                                                                                                                  |
-| `python3 -B signals/files/files.py watch`                                                                         | the plugin, one process         | Records file changes for every enabled Files folder. See [Files sources](files/README.md).                                                               |
-| `python3 -B signals/files/build.py`                                                                               | the plugin, before the recorder | Compiles the FSEvents module with `/usr/bin/clang` once per source revision.                                                                             |
+| Command                                                                                                                          | Who runs it                     | What it does                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `python3 -B signals/watch.py tick`                                                                                               | the plugin, once a minute       | Polls due sources, classifies new jobs with Jev, delivers due matches. Exits at once when another tick holds `runner.lock`. Finishes within 220 seconds. |
+| `python3 -B signals/watch.py add\|update\|history\|remove\|list\|read\|ack\|noise\|report\|redeem\|status\|source\|files-remove` | the plugin and `mgr watch`      | Subscription and operator verbs, below.                                                                                                                  |
+| `python3 -B signals/files/files.py watch`                                                                                        | the plugin, one process         | Records file changes for every enabled Files folder. See [Files sources](files/README.md).                                                               |
+| `python3 -B signals/files/build.py`                                                                                              | the plugin, before the recorder | Compiles the FSEvents module with `/usr/bin/clang` once per source revision.                                                                             |
 
 Environment:
 
@@ -97,14 +97,27 @@ registers an interest of the calling thread. The same call with the same values 
   wanted items no bar helps, the bar stays, and the weekly review says to rewrite the interest.
 - A match waiting to be read (pull tier and file sources) is closed after 14 days unread.
 
-`report` prints, for each interest of the thread over the last 7 days: `judged`, `matched`, `acked`,
-`noise`, `waiting`, `expired`, the number of objects judged and matched, the three objects that matched
-most (with their titles), the current `bar` and the latest noise examples with the judge's answer. `watch.py report --all` gives the operator the
-same numbers for every thread without texts, plus the sources and metrics.
-
 `read` returns pending matches with `id`, `source`, `ref`, `object`, `brief`, `state`, `name`, `tier` and
 `revision`. For a batch of file changes, `brief` holds the batch summary and the paths chosen for this
 subscription's interest, never another interest's evidence.
+
+### Reports
+
+`bb signals report` shows each interest of the calling thread.
+
+- `judged`, `matched`, `acked`, `noise`, object counts and the top three objects describe retained jobs
+  from the last seven days. Acknowledgements and noise refer to the current answers on those jobs.
+- `waiting` counts the entire unread queue now, including matches older than seven days and those
+  beyond the first page of `read`.
+- `expired` counts automatic closures in the last seven days, by closure time. An unread pull or file
+  match leaves the queue after 14 days. Closing it adds no new judgment, match or object to the week.
+  Closures before the upgrade have no recorded time and cannot be reconstructed.
+
+The thread also sees the current `bar`, object titles and the latest noise examples with the judge's
+answer. The operator's `mgr watch report --all` gives the same counts across threads without titles
+or examples. In its `jobs` summary, `ready`, `sending` and `delivered` break down the current unread
+queue, `expired` counts weekly closures and other states cover retained jobs from the week. Source
+status is current and metric counters are cumulative.
 
 ### SideQuestions
 
@@ -162,7 +175,8 @@ as the limit that takes the next items too; a seen item or link is never offered
 when much of what the thread answered was noise, or when pull matches wait unread. The message holds
 numbers, names and IDs only, never source text; the thread reads examples with `bb signals report`
 and tunes, limits or removes its interests. A thread whose interests judged nothing that week gets no
-message. A thread first seen this week gets its first review at the next Monday.
+message, even if older matches are waiting or expired this week. A thread first seen this week gets
+its first review at the next Monday.
 
 ## Sources
 
@@ -233,7 +247,8 @@ diagnostics.
 
 - `sources[]`: `status` (`pending`, `ok`, `retrying`, `error`), `reason`, `error`, `failures`,
   `healthy`, `lastAttempt`, `nextDue`, `nextRetry`, `lastTick`, `explicitOnly`, `pullOnly`.
-- `jobs` by state and `metrics` (`jev_calls`, `wakes`, `events`, deferral counters).
+- `jobs` by current state of the retained rows and cumulative `metrics` (`jev_calls`, `wakes`, `events`,
+  deferral counters). Use [reports](#reports) for closure counts after cleanup.
 - `tick`: `started`, `finished`, `result` (`ok`, `lifecycle-deferred`, `classification-deferred`,
   `delivery-deferred`, `failed`) and `inFlight`.
 - `jev`: `set` or `jev-not-set`.
@@ -249,7 +264,9 @@ record and pull-only status for every folder source; earlier versions migrate in
 without touching cursors, due times or receipts. Version 6 records the object of every event and ends
 the uncertain state: such matches of the last day are judged again, older ones are closed. Version 7
 adds the objects of an interest, the owner's own messages and the weekly review times. Version 8 keeps
-the judge's answer with each match and the threads' verdicts. `archive_registry.py` retires named sources and
+the judge's answer with each match and the threads' verdicts. Version 9 keeps only the interest ID
+and time of each automatic closure for seven days. Removing the interest deletes its closure records.
+Event cleanup runs on its original schedule. `archive_registry.py` retires named sources and
 subscriptions under `runner.lock` and keeps their configuration, routes and receipts.
 
 ## Tests
