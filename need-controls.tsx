@@ -189,6 +189,13 @@ export function Sheet({
       ref={ref}
       aria-label={title}
       className={`nd-scrim${side ? " side" : ""}`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          e.preventDefault();
+          close();
+        }
+      }}
       onCancel={(e) => {
         e.preventDefault();
         close();

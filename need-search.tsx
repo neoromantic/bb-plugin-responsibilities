@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { counted, days } from "./board";
-import { icons, sections, Sheet, token } from "./need-controls";
+import { icons, Materials, sections, Sheet, SnapshotContent, token } from "./need-controls";
 import { searchNeeds, type Hit, type NeedItem, type Queue } from "./need-queue";
+import type { Snapshot } from "./needs";
 import { Failure, useRun, type Actions } from "./screen";
 
 function Result({ hit, actions }: { hit: Hit; actions: Actions }) {
@@ -9,19 +10,34 @@ function Result({ hit, actions }: { hit: Hit; actions: Actions }) {
   const post = item.kind === "post" ? item.card : null;
   const [shown, setShown] = useState(false);
   const [details, setDetails] = useState("");
+  const [file, setFile] = useState<{ title: string; snapshot: Snapshot }>();
   const [blocked, setBlocked] = useState(false);
   const { run, busy, error } = useRun();
+  const materials = post && (post.files.length > 0 || (post.links?.length ?? 0) > 1);
+  const open = (url: string) => setBlocked(!actions.openUrl(url));
+  const read = (index: number, title: string) =>
+    run(async () => {
+      const snapshot = await actions.needFile({ id: item.id, version: item.version, index });
+      if (index === -1) setDetails(snapshot.content);
+      else setFile({ title, snapshot });
+    });
   const facts = post
     ? [post.changed, post.context, post.tried, post.applied, post.remaining].filter(Boolean)
     : [];
   const toggle = () => {
     setShown(!shown);
-    if (!shown && post?.details && !details)
-      void run(async () => {
-        const file = await actions.needFile({ id: item.id, version: item.version, index: -1 });
-        setDetails(file.content);
-      });
+    if (!shown && post?.details && !details && !busy) void read(-1, item.title);
   };
+  if (file)
+    return (
+      <article className="nd-hit">
+        <button type="button" className="nd-all" onClick={() => setFile(undefined)}>
+          {icons.back}К карточке
+        </button>
+        <h4>{file.title}</h4>
+        <SnapshotContent {...file} />
+      </article>
+    );
   return (
     <article className="nd-hit">
       <div className="nd-meta">
@@ -52,13 +68,13 @@ function Result({ hit, actions }: { hit: Hit; actions: Actions }) {
       {item.kind === "review" && <p>{item.due.about}</p>}
       {item.kind === "stalled" && <p>{item.text}</p>}
       <div className="nd-hit-actions">
-        {(facts.length > 0 || post?.details) && (
+        {(facts.length > 0 || post?.details || materials) && (
           <button type="button" aria-expanded={shown} onClick={toggle}>
             Подробности {icons.chev}
           </button>
         )}
         {link && (
-          <button type="button" onClick={() => setBlocked(!actions.openUrl(link.url))}>
+          <button type="button" onClick={() => open(link.url)}>
             Источник {icons.ext}
           </button>
         )}
@@ -71,6 +87,11 @@ function Result({ hit, actions }: { hit: Hit; actions: Actions }) {
           ))}
           {busy && <p role="status">Загружаю разбор…</p>}
           {details && <p>{details}</p>}
+          {materials && (
+            <div className="nd-more">
+              <Materials post={post} skip={link} open={open} read={busy ? undefined : read} />
+            </div>
+          )}
           <Failure error={error} />
         </>
       )}

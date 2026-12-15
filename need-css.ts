@@ -266,6 +266,7 @@ export const NEED_CSS = String.raw`
 .nx .nd-hit small, .nx .nd-match small { color: var(--mut); font-size: 13px; line-height: 1.35; display: block; }
 .nx .nd-hit mark { color: var(--fg); background: var(--tint); font-weight: 600; }
 .nx .nd-hit p { margin: 10px 0 0; white-space: pre-wrap; }
+.nx .nd-hit .nd-more { margin-top: 12px; }
 .nx .nd-hit-actions { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .nx .nd-hit-actions:not(:empty) { margin: 6px 0 -8px; }
 .nx .nd-hit-actions button, .nx .nd-all { display: inline-flex; gap: 4px; align-items: center; min-height: 44px; color: var(--pri); font-weight: 550; font-size: 14px; }
