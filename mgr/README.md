@@ -22,24 +22,28 @@ Errors go to stderr as `mgr: …` with exit 1. Long text goes on stdin. Prerequi
 
 ## Data folder
 
-| Path                                                                    | Written by                                             | Contents                                                                                                                                                                                                                                                                         |
-| ----------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `registry.json`                                                         | every change                                           | `{version, generatedAt, managers, orientirs}`: one entry per node with `key`, `kind`, `title`, `parentKey`, `inside`, `level`, `threadId`, `projectId`, `environmentId`, `provider`, `model`, `reasoningLevel`, `rhythm`, `watch`, `places`, `note`. The plugin's managers file. |
-| `state/thread-context.json`                                             | every change, and right after a node thread is spawned | `{version: 1, threads: {<threadId>: "<instruction>"}}`, see below.                                                                                                                                                                                                               |
-| `state/wiring.json`                                                     | `mgr`                                                  | `{<key>: {thread, project, env}}`.                                                                                                                                                                                                                                               |
-| `state/dispatched.json`                                                 | `dispatch`, `close`                                    | The ledger of open child threads: `{<threadId>: {by, key, topic?, at}}`.                                                                                                                                                                                                         |
-| `state/journal.jsonl`                                                   | `sprout`, `review`, `journal look`, `journal undo`     | What the system did without the owner, append-only.                                                                                                                                                                                                                              |
-| `state/value-events.jsonl`, `state/measures.json`, `state/reviews.json` | values, measures, reviews                              | `reviews.json` holds `since` (written by `init`) and when each review was last taken up.                                                                                                                                                                                         |
-| `state/signals/`                                                        | the signals runtime                                    | Read by `export` (`events.sqlite`).                                                                                                                                                                                                                                              |
-| `bin/`                                                                  | the plugin                                             | Launchers.                                                                                                                                                                                                                                                                       |
+| Path                                                                                                             | Written by                                             | Contents                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry.json`                                                                                                  | every change                                           | `{version, generatedAt, managers, orientirs}`: one entry per node with `key`, `kind`, `title`, `parentKey`, `inside`, `level`, `threadId`, `projectId`, `environmentId`, `provider`, `model`, `reasoningLevel`, `rhythm`, `watch`, `places`, `note`. The plugin's managers file. |
+| `state/thread-context.json`                                                                                      | every change, and right after a node thread is spawned | `{version: 1, threads: {<threadId>: "<instruction>"}}`, see below.                                                                                                                                                                                                               |
+| `state/wiring.json`                                                                                              | `mgr`                                                  | `{<key>: {thread, project, env}}`.                                                                                                                                                                                                                                               |
+| `state/dispatched.json`                                                                                          | `dispatch`, `close`, `ctx`                             | The ledger of open child threads: `{<threadId>: {by, key, topic?, at}}`; automatically pruned of archived or missing threads.                                                                                                                                                    |
+| `state/dispatch-log.jsonl`                                                                                       | `dispatch`                                             | 30-day dispatch telemetry per launch: role, model, model-override flag, worktree usage and mode.                                                                                                                                                                                 |
+| `state/roles-config.json`, `state/roles-evolution.json`, `state/role-proposals.json`, `state/role-history.jsonl` | `roles`, UI                                            | Disabled role list, evolution cadence/mode (`off \| daily \| weekly`, `propose \| apply`), active/last review run, pending/applied proposals and role revision audit log.                                                                                                        |
+| `state/journal.jsonl`                                                                                            | `sprout`, `review`, `journal look`, `journal undo`     | What the system did without the owner, append-only.                                                                                                                                                                                                                              |
+| `state/value-events.jsonl`, `state/measures.json`, `state/reviews.json`                                          | values, measures, reviews                              | `reviews.json` holds `since` (written by `init`) and when each review was last taken up.                                                                                                                                                                                         |
+| `state/signals/`                                                                                                 | the signals runtime                                    | Read by `export` (`events.sqlite`).                                                                                                                                                                                                                                              |
+| `bin/`                                                                                                           | the plugin                                             | Launchers.                                                                                                                                                                                                                                                                       |
 
 Overlays: a file in the data folder wins over the bundled one. `MANAGERS.md` replaces `rules/MANAGERS.md`,
 `roles/<role>.md` replaces or adds a role, `commands/<name>.ts` adds a command (same shape as `src/commands/*.ts`),
-`guarded-folders.txt` lists notes folders that `vault-note` edits only with `--zone-ok`. Frontmatter sets models:
+`guarded-folders.txt` lists notes folders that `vault-note` edits only with `--zone-ok`. Frontmatter sets models and flags:
 `model` and `asleep` (level «спит») in `MANAGERS.md` for responsibility threads, `model` in `roles/value.md` for value
-threads, `model`, `other` (verifier) and `fallback` (when the role's provider is out of quota) in a role. Without a
-model BB uses the project's remembered choice. `mgr dispatch --model provider/model/effort` replaces the role's model
-for one task; `mgr help dispatch` lists the roles with their models.
+threads, `kind` (`executor` or `system`), `worktree`, `readonly`, `can_delegate`, `model`, `other` (verifier) and
+`fallback` (when the role's provider is out of quota) in a role. Two-part models (`provider/model`, without an effort
+suffix) omit `--reasoning-level` and unsupported `--service-tier` flags; without a model BB uses the project's
+remembered choice. `mgr dispatch --model provider/model[/effort]` replaces the role's model for one task;
+`mgr help dispatch` lists active executor roles with their models and omits disabled and `kind: system` roles.
 
 ## Notes
 
@@ -67,6 +71,7 @@ and the root of values (key `whole`), each in its own folder. Every later node i
 | `thread`                                                                                                                                    | the node's thread, spawned on first need                                 |
 | `ctx`                                                                                                                                       | the node's card, «Сейчас», decisions, open children and rules, read-only |
 | `dispatch`, `close`                                                                                                                         | child threads, below                                                     |
+| `roles`                                                                                                                                     | role catalog, history, config and controlled evolution proposals         |
 | `watch`                                                                                                                                     | `python3 -B ../signals/watch.py` with the same arguments                 |
 | `export --json`                                                                                                                             | the board, below                                                         |
 
@@ -109,20 +114,23 @@ until BB builds it again: after BB's idle timeout for provider sessions or a res
 
 `mgr dispatch` works from any BB thread. It spawns the child with `--parent-thread <caller>` and
 `--parent-notifications auto` (`stuck` for `--topic`), and records `{by: caller, key: node or null}` in the ledger
-right after the spawn. A node's thread names a role with `--as`; a plain thread may omit it.
+right after the spawn (and appends to `state/dispatch-log.jsonl`). Both node and plain threads may omit `--as` to
+dispatch cleanly without a role template; role metadata or `--worktree` / `--no-worktree` controls isolated Git
+worktree creation independently of role name.
 
-Dispatch reads the caller, recent messages for a brief and the account pool for a quota fallback in parallel.
+Dispatch reads the caller, only the explicitly requested `--quote-msg MSG` messages (never implicit parent tail
+history), and the account pool for a quota fallback in parallel.
 It reuses the caller's `thread show` for the parent chain, child limit and environment within that invocation.
 
-`--model provider/model/effort` (the format of a role file) replaces the role's model for this task. With it the
+`--model provider/model[/effort]` (the format of a role file) replaces the role's model for this task. With it the
 quota `fallback` is not applied, `--of` still refuses a model on the author's provider, `--big` is refused, and a
 `--fork` refuses a model of another provider.
 
-The brief asks for a two-to-four-line final answer with the result and a check or blocker, plus a path, link or
+The brief asks for a proportionate final answer with the result and a check or blocker, plus a path, link or
 commit for details. BB delivers it automatically. Only a `--fork` sends it via
 `bb thread tell CALLER --mode queue --message-file -`, once per turn, because BB keeps forks silent
-(`bb guide threads`). With `--topic` only blockers go to the parent, including for a fork. The executor does the
-task itself and starts a child only for a separate part named by its role or task.
+(`bb guide threads`). With `--topic` only blockers go to the parent, including for a fork. An executor without
+`can_delegate: true` receives no `children.md` delegation instructions and handles the task itself.
 
 A child started with `bb thread spawn` has no ledger entry. `mgr close` refuses it and `mgr ctx` lists it as one the
 starter archives with `bb thread archive` after acceptance.
@@ -131,10 +139,16 @@ starter archives with `bb thread archive` after acceptance.
 it has a ledger entry, it is not a `--topic`, its status is `idle` with no queued messages, it has no pending
 interaction, no person typed in it (`bb thread history` without automation prompts and other `[`-tagged inputs), its last output asks nothing, no thread below it is unfinished
 or still open in the ledger, and its own worktree (an environment other than the caller's) has no uncommitted changes and
-no commits that exist on no other branch or remote. Each refusal says why. It never closes a thread by idleness or
+no commits that exist on no other branch or remote. `mgr ctx` and `mgr dispatch` prune archived or missing entries from
+`state/dispatched.json`. Each refusal says why. It never closes a thread by idleness or
 title, and it closes one thread per call.
 
-`rules/children.md` is the short rule the plugin adds to agents' instructions; `{{mgr}}` stands for the launcher path.
+`rules/children.md` is the short rule the plugin adds to agents' instructions when delegation applies (omitted for
+dispatched executors whose role lacks `can_delegate`); `{{mgr}}` stands for the launcher path.
+
+`mgr roles` (`list`, `history`, `change`, `save`, `reset`, `disable`, `enable`, `remove`, `config`, `due`, `evolve`,
+`propose`, `apply`, `reject`, `reopen`, `rollback`, `finish`) manages local roles and evolution from the CLI and backs
+the plugin's «Роли» screen.
 
 ### Subscriptions
 

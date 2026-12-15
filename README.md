@@ -214,6 +214,18 @@ Before the moment a row carries the marks of the thread list: an amber `?` for a
 
 While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. A responsibility's thread is also told that it manages and executors do its work: it states the task, gives it to an executor in its own child thread, ends its turn and accepts the result when BB wakes it. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.
 
+A role file in the data folder overrides or adds to a bundled role: see [mgr/README.md](mgr/README.md) for frontmatter flags and `mgr dispatch` options.
+
+### Roles
+
+**«Узлы» → Роли** manages the executor roles that managers and other threads pass to `mgr dispatch --as ROLE` (as well as internal system roles). It has three tabs:
+
+![The «Роли» screen with synthetic roles, usage counts and pending evolution review](assets/nodes-roles.png)
+
+- **Каталог** — groups roles into **Исполнители**, **Системные** and **Отключённые**, marks whether each role is **Стартовая**, **Изменена**, **Своя** or **Отключена**, displays its model (`provider/model[/effort]`), fallback/verifier models, capability flags (`worktree`, `readonly`, `can_delegate`) and 30-day dispatch/override counts alongside unrouted **Без роли** launches. From here you can create roles, edit models/flags/instructions, disable or re-enable a role, compare a modified starter role against its bundled baseline, or reset or delete it.
+- **Пересмотр** — runs controlled role evolution on a chosen cadence (**Выкл**, **Раз в день**, **Раз в неделю**) or manually via **Пересмотреть сейчас** (with an optional focus note). Reviews inspect recent `dispatch-log.jsonl` telemetry and role definitions in an isolated BB thread and produce concrete proposals to review and apply or reject (or apply with one-click version-checked rollback under **Применять с откатом**).
+- **История** — paginated audit log of manual and evolution changes across roles, with expandable diffs and optimistic concurrency protection (`base` revision check) before rolling back or restoring an older snapshot.
+
 When the managers file is empty and Nodes is on, the node threads are your managers.
 
 Turning Nodes off stops the board, the collector, looks and Files, and withdraws the agent rules. The launchers and all data stay.
