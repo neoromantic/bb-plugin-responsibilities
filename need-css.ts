@@ -56,6 +56,22 @@ export const NEED_CSS = String.raw`
 .nx .nd-said { margin: 10px 2px 0; font-size: 13.5px; color: var(--sub); }
 .nx .nd-said b { color: var(--fg); font-weight: 600; }
 
+.nx .nd-pos { border: 1px solid var(--line); border-radius: 13px; min-width: 0; overflow-wrap: anywhere; }
+.nx .nd-excerpt { margin-top: 16px; }
+.nx .nd-excerpt p { margin: 12px 14px; font-size: 15px; line-height: 1.4; }
+.nx .nd-excerpt p + p { margin-top: -6px; }
+.nx .nd-condition { display: block; color: var(--fg); font-size: 14px; line-height: 1.4; }
+.nx .nd-condition::before { content: ""; display: inline-block; border-radius: 50%; width: 6px; height: 6px; margin: 0 7px 2px 0; background: var(--warn); }
+.nx .nd-basis { width: 100%; min-height: 44px; display: grid; grid-template-columns: 8px minmax(0, 1fr) 15px; gap: 8px; align-items: center; padding: 10px 14px; font-size: 13.5px; line-height: 1.4; color: var(--mut); }
+.nx .nd-basis:not(:first-child) { border-top: 1px solid var(--line2); }
+.nx .nd-basis b { color: var(--fg); font-weight: 600; }
+.nx .nd-basis i { border: 1px solid currentColor; border-radius: 50%; width: 8px; height: 8px; }
+.nx .nd-basis svg { transform: rotate(90deg); }
+.nx .nd-basis[aria-expanded=true] svg { transform: rotate(-90deg); }
+.nx .nd-quotes { margin: 0 14px 2px 30px; font-size: 14px; line-height: 1.45; }
+.nx .nd-quotes blockquote { margin: 0; padding-left: 10px; border-left: 2px solid var(--line); }
+.nx .nd-quotes button { display: inline-flex; align-items: center; min-height: 44px; gap: 5px; font-size: 13px; color: var(--pri); }
+
 .nx .nd-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .nx .nd-facts li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; font-size: 15px; line-height: 1.45; }
 .nx .nd-facts svg { margin-top: 3px; color: var(--sub); } .nx .nd-facts b { font-weight: 600; }

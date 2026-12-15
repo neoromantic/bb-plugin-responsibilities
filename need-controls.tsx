@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { clock, days } from "./board";
 import type { NeedItem, Queue } from "./need-queue";
 import { I } from "./screen";
@@ -327,6 +327,33 @@ export function Snooze({
         </button>
       ))}
     </Sheet>
+  );
+}
+
+export function Basis({ label, children }: { label: ReactNode; children: ReactNode }) {
+  const [shown, setShown] = useState(false);
+  const id = useId();
+  const quotes = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (shown) quotes.current?.scrollIntoView({ block: "nearest" });
+  }, [shown]);
+  return (
+    <>
+      <button
+        type="button"
+        className="nd-basis"
+        aria-expanded={shown}
+        aria-controls={id}
+        onClick={() => setShown(!shown)}
+      >
+        <i />
+        <span>{label}</span>
+        {icons.chev}
+      </button>
+      <div ref={quotes} id={id} className="nd-quotes" hidden={!shown}>
+        {children}
+      </div>
+    </>
   );
 }
 

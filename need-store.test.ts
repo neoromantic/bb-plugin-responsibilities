@@ -27,6 +27,7 @@ const decision = { ...target, choice: { action: "select" as const, ids: ["wide",
 function example() {
   const db = new Database(":memory:");
   for (const sql of NEED_TABLES) db.run(sql);
+  db.run("CREATE TABLE attention (thread_id TEXT, result_at INTEGER, seen_at INTEGER)");
   const actor = {
     id: account.threadId,
     projectId: account.projectId,
@@ -45,6 +46,8 @@ function example() {
   const reads: object[] = [];
   const remote = {
     text: "Проверил",
+    output: "",
+    requests: 0,
     delivery: "queued",
     interactions: [] as { id: string; [key: string]: unknown }[],
   };
@@ -54,6 +57,10 @@ function example() {
       threads: {
         list: async ({ threadIds }: { threadIds: string[] }) =>
           threadIds.map((id) => ({ ...actor, id })),
+        output: async () => {
+          remote.requests++;
+          return { output: remote.output };
+        },
         storageLocation: async () => ({ hostId: "mac", storageRootPath: "/storage/studio" }),
         send: async (input: (typeof delivered)[number]) => {
           delivered.push(input);
@@ -137,8 +144,8 @@ test("a thread owns its revisions; repeating a delivery preserves read state and
   expect(await put()).toMatchObject({ read: true, version: 1 });
   expect(needFile({ ...target, index: 0 })).toEqual({ type: "text", content: "Проверил" });
   expect(needFile({ ...target, index: -1 }).content).toBe("Ширина 320");
-  expect(JSON.stringify(needs())).not.toContain("Ширина 320");
-  expect(JSON.stringify(needs())).not.toContain("report.md");
+  expect(JSON.stringify(await needs())).not.toContain("Ширина 320");
+  expect(JSON.stringify(await needs())).not.toContain("report.md");
   await expect(put(2)).rejects.toThrow("needs changed");
   await expect(put(1, { ...report, summary: "Новая правка" })).rejects.toThrow(
     "Expected version 2",
@@ -152,11 +159,11 @@ test("a thread owns its revisions; repeating a delivery preserves read state and
   expect(needFile({ ...target, version: 2, index: 0 }).content).toBe("Исправил");
   await expect(put()).rejects.toThrow("Expected version 3");
   await put(1, report, { ...account, threadId: "thr_other" });
-  expect(needContract.needs.output.parse(needs()).cards).toHaveLength(2);
+  expect(needContract.needs.output.parse(await needs()).cards).toHaveLength(2);
   expect(await store.cli(["list"], account)).toHaveLength(1);
   await expect(store.cli(["withdraw", "layout", "1"], account)).rejects.toThrow("Stale");
   await store.cli(["withdraw", "layout", "2"], account);
-  expect(needs().cards.map((c) => c.threadId)).toEqual(["thr_other"]);
+  expect((await needs()).cards.map((c) => c.threadId)).toEqual(["thr_other"]);
 });
 
 test("only a client can submit a supported selection; concurrent devices deliver once and track the queued receipt", async () => {
@@ -170,7 +177,7 @@ test("only a client can submit a supported selection; concurrent devices deliver
     answerNeed({ ...target, choice: { action: "undo", confirm: true } }, client),
   ).rejects.toThrow("не предусмотрен");
   await Promise.all([answerNeed(decision, client), answerNeed(decision, client)]);
-  expect(needs().cards[0]!.answer?.status).toBe("queued");
+  expect((await needs()).cards[0]!.answer?.status).toBe("queued");
   expect(delivered).toHaveLength(1);
   expect(delivered[0]).toMatchObject({ threadId: "thr_studio", mode: "queue-if-active" });
   const text = delivered[0]!.input[0]!.text;
@@ -196,19 +203,19 @@ test("only a client can submit a supported selection; concurrent devices deliver
   store.settled("msg_1", "sent");
   store.settled("msg_1", "sent");
   store.settled("msg_1", "cancelled");
-  expect(needs().cards[0]!.answer).toMatchObject({
+  expect((await needs()).cards[0]!.answer).toMatchObject({
     text: fix.choice.text,
     revision: 1,
     status: "queued",
   });
   await put(2, { ...report, changed: "Готово", choices: undefined });
   store.settled("msg_2", "sent");
-  expect(needs().cards[0]).toMatchObject({ answer: null, previous: { status: "sent" } });
+  expect((await needs()).cards[0]).toMatchObject({ answer: null, previous: { status: "sent" } });
   await expect(answerNeed(decision, client)).rejects.toThrow("изменилась");
   await answerNeed({ ...target, version: 2, choice: { action: "reply", text: "Спасибо" } }, client);
   await store.cli(["withdraw", "layout", "2"], account);
   store.settled("msg_3", "sent");
-  expect(needs().cards).toHaveLength(0);
+  expect((await needs()).cards).toHaveLength(0);
   await put(3, { ...report, changed: "Истёк срок", expiresAt: Date.now() - 1 });
   await expect(answerNeed({ ...decision, version: 3 }, client)).rejects.toThrow("истёк");
   expect(delivered).toHaveLength(3);
@@ -243,7 +250,7 @@ test("a lost acknowledgement survives a reload; neither a retry nor a queued can
       saved.settled("msg_2", "cancelled");
       await saved.handlers.answerNeed(again, client);
       saved.settled("msg_2", "sent");
-      expect(saved.handlers.needs().receipts[0]?.status).toBe("queued");
+      expect((await saved.handlers.needs()).receipts[0]?.status).toBe("queued");
     }
     expect(delivered).toHaveLength(3);
   }
@@ -322,7 +329,7 @@ test("an instruction is separate from the decision, seen and snooze, even on a b
     const { put, delivered, needAddress, answerNeed, needs, moveNeed, store } = example();
     await put(1, post);
     moveNeed({ ...target, move: post.kind === "bookmark" ? "read" : Date.now() + 120000 });
-    const marks = needs().marks;
+    const marks = (await needs()).marks;
     const request = { ...target, choice: note };
     expect(() => needAddress(target, { experimental_caller: { kind: "plugin" } })).toThrow();
     expect((await needAddress(target, client)).direct?.id).toBe(account.threadId);
@@ -339,14 +346,16 @@ test("an instruction is separate from the decision, seen and snooze, even on a b
     const fix = { ...target, choice: { ...note, revision: 1, text: "Только размеры" } };
     await answerNeed(fix, client);
     store.settled("msg_1", "sent");
-    expect(needs().receipts).toMatchObject([{ id: target.id, revision: 1, status: "queued" }]);
-    expect(needs().marks).toEqual(marks);
-    expect(needs().cards[0]!.answer).toBeNull();
+    expect((await needs()).receipts).toMatchObject([
+      { id: target.id, revision: 1, status: "queued" },
+    ]);
+    expect((await needs()).marks).toEqual(marks);
+    expect((await needs()).cards[0]!.answer).toBeNull();
     await put(2, { ...post, changed: "Новая версия" });
     store.settled("msg_2", "sent");
     await expect(answerNeed(fix, client)).rejects.toThrow("изменилась");
     expect(delivered).toHaveLength(2);
-    expect(needs().cards[0]!.answer).toBeNull();
+    expect((await needs()).cards[0]!.answer).toBeNull();
   }
 });
 
@@ -414,17 +423,17 @@ test("daily and due reviews address the root of values; a resumed pause cannot b
   }
   book.reviews.due = [];
   await expect(needAddress(rev, client)).rejects.toThrow("изменился");
-  expect(needs().marks).toHaveLength(0);
+  expect((await needs()).marks).toHaveLength(0);
   expect(delivered.map((d) => d.threadId)).toEqual(["thr_life", "thr_life"]);
   const pause = { id: "stalled:" + actor.id, version: actor.latestAttentionAt };
   actor.status = "error";
   expect((await needAddress(pause, client)).direct?.id).toBe(actor.id);
   await moveNeed({ ...pause, move: "read" });
-  expect(needs().marks).toEqual([{ ...pause, read: true, until: null }]);
+  expect((await needs()).marks).toEqual([{ ...pause, read: true, until: null }]);
   await moveNeed({ ...pause, move: "restore" });
   actor.status = "idle";
   await expect(moveNeed({ ...pause, move: "read" })).rejects.toThrow("изменилось");
-  expect(needs().marks[0]!.read).toBe(false);
+  expect((await needs()).marks[0]!.read).toBe(false);
   await expect(answerNeed({ ...pause, choice: note }, client)).rejects.toThrow("изменилось");
 });
 
@@ -446,7 +455,7 @@ test("submission rejects path traversal, over-sized files and attempts to write 
   expect(reads).toHaveLength(0);
   remote.text = "x".repeat(1048577);
   await expect(put()).rejects.toThrow("exceeds");
-  expect(needs().cards).toEqual([]);
+  expect((await needs()).cards).toEqual([]);
 });
 
 test("the originating BB form receives selected values once, including Codex and grouped questions, never requests for permission or secrets", async () => {
@@ -575,4 +584,73 @@ test("undo needs a concrete applied change and confirmation, and cannot be reque
   expect(delivered).toHaveLength(1);
   expect(delivered[0]!.input[0]!.text).toContain('"condition":"Копия не изменилась"');
   expect(delivered[0]!.input[0]!.text).not.toContain("Исправить на телефоне");
+});
+
+test("reading an assessed question restores just its original answer without writing, reordering or reassessing it", async () => {
+  const { db, store, actor, needs, remote, delivered } = example();
+  const at = Date.now() - 60000;
+  const id = `auto:${actor.id}`;
+  const old = {
+    kind: "question",
+    title: actor.title,
+    summary: "Продлить смену?",
+    context: "Нужно от тебя:",
+    remaining: "Предлагаю нет.",
+    expiresAt: at + 120000,
+  };
+  remote.output =
+    "1. Продлить смену? Предлагаю **нет**. Касса закрыта.\n2. Перенести встречу? Предлагаю да. Зал свободен.";
+  db.run("INSERT INTO attention VALUES (?,?,?)", [actor.id, at, at]);
+  db.run(
+    "INSERT INTO need_cards (id,version,thread,source,at,body,automatic,assessed,priority,lead) VALUES (?,?,?,?,?,?,1,1,2.4,'remaining')",
+    [id, at, actor.id, actor.title, at, JSON.stringify(old)],
+  );
+  db.run("INSERT INTO need_marks VALUES (?,?,1,NULL)", [id, at]);
+  const writes = () => db.query("SELECT total_changes() AS n").get();
+  const before = writes();
+  store.configure("env");
+  const result = needContract.needs.output.parse(await needs());
+  expect(result.cards[0]).toMatchObject({
+    id,
+    version: at,
+    priority: 2.4,
+    assessed: true,
+    summary: "1. Продлить смену?",
+    context: "Предлагаю нет. Касса закрыта.",
+  });
+  expect(Object.keys(result.cards[0]!)).not.toContain("remaining");
+  expect(result.marks).toEqual([{ id, version: at, read: true, until: null }]);
+  expect((await needs()).cards).toEqual(result.cards);
+  expect(remote.requests).toBe(1);
+  expect(writes()).toEqual(before);
+  store.retire(actor.id);
+  store.consider({ ...actor, status: "idle" }, at, remote.output);
+  expect((await needs()).cards).toEqual([]);
+  expect(delivered).toEqual([]);
+});
+
+test("an unavailable or changed source cannot replace an old question or turn advice into unfinished work", async () => {
+  const { db, actor, store, remote, needs } = example();
+  const at = Date.now() - 60000;
+  const old = {
+    kind: "question",
+    title: actor.title,
+    summary: "Продлить смену?",
+    context: "Нужно от тебя:",
+    remaining: "Предлагаю нет.",
+    expiresAt: at + 120000,
+  };
+  db.run("INSERT INTO attention VALUES (?,?,?)", [actor.id, at, at]);
+  db.run(
+    "INSERT INTO need_cards (id,version,thread,source,at,body,automatic,assessed) VALUES (?,?,?,?,?,?,1,1)",
+    [`auto:${actor.id}`, at, actor.id, actor.title, at, JSON.stringify(old)],
+  );
+  remote.output = "2. Открыть кассу? Предлагаю да.";
+  store.configure("env");
+  const card = (await needs()).cards[0]!;
+  expect(card.summary).toBe(old.summary);
+  expect(card.context).toBe("Предлагаю нет.");
+  expect(card.remaining).toBeUndefined();
+  store.configure("");
+  expect((await needs()).cards).toEqual([]);
 });

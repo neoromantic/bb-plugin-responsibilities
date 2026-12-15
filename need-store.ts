@@ -3,7 +3,7 @@ import { experimental_PluginRpcRefusal as Refusal, type BbPluginApi } from "@get
 import { answerForm, describePrompt } from "./need-forms";
 import { DAY, type Board } from "./board";
 import { reviewVersion, stalled } from "./need-queue";
-import { assess, candidate, decisionInput, explicitChoice } from "./need-model";
+import { assess, candidate, decisionInput, explicitChoice, questionFacts } from "./need-model";
 import {
   cardKey,
   secretInput,
@@ -92,6 +92,11 @@ type Directory = { reviews: Board["reviews"]; root: string | null; owners: Owner
 type Caller = { experimental_caller: { kind: string } };
 const visible = (thread: Owner) =>
   thread.visibility === "visible" && thread.archivedAt === null && thread.deletedAt === null;
+const idle = (thread: Thread) =>
+  visible(thread) &&
+  thread.status === "idle" &&
+  !thread.hasPendingInteraction &&
+  thread.queuedWork === "none";
 const recipient = (thread: Owner) => ({
   id: thread.id,
   title: title(thread),
@@ -167,15 +172,7 @@ export function needsStore(
     if (!review) {
       const { row } = current(id, version);
       const thread = await find(row.thread);
-      if (
-        row.automatic &&
-        (!setting ||
-          row.assessed !== 1 ||
-          !thread ||
-          thread.hasPendingInteraction ||
-          thread.status !== "idle" ||
-          thread.queuedWork !== "none")
-      )
+      if (row.automatic && (!setting || row.assessed !== 1 || !thread || !idle(thread)))
         return invalid("Работа в треде возобновилась");
       if (thread) return { direct: recipient(thread), owners: [] };
     }
@@ -190,6 +187,10 @@ export function needsStore(
     return { direct: null, owners: available.map(recipient) };
   };
 
+  const excerpts = new Map<
+    string,
+    { version: number; facts: NonNullable<ReturnType<typeof candidate>> }
+  >();
   let setting = "";
   let issue: string | null = null;
   let generation = new AbortController();
@@ -212,13 +213,7 @@ export function needsStore(
         let input = post.expiresAt && post.expiresAt <= Date.now() ? null : decisionInput(post);
         if (input && row.automatic) {
           const [live] = await sdk.threads.list({ threadIds: [row.thread], signal });
-          if (
-            !live ||
-            live.status !== "idle" ||
-            live.hasPendingInteraction ||
-            live.queuedWork !== "none"
-          )
-            input = null;
+          if (!live || !idle(live)) input = null;
         }
         const result = input ? await assess(setting, input, signal) : null;
         if (signal.aborted) return;
@@ -293,11 +288,13 @@ export function needsStore(
           `INSERT INTO need_cards (id,version,thread,source,at,body,automatic) VALUES (?,?,?,?,?,?,1)
            ON CONFLICT(id) DO UPDATE SET version=excluded.version, source=excluded.source,
            at=excluded.at, body=excluded.body, withdrawn=0, assessed=0
-           WHERE version<excluded.version OR (version=excluded.version AND withdrawn=1 AND body<>excluded.body)`,
+           WHERE version<excluded.version`,
         )
         .run(id, at, thread.id, title(thread), at, JSON.stringify(post)).changes
-    )
+    ) {
+      excerpts.set(id, { version: at, facts });
       void drain();
+    }
   }
 
   const recent = async (signal: AbortSignal) => {
@@ -317,13 +314,7 @@ export function needsStore(
         if (signal.aborted) return;
         const time = at.get(t.id)!;
         const previous = get(`auto:${t.id}`);
-        if (
-          t.status !== "idle" ||
-          t.queuedWork !== "none" ||
-          t.hasPendingInteraction ||
-          (previous?.version === time && !previous.withdrawn)
-        )
-          continue;
+        if (!idle(t) || (previous && previous.version >= time)) continue;
         const { output } = await sdk.threads.output({ threadId: t.id, signal });
         if (!signal.aborted && output) consider(t, time, output);
       }
@@ -336,6 +327,7 @@ export function needsStore(
     generation = new AbortController();
     const { signal } = generation;
     setting = value;
+    excerpts.clear();
     issue = null;
     retryAt = 0;
     if (value) {
@@ -354,7 +346,35 @@ export function needsStore(
     void drain();
   };
 
-  const feed = () => {
+  const feed = async () => {
+    if (enabled() && setting) {
+      const { signal } = generation;
+      const saved = db
+        .prepare(
+          `SELECT c.id, c.version, c.thread, c.body FROM need_cards c JOIN attention a
+         ON a.thread_id=c.thread AND a.result_at=c.version
+         WHERE c.automatic=1 AND c.assessed=1 AND c.withdrawn=0 AND json_extract(c.body,'$.expiresAt')>?`,
+        )
+        .all(Date.now()) as Pick<Row, "id" | "version" | "thread" | "body">[];
+      for (const { id, version, thread, body } of saved) {
+        if (signal.aborted) break;
+        if (excerpts.get(id)?.version === version) continue;
+        const post = JSON.parse(body) as Submission;
+        try {
+          const live = await find(thread);
+          if (!live || !idle(live)) continue;
+          const { output } = await sdk.threads.output({ threadId: thread, signal });
+          if (!signal.aborted && get(id)?.version === version)
+            excerpts.set(id, {
+              version,
+              facts: candidate(output ?? "", post.summary) ?? questionFacts(post),
+            });
+        } catch {
+          if (!signal.aborted)
+            bb.log.warn("Needs you: could not refresh a saved question from its source");
+        }
+      }
+    }
     const cards: Card[] = [];
     const marks: Feed["marks"] = [];
     let receipts: Feed["receipts"] = [];
@@ -379,6 +399,13 @@ export function needsStore(
       for (const r of rows) {
         const { files, ...rest } = JSON.parse(r.body) as Submission;
         if ((r.automatic && !setting) || (rest.expiresAt && rest.expiresAt <= Date.now())) continue;
+        if (r.automatic) {
+          const cached = excerpts.get(r.id);
+          const facts = cached?.version === r.version ? cached.facts : questionFacts(rest);
+          delete rest.context;
+          delete rest.remaining;
+          Object.assign(rest, facts);
+        }
         const prev =
           r.answerVersion === null
             ? null
@@ -550,6 +577,7 @@ export function needsStore(
         `Решение пользователя (JSON) ${JSON.stringify(choice)}`,
         `Цитаты из карточки (JSON) ${JSON.stringify({
           title: post.title,
+          question: row.automatic ? (excerpts.get(id)?.facts.summary ?? post.summary) : undefined,
           selected:
             choice.action === "select"
               ? post.choices!.options.filter((o) => choice.ids.includes(o.id))
@@ -599,6 +627,7 @@ export function needsStore(
       changed();
   };
   const retire = (thread: string) => {
+    excerpts.delete(`auto:${thread}`);
     if (
       db
         .prepare("UPDATE need_cards SET withdrawn=1 WHERE automatic=1 AND thread=? AND withdrawn=0")

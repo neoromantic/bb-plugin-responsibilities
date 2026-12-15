@@ -1,7 +1,14 @@
 import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 import { clock, counted, days, questions as questionCount } from "./board";
-import { Choices, groups, icon, icons, Sheet, Snooze, token } from "./need-controls";
-import type { Attempt, Card, Choice, FormAnswer, Snapshot } from "./needs";
+import { Basis, Choices, groups, icon, icons, Sheet, Snooze, token } from "./need-controls";
+import {
+  advice,
+  type Attempt,
+  type Card,
+  type Choice,
+  type FormAnswer,
+  type Snapshot,
+} from "./needs";
 import {
   answered,
   asksForDecision,
@@ -44,9 +51,41 @@ function Receipt({ answer }: { answer: Attempt }) {
   );
 }
 
+function QuestionNote({ card, open }: { card: Card; open(): void }) {
+  const text = [card.context, card.remaining].filter(Boolean).join(" ");
+  if (!text) return null;
+  const sentences = text.split(/(?<=[.!?]) +/);
+  const limit =
+    /(?:^|\s)(?:если|лишь при|только|при условии|иначе|без этого|unless|only if|provided that)(?:\s|[.,:])/i;
+  const important = sentences.filter((line) => advice.test(line) || limit.test(line));
+  const reasons = sentences.filter((line) => !important.includes(line));
+  return (
+    <div className="nd-pos nd-excerpt">
+      {important.map((line, i) => (
+        <p key={i} className={limit.test(line) ? "nd-condition" : undefined}>
+          {advice.test(line) ? <b>{line}</b> : line}
+        </p>
+      ))}
+      <Basis
+        label={
+          <>
+            {reasons[0] ?? "Во фрагменте нет отдельного основания"}
+            {reasons.length > 1 && ` · ещё ${reasons.length - 1}`}
+          </>
+        }
+      >
+        <blockquote>«{text}»</blockquote>
+        <button type="button" onClick={open}>
+          Весь ответ {icons.ext}
+        </button>
+      </Basis>
+    </div>
+  );
+}
+
 function Facts({ card }: { card: Card }) {
   const fields = (Object.keys(facts) as Card["lead"][]).filter(
-    (key) => card[key] && key !== card.lead && !(card.automatic && key === "summary"),
+    (key) => card[key] && key !== card.lead,
   );
   if (!fields.length) return null;
   return (
@@ -542,11 +581,13 @@ export function NeedCard({
               ))}
             {post && (
               <>
-                {(!post.automatic || post.lead !== "summary") && (
+                {post.automatic ? (
+                  <QuestionNote card={post} open={openThread} />
+                ) : (
                   <p className="nd-lead">{post[post.lead]}</p>
                 )}
                 {asksForDecision(post) && options}
-                <Facts card={post} />
+                {!post.automatic && <Facts card={post} />}
                 {!asksForDecision(post) && options}
                 {canUndo && active && (
                   <div className="nd-rev">

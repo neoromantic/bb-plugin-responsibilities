@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const advice =
+  /(?:^|[.!?] )(?:предлагаю|рекомендую|по умолчанию|мой вариант|default|recommended)(?:\s*[:—–-]\s*|\s+)\S/i;
+
 export const sensitive =
   /password|passcode|secret|credential|1password|api[ _-]?key|token|bearer |authorization|private key|verification code|access code|pin[ -]?code|(?:sms|смс|\botp\b|2fa|touch[ -]?id)|парол|секрет|одноразов|ключ (?:доступа|api)|токен|отправь код|код(?:а|ом)? (?:из|подтвержд|входа|доступа)|(?:gh[pousr]_|github_pat_|sk-|AIza|xox[bpa]-)[\w-]{8,}/i;
 
@@ -123,6 +126,8 @@ const receipt = attempt.omit({ text: true }).extend({ ...target, recipient: z.st
 export type Receipt = z.infer<typeof receipt>;
 const front = body.omit({ details: true, files: true }).extend({
   ...target,
+  context: z.string().min(1).optional(),
+  remaining: z.string().min(1).optional(),
   at: z.number(),
   threadId: z.string(),
   source: z.string(),

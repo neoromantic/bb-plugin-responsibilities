@@ -36,6 +36,48 @@ test("a numbered decision keeps its default past a qualification, separate from 
   expect(candidate("1. Ввести пароль? Предлагаю — нет.")).toBeNull();
 });
 
+test("a heading and a plain recommendation keep the number, reason and condition of just that decision", () => {
+  const shift =
+    "1. Открыть вечернюю смену? Предлагаю **да**. Заказов стало больше. Только если найдётся второй оператор.";
+  const source = "Отчёт за год готов.\n\n**Нужно от тебя:**\n\n" + shift;
+  const first = {
+    summary: "1. Открыть вечернюю смену?",
+    context: "Предлагаю да. Заказов стало больше. Только если найдётся второй оператор.",
+  };
+  expect(candidate(source)).toEqual(first);
+  expect(explicitChoice(first)).toBe(true);
+  const both = source + "\n\n2) Продлить утреннюю смену?\n\nРекомендую **нет**. Утром нет заказов.";
+  expect(candidate(both)).toEqual({
+    summary: "2) Продлить утреннюю смену?",
+    context: "Рекомендую нет. Утром нет заказов.",
+  });
+  expect(candidate(both, "Открыть вечернюю смену?")).toEqual(first);
+  expect(candidate(both, "2) Открыть вечернюю смену?")).toBeNull();
+  expect(candidate("**Нужно от тебя:**\n\nОткрыть вечернюю смену?")).toEqual({
+    summary: "Открыть вечернюю смену?",
+  });
+  expect(
+    candidate("Нужно от тебя:\nМенять часы работы? Предлагаю нет. Утром нет заказов."),
+  ).toEqual({
+    summary: "Менять часы работы?",
+    context: "Предлагаю нет. Утром нет заказов.",
+  });
+  expect(candidate("Нужно от тебя:")).toBeNull();
+  expect(candidate("1. Добавить смену? Предлагаю **не добавлять**. Нет водителя.")).toEqual({
+    summary: "1. Добавить смену?",
+    context: "Предлагаю не добавлять. Нет водителя.",
+  });
+  expect(
+    candidate(
+      "1. Купить билеты?\nМест почти не осталось.\nТолько если подтвердят поездку.\n2. Выбрать поезд?",
+      "1. Купить билеты?",
+    ),
+  ).toEqual({
+    summary: "1. Купить билеты?",
+    remaining: "Мест почти не осталось. Только если подтвердят поездку.",
+  });
+});
+
 test("sent facts are separate from model instructions and never include links, files, details, choices, or private cards", () => {
   const post: Submission = {
     kind: "result",
