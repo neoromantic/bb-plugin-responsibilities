@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DAY } from "./board";
-import { instruction, needQueue, readButton } from "./need-queue";
+import { instruction, needQueue, readButton, searchNeeds } from "./need-queue";
 import type { Card, Feed, Prompt } from "./needs";
 
 const now = Date.parse("2026-09-17T07:00:00Z");
@@ -247,4 +247,101 @@ test("show a persistent failed turn or queue and a disconnected host while a rec
     "stalled:queue",
     "stalled:thr_books",
   ]);
+});
+
+test("search finds the live version by the source caption, handle and post ID across all sections without moving it", () => {
+  const post = {
+    ...card,
+    version: 2,
+    links: [
+      { label: "Обзор", url: "https://example.org/view?item=7" },
+      { label: "Пост Лёвы Снежного", url: "https://x.com/snow_lab/status/123456789?s=12" },
+    ],
+  };
+  const twin = {
+    ...card,
+    id: "shelf",
+    links: [{ label: "Соседняя библиотека", url: "https://example.org/view?item=8" }],
+  };
+  const open = {
+    ...card,
+    id: "plan",
+    title: "Новая полка",
+    links: [{ label: "Полка", url: "https://example.org/plan" }],
+  };
+  const feed: Feed = {
+    cards: [post, twin, open],
+    marks: [
+      { id: post.id, version: 2, read: true, until: null },
+      { id: twin.id, version: 1, read: false, until: now + 10000 },
+    ],
+    receipts: [],
+    issue: null,
+  };
+  const queue = needQueue(null, [thread], [], feed, now);
+  const before = JSON.stringify(queue);
+  const hits = (query: string) => searchNeeds(queue, query, now);
+  for (const query of [
+    "СНЕЖ",
+    "левы читального",
+    "@snow_lab",
+    "https://mobile.twitter.com/other/status/123456789?s=34&t=abc",
+    "x.com/i/web/status/123456789",
+    "https://x.com/snow_lab/status/123456789/photo/1",
+  ]) {
+    expect(hits(query)).toMatchObject([{ item: { id: post.id, section: "done", version: 2 } }]);
+  }
+  expect(hits("снеж")[0]?.link).toEqual(post.links[1]);
+  expect(hits("зал").map((h) => h.item.section)).toEqual(["later", "done"]);
+  expect(hits("новая").map((h) => h.item.section)).toEqual(["open"]);
+  expect(hits("https://example.org/view?item=8").map((h) => h.item.id)).toEqual(["shelf"]);
+  for (const query of [
+    "https://x.com.example.org/a/status/123456789",
+    "https://x.com/u/status/12345678",
+    "https://example.org/view?item=9",
+    "https://example.org/view",
+    "https://",
+    "неизвестный",
+    "л",
+    "",
+  ])
+    expect(hits(query)).toHaveLength(0);
+  expect(JSON.stringify(queue)).toBe(before);
+  const empty = needQueue(null, [thread], [], { ...feed, cards: [post, twin] }, now);
+  expect(empty.open).toHaveLength(0);
+  expect(searchNeeds(empty, "СНЕЖН", now)[0]?.item.section).toBe("done");
+  const newer = needQueue(
+    null,
+    [thread],
+    [],
+    { ...feed, cards: [{ ...post, version: 3, changed: "Уточнение" }] },
+    now,
+  );
+  expect(searchNeeds(newer, "снеж", now)[0]?.item).toMatchObject({ version: 3, section: "open" });
+});
+
+test("search drops revoked, inaccessible and expired sources and never searches protected BB form values", () => {
+  const feed: Feed = {
+    cards: [{ ...card, expiresAt: now + 10, private: true }],
+    marks: [],
+    receipts: [],
+    issue: null,
+  };
+  const query = "читальн";
+  const live = needQueue(null, [thread], [], feed, now);
+  expect(searchNeeds(live, query, now)).toHaveLength(1);
+  expect(searchNeeds(live, query, now + 10)).toHaveLength(0);
+  for (const list of [
+    [],
+    [{ ...thread, isHidden: true }],
+    [{ ...thread, isArchived: true }],
+    [{ ...thread, hasPendingInteraction: true }],
+  ]) {
+    const unavailable = needQueue(null, list, [{ ...form, text: "Приватное значение" }], feed, now);
+    expect(searchNeeds(unavailable, query, now)).toHaveLength(0);
+    expect(searchNeeds(unavailable, "приватное", now)).toHaveLength(0);
+  }
+  expect(
+    searchNeeds(needQueue(null, [thread], [], { ...feed, cards: [] }, now), query, now),
+  ).toHaveLength(0);
 });

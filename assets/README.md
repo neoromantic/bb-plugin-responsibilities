@@ -47,9 +47,15 @@ Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize o
 
 ## Needs you
 
-`needs-you.png` and `needs-you-phone.png` show **«Узлы» → Нужен ты** in an isolated BB 0.52.0 runtime on 14 December 2026. Responsibilities was installed from the local source folder. All threads, messages and forms are synthetic.
+These screenshots show **«Узлы» → Нужен ты** in an isolated BB 0.52.0 runtime. Responsibilities was installed from the local source folder. All threads, messages and forms are synthetic.
 
-- `needs-you.png` is a 1440×1150 desktop screenshot with a draft instruction below a live BB form. Both questions are unanswered.
+Screens captured on 15 December 2026
+
+- `needs-you.png` shows a delivered instruction and an unsent choice on a 1270×960 desktop. The source for the other option is expanded.
+- `needs-you-choices.png` places three 320×780 screenshots side by side with 8 px gutters. A saved question uses a seeded assessment and the original synthetic reply. The second screen shows two quotes opened without choosing an option. The last shows a read result found by link caption while the queue is empty.
+
+Screens captured on 14 December 2026
+
 - `needs-you-phone.png` places four 320×740 mobile browser screenshots side by side with 8 px gutters. The first shows a read result and a follow-up instruction. The other three show a voice draft, a correction with a new confirmation number and a delivery receipt. The selection stays empty. Synthetic Russian speech entered the browser through a virtual audio stream. The plugin read it with whisper.cpp and played prompts using the Mac’s local voice.
 - `needs-you-read.png` uses the same layout. A result and a notice move to **Разобрано** after two spoken **прочитано** commands. The browser received two synthetic Russian speech clips over one virtual microphone. After BB stopped listening, the list was opened to show both cards.
 

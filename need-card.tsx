@@ -1,7 +1,33 @@
-import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { clock, counted, days, questions as questionCount } from "./board";
-import { Choices, groups, icon, icons, Sheet, Snooze, token } from "./need-controls";
-import type { Attempt, Card, Choice, FormAnswer, Snapshot } from "./needs";
+import {
+  Basis,
+  Choices,
+  groups,
+  icon,
+  icons,
+  Materials,
+  Sheet,
+  SnapshotContent,
+  Snooze,
+  token,
+} from "./need-controls";
+import {
+  advice,
+  hasPositions,
+  type Attempt,
+  type Card,
+  type Choice,
+  type FormAnswer,
+  type Snapshot,
+} from "./needs";
 import {
   answered,
   asksForDecision,
@@ -44,9 +70,44 @@ function Receipt({ answer }: { answer: Attempt }) {
   );
 }
 
+function QuestionNote({ card, open }: { card: Card; open(): void }) {
+  const text = [card.context, card.remaining].filter(Boolean).join(" ");
+  if (!text) return null;
+  const sentences = text.split(/(?<=[.!?]) +/);
+  const limit =
+    /(?:^|\s)(?:если|лишь при|только|при условии|иначе|без этого|unless|only if|provided that)(?:\s|[.,:])/i;
+  const important = sentences.filter((line) => advice.test(line) || limit.test(line));
+  const reasons = sentences.filter((line) => !important.includes(line));
+  return (
+    <div className="nd-pos nd-excerpt">
+      {important.map((line, i) => (
+        <p key={i} className={limit.test(line) ? "nd-condition" : undefined}>
+          {advice.test(line) ? <b>{line}</b> : line}
+        </p>
+      ))}
+      <Basis
+        label={
+          <>
+            {reasons[0] ??
+              (card.wholeReply
+                ? "Основания в ответе нет"
+                : "Во фрагменте нет отдельного основания")}
+            {reasons.length > 1 && ` · ещё ${reasons.length - 1}`}
+          </>
+        }
+      >
+        <blockquote>«{text}»</blockquote>
+        <button type="button" onClick={open}>
+          Весь ответ {icons.ext}
+        </button>
+      </Basis>
+    </div>
+  );
+}
+
 function Facts({ card }: { card: Card }) {
   const fields = (Object.keys(facts) as Card["lead"][]).filter(
-    (key) => card[key] && key !== card.lead && !(card.automatic && key === "summary"),
+    (key) => card[key] && key !== card.lead,
   );
   if (!fields.length) return null;
   return (
@@ -103,6 +164,20 @@ export function NeedCard({
   canMarkRead,
 }: Props) {
   const post = item.kind === "post" ? item.card : null;
+  const compare = !!post && hasPositions(post);
+  const scroll = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const area = scroll.current!;
+    const bar = dock.current!;
+    const fit = () => {
+      area.style.scrollPaddingBottom = bar.offsetHeight + 12 + "px";
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
   const thread =
     item.kind === "post" ? item.card.threadId : "threadId" in item ? item.threadId : null;
   const form = item.kind === "prompt" ? item.form : null;
@@ -144,7 +219,11 @@ export function NeedCard({
       const answer = await actions.answerNeed({ id, version, choice });
       setSheet(null);
       setDraft("");
-      if (answer.status === "sent" || answer.status === "queued") next(statusText[answer.status]);
+      if (
+        !(compare && choice.action === "select") &&
+        (answer.status === "sent" || answer.status === "queued")
+      )
+        next(statusText[answer.status]);
     });
   const read = (index: number, title: string) =>
     act(async () => {
@@ -164,6 +243,7 @@ export function NeedCard({
   const expires = post?.expiresAt ?? form?.expires;
   const choices = post?.choices;
   const multiple = choices?.mode === "many";
+  const authors = [...new Set(choices?.options.flatMap((o) => o.basis?.map((b) => b.by) ?? []))];
   const steps = counted(selected.length, "шаг", "шага", "шагов");
   const options = choices && (
     <>
@@ -172,11 +252,46 @@ export function NeedCard({
           Шаги <span>можно несколько</span>
         </div>
       )}
+      {(choices.split || choices.condition) && (
+        <div className="nd-split">
+          {choices.split && (
+            <>
+              <div className="nd-h">
+                {authors.length === 2
+                  ? `«${authors[0]}» и «${authors[1]}»`
+                  : counted(authors.length, "позиция", "позиции", "позиций")}{" "}
+                расходятся
+              </div>
+              <p className="nd-condition">{choices.split}</p>
+            </>
+          )}
+          {choices.condition && (
+            <p className="nd-condition">Для всех вариантов · {choices.condition}</p>
+          )}
+        </div>
+      )}
       <Choices
         many={multiple}
         title={item.title}
         options={choices.options}
-        selected={selected}
+        selected={
+          compare && post.answer
+            ? choices.options.flatMap((o, index) => (o.id === post.answer?.selected ? [index] : []))
+            : selected
+        }
+        comparison={
+          compare
+            ? {
+                source: item.source,
+                version,
+                answer: post.answer,
+                read:
+                  busy || revised || stale
+                    ? undefined
+                    : () => read(-1, `Разбор · ${item.source} · версия ${version}`),
+              }
+            : undefined
+        }
         onChange={setSelected}
         disabled={!active || !canRespond || !!post?.answer}
       />
@@ -366,7 +481,7 @@ export function NeedCard({
   );
   return (
     <>
-      <div className="nd-scroll">
+      <div className="nd-scroll" ref={scroll}>
         <article className="nd-card" data-band={section === "open" ? item.band : ""}>
           <div className={stale ? "nd-body past" : "nd-body in"} inert={voicing}>
             {!!open.length && (
@@ -395,16 +510,14 @@ export function NeedCard({
                 <span>Карточка больше не активна.</span>
               </div>
             )}
-            {post?.answer ? (
-              <Receipt answer={post.answer} />
-            ) : (
-              state && (
-                <div className="nd-state">
-                  {item.until ? icons.clock : icons.check}
-                  <span>{state}</span>
-                </div>
-              )
-            )}
+            {post?.answer
+              ? !(compare && post.answer.selected) && <Receipt answer={post.answer} />
+              : state && (
+                  <div className="nd-state">
+                    {item.until ? icons.clock : icons.check}
+                    <span>{state}</span>
+                  </div>
+                )}
             {item.receipt && (
               <div
                 className={
@@ -542,11 +655,13 @@ export function NeedCard({
               ))}
             {post && (
               <>
-                {(!post.automatic || post.lead !== "summary") && (
+                {post.automatic ? (
+                  <QuestionNote card={post} open={openThread} />
+                ) : (
                   <p className="nd-lead">{post[post.lead]}</p>
                 )}
                 {asksForDecision(post) && options}
-                <Facts card={post} />
+                {!post.automatic && <Facts card={post} />}
                 {!asksForDecision(post) && options}
                 {canUndo && active && (
                   <div className="nd-rev">
@@ -557,6 +672,14 @@ export function NeedCard({
                     <button className="btn" type="button" onClick={() => setSheet("undo")}>
                       {icons.undo}Откатить…
                     </button>
+                  </div>
+                )}
+                {post.outcome && (
+                  <div className="nd-outcome">
+                    <b>Автор подтвердил выполнение</b>
+                    <span>
+                      По ответу на версию {post.outcome.version} · {post.outcome.proof}
+                    </span>
                   </div>
                 )}
                 <div className="nd-h">Подробнее</div>
@@ -572,35 +695,11 @@ export function NeedCard({
                       {icons.chev}
                     </button>
                   )}
-                  {post.files.map((label, i) => (
-                    <button
-                      type="button"
-                      key={i}
-                      disabled={busy || !!revised || stale}
-                      onClick={() => read(i, label)}
-                    >
-                      {icons.file}
-                      <span>
-                        <b>{label}</b>
-                        <small>Сохранённая копия</small>
-                      </span>
-                      {icons.chev}
-                    </button>
-                  ))}
-                  {post.links?.map(({ label, url }, i) => (
-                    <button
-                      type="button"
-                      key={i}
-                      onClick={() => setBlockedLink(!actions.openUrl(url))}
-                    >
-                      {icons.link}
-                      <span>
-                        <b>{label}</b>
-                        <small>{url.startsWith("tg:") ? "Telegram" : new URL(url).host}</small>
-                      </span>
-                      {icons.ext}
-                    </button>
-                  ))}
+                  <Materials
+                    post={post}
+                    read={busy || revised || stale ? undefined : read}
+                    open={(url) => setBlockedLink(!actions.openUrl(url))}
+                  />
                   <button type="button" onClick={openThread}>
                     {icons.q}
                     <span>
@@ -626,7 +725,7 @@ export function NeedCard({
             )}
           </div>
           {!sheet && <Failure error={error} />}
-          <div className="nd-dock">
+          <div className="nd-dock" ref={dock}>
             {composer}
             {!voicing && (
               <div className="nd-acts">
@@ -723,7 +822,9 @@ export function NeedCard({
           <p className="sh-p">
             {post.answer
               ? "Исправление уйдёт новым сообщением. Предыдущий ответ останется в треде."
-              : "Тред получит только этот текст."}
+              : compare
+                ? "Уйдёт только твой текст. Ни один вариант не будет выбран."
+                : "Тред получит только этот текст."}
           </p>
           <Failure error={error} />
         </Sheet>
@@ -758,14 +859,7 @@ export function NeedCard({
       )}
       {file && (
         <Sheet title={file.title} close={() => setFile(null)}>
-          {file.snapshot.type === "text" ? (
-            <div className="nd-file">{file.snapshot.content}</div>
-          ) : (
-            <img
-              alt={file.title}
-              src={`data:image/${file.snapshot.type};base64,${file.snapshot.content}`}
-            />
-          )}
+          <SnapshotContent {...file} />
         </Sheet>
       )}
     </>

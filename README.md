@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.13.3 release:
+For the published 0.14.0 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.3 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.14.0 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.14.0 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -118,7 +118,13 @@ To start:
 
 **«Узлы» → Нужен ты** shows one card. The **Needs you** sidebar filter still filters the thread list independently. Open the counter to jump to another item, return to a snoozed one or check **Разобрано**. The badge counts items waiting on you and the open daily review. Other cards have a separate muted count.
 
-![An instruction to the editor below two unanswered BB questions](assets/needs-you.png)
+Use **Поиск** in the header, even when the queue is empty. Type the start of a name, handle or title, or paste a source link. Search uses card titles and facts, thread titles, link captions and URLs already on your device across **Очередь**, **Отложено** and **Разобрано**. Links to an X post match by post ID, including Twitter links. Other URLs keep their query and fragment. One match opens directly. For several, choose a source. Open **Подробности** for the current report, files and other links. Search does not send the query anywhere, open the source, mark a card read or change an unsent choice or instruction.
+
+![An inferred question with a condition, two reasons opened without choosing, and a read result found by author](assets/needs-you-choices.png)
+
+On a question with supporting reports, tap a source below an option to read its exact words without selecting the option. Conditions stay visible when you collapse the quotes. Select an option to see its effect before sending. For example, a release today may require someone on call. Selecting today does not assign that person. **Отправить ответ** sends the choice and its conditions. Stay on the card to see whether the answer is queued or delivered. Choose **Дальше** to continue. A separate result from the author can confirm execution and show its evidence.
+
+![The release team received an instruction. The conditional choice is still unsent and the other option’s sources are open.](assets/needs-you.png)
 
 Use **Напиши поручение…** to send your own message without making a choice. For example, ask the editor to check a time zone while the date and delivery channel stay undecided. Check **Кому** and press **Отправить** or ⌘/Ctrl+Enter. The receipt shows whether BB delivered the message or queued it. The card keeps its read state, any snooze and any open form. A receipt says nothing about whether the work is complete.
 
@@ -165,11 +171,19 @@ A card requires `kind` (question, initiative, result, notice or bookmark), `titl
 
 Use `choices.mode` of `one` for alternatives or `many` for compatible steps only, with up to six options. Offer `undo` only for a verified reversible result with `applied`. Include its `action`, `condition` and `proof`. Keep credentials, system confirmations and raw logs out of cards. The [submission schema](needs.ts) lists field limits.
 
+Include the source author's known name and handle in the link label. A search can find them even when the card title omits the author. Missing names are never inferred.
+
+For a single-choice question with existing reports, start with the `decision` example in `bb signals card help`.
+
+- Give each option an `effect`. Put shared facts in the summary, a common requirement in `choices.condition` and an option-specific requirement in that option's `condition`. Give a reason for a split in `choices.split` only when sources actually disagree.
+- Attach a `basis` entry to the supported option. Supply the role in `by`, a brief `reason` and the exact `quote`. Include the line `by: quote` in this version’s `details`. The plugin checks the attribution against that report. The author is responsible for the accuracy of the report. Omit unsupported positions. Simple questions need none of these fields.
+- Check `bb signals card show KEY` for `lastAnswer`. Verify the conditions before acting. After checking execution, use the `followUp` example to post a result on the same key. Its `outcome` must name the previous version, the delivered option ID and a unique file or link label in `proof`. A queued answer or correction cannot serve as a delivered selection.
+
 #### Optional model processing
 
 Leave **Needs you · Gemini Decision 1** blank for local operation. To enable it, set the field to `env` for the BB server’s `GEMINI_API_KEY` or the absolute path of a dotenv file containing it. Never paste a key in plugin settings. The plugin calls the [Google Decisions API](https://aistudio.google.com/docs/decisions-api) directly. Your provider’s [rates](https://aistudio.google.com/docs/pricing) and data terms apply.
 
-The model ranks cards within their group, chooses a lead from the author's facts and checks whether a recent reply really asks for your input. It receives a title and short facts, or a possible request and adjacent sentences from an idle thread's latest reply. A numbered question with an explicit default stays together with its recommendation even if the model is unsure. No option is selected. On startup the plugin checks unread results from the last 72 hours. Inferred questions expire after 72 hours or when work resumes. **Уже решено** dismisses one without replying.
+The model ranks cards within their group, chooses a lead from the author's facts and checks whether a recent reply really asks for your input. It receives a title and short facts, or a possible request and adjacent sentences from an idle thread's latest reply. A numbered question with an explicit default stays together with its recommendation even if the model is unsure. The card shows the author's words, including conditions. Expand the reason to read the excerpt. No option is selected. For saved questions the plugin checks the same reply and question locally when reading the card. This does not rescore it, reset read state or revive a dismissed question. On startup the plugin checks unread results from the last 72 hours. Inferred questions expire after 72 hours or when work resumes. **Уже решено** dismisses one without replying.
 
 Use `private: true` to exclude a submitted card from model processing. Bookmarks, form contents, actions, details, links and attachments are excluded. Text is filtered for credentials, URLs and paths before transmission. This cannot guarantee that a passage contains no personal information. Keep the setting empty if replies must stay local. The model cannot create an action, grant permissions or send a message. When a model error is shown, forms and posted cards remain available.
 

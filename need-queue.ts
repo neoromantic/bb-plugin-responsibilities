@@ -306,3 +306,83 @@ export function needQueue(
   queue.done.sort((a, b) => b.at - a.at);
   return queue;
 }
+
+const words = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .match(/[\p{L}\p{N}_]+/gu) ?? [];
+
+function sourceKey(raw: string) {
+  const url = new URL(raw);
+  if (
+    /^https?:$/.test(url.protocol) &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/.test(url.hostname)
+  ) {
+    const post = /^\/(?:\w+|i\/web)\/status(?:es)?\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/.exec(
+      url.pathname,
+    );
+    if (post) return "post:" + post[1];
+  }
+  return url.href;
+}
+
+export type Hit = {
+  caption?: boolean;
+  item: NeedItem;
+  link?: NonNullable<Card["links"]>[number];
+  byUrl: boolean;
+};
+
+export function searchNeeds(queue: Queue, query: string, now: number) {
+  const raw = query.trim();
+  const address = /^[\w.-]+\.[a-z]{2,}\//i.test(raw) ? "https://" + raw : raw;
+  const isLink = /^\w+:\/\//.test(address);
+  const terms = words(raw);
+  const hits: Hit[] = [];
+  if (raw.length < 2 || !terms.length || queue.loading || (isLink && !URL.canParse(address)))
+    return hits;
+  const key = isLink ? sourceKey(address) : null;
+  for (const item of [...queue.open, ...queue.later, ...queue.done]) {
+    if (
+      item.kind === "post" &&
+      (!item.available || (item.card.expiresAt && item.card.expiresAt <= now))
+    )
+      continue;
+    const card = item.kind === "post" ? item.card : null;
+    const links = card?.links ?? [];
+    if (key) {
+      const link = links.find((link) => sourceKey(link.url) === key);
+      if (link) hits.push({ item, link, byUrl: true });
+      continue;
+    }
+    const tokens = words(
+      [
+        item.title,
+        item.source,
+        card?.summary,
+        card?.context,
+        card?.tried,
+        card?.applied,
+        card?.remaining,
+        card?.changed,
+        ...links.flatMap((link) => [link.label, link.url]),
+      ].join(" "),
+    );
+    if (!terms.every((term) => tokens.some((token) => token.startsWith(term)))) continue;
+    const link =
+      links.find((link) =>
+        words(link.label + " " + link.url).some((word) =>
+          terms.some((term) => word.startsWith(term)),
+        ),
+      ) ?? links[0];
+    const caption =
+      link && words(link.label).some((word) => terms.some((term) => word.startsWith(term)));
+    hits.push({ item, link, byUrl: false, caption });
+  }
+  return hits;
+}
