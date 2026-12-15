@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.13.2 release:
+For the published 0.13.3 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.2 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.3 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.2 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
