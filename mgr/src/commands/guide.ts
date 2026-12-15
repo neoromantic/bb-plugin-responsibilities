@@ -15,6 +15,7 @@ import {
 } from "../lib/cards";
 import { dayName } from "../lib/focus";
 import { readFront, roleFile, stamp } from "../lib/home";
+import { modelFlags, parseModelSpec } from "../lib/roles";
 import { type RhythmId, SCOPES, takeUp } from "../lib/reviews";
 import { allDisputes, assessments, influences, isValue } from "../lib/values";
 
@@ -154,7 +155,7 @@ export async function run(argv: string[]) {
 
   const role = readFront(roleFile("guide")!);
   const [general] = role.body.split(/^## /m);
-  const model = role.front.model?.split("/");
+  const model = parseModelSpec(role.front.model);
   const heading = review
     ? TITLES[review]
     : `${values.split ? "Раздробить" : "Проработка"}: ${card === root ? root.title.toLowerCase() : card!.title}`;
@@ -165,18 +166,7 @@ export async function run(argv: string[]) {
       "--project",
       home.project!,
       ...(home.env ? ["--environment", home.env] : []),
-      ...(model
-        ? [
-            "--provider",
-            model[0],
-            "--model",
-            model[1],
-            "--reasoning-level",
-            model[2],
-            "--service-tier",
-            "default",
-          ]
-        : []),
+      ...modelFlags(model),
       "--permission-mode",
       "full",
       "--title",

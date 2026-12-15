@@ -276,7 +276,7 @@ test("the look carries the agreed check word for word and the line of the node's
   expect(own).toContain("«Можно без вопроса»");
   expect(own).toContain("mgr ctx один раз");
   expect(own).toContain("Сбор фактов даже для выбора шага — уже работа исполнителя");
-  expect(own).toContain("mgr dispatch --as ROLE --prompt-file -");
+  expect(own).toContain("mgr dispatch [--as ROLE] --prompt-file -");
   expect(own).toContain("По уведомлению BB");
   expect(own).toContain("mgr close");
   const asks = lookText(node("site", { rhythm: 14, level: "советуется" }), START);

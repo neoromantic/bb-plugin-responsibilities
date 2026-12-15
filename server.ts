@@ -14,6 +14,7 @@ import {
   attentionRow,
   contract,
   NOTES,
+  rolesView,
   type FilesView,
   type NodesView,
   type StatusView,
@@ -30,7 +31,13 @@ import {
   saveFolder,
 } from "./files";
 import { RECENT_DEFAULTS } from "./filter";
-import { threadContexts } from "./instructions";
+import {
+  activeEvolutionRun,
+  dispatchedExecutors,
+  listDispatchedIds,
+  removeDispatched,
+  threadContexts,
+} from "./instructions";
 import { CARD_USAGE, NEED_TABLES, needsStore } from "./need-store";
 import { voiceHandlers } from "./need-voice-host";
 import { MIGRATION_TABLE, importAttention, markScanned, scanCompletedTurns } from "./migrate";
@@ -279,7 +286,15 @@ export default function plugin(bb: BbPluginApi) {
   for (const event of ["thread.active", "thread.failed"] as const)
     bb.events.on(event, ({ thread }) => {
       needs.retire(thread.id);
-      if (event === "thread.failed") looks.revisit(thread.id);
+      if (event === "thread.failed") {
+        looks.revisit(thread.id);
+        const home = ready();
+        const activeRun = home ? activeEvolutionRun(home.home) : null;
+        if (activeRun && activeRun.threadId === thread.id)
+          void mgr(["roles", "finish", "--run", activeRun.runId, "--status", "failed"])
+            .then(() => bb.rpc.experimental_invalidate(["roles"]))
+            .catch((error: Error) => bb.log.warn(`roles finish: ${error.message}`));
+      }
       if (backInRecent(thread.id)) changed([thread.id]);
     });
 
@@ -287,6 +302,14 @@ export default function plugin(bb: BbPluginApi) {
     if (thread.originPluginId === bb.pluginId && thread.id === savedSignalSender(db)) {
       await bb.sdk.threads.stop({ threadId: thread.id });
       return;
+    }
+    const home = ready();
+    const activeRun = home ? activeEvolutionRun(home.home) : null;
+    if (activeRun && activeRun.threadId === thread.id) {
+      await mgr(["roles", "finish", "--run", activeRun.runId, "--status", "done"]).catch(
+        (error: Error) => bb.log.warn(`roles finish: ${error.message}`),
+      );
+      bb.rpc.experimental_invalidate(["roles"]);
     }
     await ran(thread.id).catch((error: Error) => bb.log.warn(`looks: ${error.message}`));
     const back = backInRecent(thread.id);
@@ -339,6 +362,7 @@ export default function plugin(bb: BbPluginApi) {
   const loaded = Promise.withResolvers<void>();
   let childRules: string | null = null;
   let contexts: ReturnType<typeof threadContexts> | null = null;
+  let executors: ReturnType<typeof dispatchedExecutors> | null = null;
   const ready = () => (current.nodes.on && current.nodes.ready ? current.nodes : null);
   const needs = needsStore(
     bb,
@@ -356,7 +380,11 @@ export default function plugin(bb: BbPluginApi) {
     },
   );
   for (const event of ["thread.archived", "thread.deleted"] as const)
-    bb.events.on(event, ({ thread }) => needs.archived(thread.id));
+    bb.events.on(event, ({ thread }) => {
+      needs.archived(thread.id);
+      const home = ready();
+      if (home) removeDispatched(home.home, [thread.id]);
+    });
   bb.events.on("message.dispatched", ({ entry }) => needs.settled(entry.id, "sent"));
   bb.events.on("message.cancelled", ({ entry }) => needs.settled(entry.id, "cancelled"));
   const collecting = () => current.collector.on && current.collector.ready;
@@ -582,6 +610,24 @@ export default function plugin(bb: BbPluginApi) {
     );
   };
 
+  const pruneStaleDispatched = async (homeDir: string) => {
+    const ids = listDispatchedIds(homeDir);
+    if (!ids.length) return;
+    const live = new Set<string>();
+    for (let i = 0; i < ids.length; i += 200) {
+      const found = await bb.sdk.threads.list({
+        threadIds: ids.slice(i, i + 200),
+        archived: false,
+        includeHidden: true,
+        limit: 200,
+      });
+      for (const thread of found)
+        if (thread.archivedAt === null && thread.deletedAt === null) live.add(thread.id);
+    }
+    const dead = ids.filter((id) => !live.has(id));
+    if (dead.length) removeDispatched(homeDir, dead);
+  };
+
   const apply = async (next: Switches) => {
     switches = next;
     current = plan(next, tools);
@@ -604,6 +650,7 @@ export default function plugin(bb: BbPluginApi) {
         filesConfig(db, next.notesFolder),
       );
       contexts = threadContexts(home.home);
+      executors = dispatchedExecutors(home.home);
       childRules = readFileSync(join(root, "mgr", "rules", "children.md"), "utf8").replaceAll(
         "{{mgr}}",
         join(home.home, "bin", "mgr"),
@@ -611,6 +658,7 @@ export default function plugin(bb: BbPluginApi) {
     } else {
       childRules = null;
       contexts = null;
+      executors = null;
       board = null;
       boardError = null;
       boardText = "";
@@ -620,8 +668,13 @@ export default function plugin(bb: BbPluginApi) {
     rewatch();
     generation++;
     wake.dispatchEvent(new Event("change"));
-    bb.rpc.experimental_invalidate(["board", "status", "files"]);
-    if (home) await refreshBoard();
+    bb.rpc.experimental_invalidate(["board", "status", "files", "roles"]);
+    if (home) {
+      await pruneStaleDispatched(home.home).catch((error: Error) =>
+        bb.log.warn(`dispatched prune: ${error.message}`),
+      );
+      await refreshBoard();
+    }
   };
 
   const switchesOf = (values: Awaited<ReturnType<typeof settings.get>>) => ({
@@ -724,10 +777,26 @@ export default function plugin(bb: BbPluginApi) {
     }
   };
 
+  let lastEvolutionCheck = 0;
+  const EVOLUTION_CHECK_MS = 15 * 60_000;
+
   bb.background.schedule("signals-tick", "* * * * *", async () => {
     await collect();
+    const now = Date.now();
     if (ready() && board)
-      await looks.pass(Date.now()).catch((error: Error) => bb.log.warn(`looks: ${error.message}`));
+      await looks.pass(now).catch((error: Error) => bb.log.warn(`looks: ${error.message}`));
+    if (ready() && now - lastEvolutionCheck >= EVOLUTION_CHECK_MS) {
+      lastEvolutionCheck = now;
+      await (async () => {
+        const { due } = z
+          .object({ due: z.boolean() })
+          .parse(JSON.parse(await mgr(["roles", "due", "--json"])));
+        if (due) {
+          await mgr(["roles", "evolve", "--trigger", "scheduled", "--json"]);
+          bb.rpc.experimental_invalidate(["roles"]);
+        }
+      })().catch((error: Error) => bb.log.warn(`roles evolution: ${error.message}`));
+    }
   });
 
   bb.background.service("files-recorder", {
@@ -958,7 +1027,10 @@ export default function plugin(bb: BbPluginApi) {
   bb.agents.contributeInstructions(({ threadId }) => {
     if (!childRules || !contexts) return null;
     const card = contexts(threadId);
-    return card ? `${card}\n\n${childRules}` : childRules;
+    if (card) return `${card}\n\n${childRules}`;
+    const exec = executors?.(threadId);
+    if (exec && !exec.canDelegate) return null;
+    return childRules;
   });
 
   const ago = (at: number) => {
@@ -1129,6 +1201,13 @@ export default function plugin(bb: BbPluginApi) {
 
   const otherFolders = (source: string | null) =>
     switches ? folders(db, switches.notesFolder).filter((folder) => folder.source !== source) : [];
+
+  const rolesCall = async (args: string[], input = "", invalidate = true) => {
+    await loaded.promise;
+    const next = rolesView.parse(JSON.parse(await mgr(["roles", ...args], input)));
+    if (invalidate) bb.rpc.experimental_invalidate(["roles"]);
+    return next;
+  };
 
   bb.rpc.register(contract, {
     ...needs.handlers,
@@ -1349,6 +1428,44 @@ export default function plugin(bb: BbPluginApi) {
       await filesChanged();
       return { ok: true as const };
     },
+    roles: () => rolesCall(["list", "--json"], "", false),
+    saveRole: ({ slug, ...input }) => rolesCall(["save", slug, "--json"], JSON.stringify(input)),
+    resetRole: ({ slug }) => rolesCall(["reset", slug, "--json"]),
+    deleteRole: ({ slug }) => rolesCall(["delete", slug, "--json"]),
+    setRoleEvolution: ({ cadence, mode }) =>
+      rolesCall([
+        "config",
+        ...(cadence ? ["--cadence", cadence] : []),
+        ...(mode ? ["--mode", mode] : []),
+        "--json",
+      ]),
+    runRoleEvolution: async ({ note }) => {
+      await loaded.promise;
+      const started = z
+        .object({
+          alreadyRunning: z.boolean(),
+          runId: z.string(),
+          threadId: z.string(),
+          view: rolesView,
+        })
+        .parse(
+          JSON.parse(
+            await mgr([
+              "roles",
+              "evolve",
+              "--trigger",
+              "manual",
+              ...(note ? ["--note", note] : []),
+              "--json",
+            ]),
+          ),
+        );
+      bb.rpc.experimental_invalidate(["roles"]);
+      return started;
+    },
+    applyRoleProposal: ({ id }) => rolesCall(["apply", id, "--json"]),
+    dismissRoleProposal: ({ id }) => rolesCall(["dismiss", id, "--json"]),
+    revertRoleChange: ({ id }) => rolesCall(["revert", id, "--json"]),
   });
 
   if (unscanned !== null) {

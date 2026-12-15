@@ -4,13 +4,34 @@ import type { Card } from "./cards";
 import { at, clip, OWNER_NAME, readJson, writeJson } from "./home";
 
 const DISPATCHED = at("state/dispatched.json");
-export type Dispatched = { by: string; key: string | null; topic?: true; at: string };
+export type Dispatched = {
+  by: string;
+  key: string | null;
+  role?: string;
+  topic?: true;
+  canDelegate?: true;
+  at: string;
+};
 export const dispatched = () => readJson<Record<string, Dispatched>>(DISPATCHED, {});
 export const recordDispatched = (threadId: string, entry: Dispatched) =>
   writeJson(DISPATCHED, { ...dispatched(), [threadId]: entry });
 export function forgetDispatched(threadId: string) {
   const { [threadId]: _, ...rest } = dispatched();
   writeJson(DISPATCHED, rest);
+}
+/** Removes multiple finished or archived thread IDs from `state/dispatched.json` in one write. */
+export function pruneDispatched(ids: Iterable<string>) {
+  const drop = new Set(ids);
+  if (!drop.size) return 0;
+  const current = dispatched();
+  let removed = 0;
+  const next: Record<string, Dispatched> = {};
+  for (const [threadId, entry] of Object.entries(current)) {
+    if (drop.has(threadId)) removed++;
+    else next[threadId] = entry;
+  }
+  if (removed) writeJson(DISPATCHED, next);
+  return removed;
 }
 
 const asks = (text: string) =>

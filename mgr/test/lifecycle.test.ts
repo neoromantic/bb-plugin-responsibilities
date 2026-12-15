@@ -76,7 +76,8 @@ test("E1: dispatch from a plain thread records the caller as the owner at spawn 
     at: expect.any(String),
   });
   expect(w.prompt(id)).toContain("Собери отчёт");
-  expect(w.prompt(id)).toContain("close");
+  expect(w.prompt(id)).toContain("без запуска подтредов");
+  expect(w.prompt(id)).not.toContain("В 2–4 строках");
 
   const topic = dispatchedChild(["--topic"]);
   expect(topic.w.calls().find((call) => call[1] === "spawn")).toEqual(
@@ -86,7 +87,7 @@ test("E1: dispatch from a plain thread records the caller as the owner at spawn 
   expect(topic.w.prompt(topic.id)).not.toContain("bb thread tell");
 });
 
-test("dispatch checks quota and history, shows each ancestor once and respects the caller's limit", () => {
+test("dispatch checks quota, ignores stale parent history unless --quote-msg is passed, and respects the caller's limit", () => {
   const w = world([thread("thr_owner", "thr_parent"), thread("thr_parent", null)]);
   w.put(
     join(w.home, "roles/researcher.md"),
@@ -97,24 +98,41 @@ test("dispatch checks quota and history, shows each ancestor once and respects t
       routing: { codex: true },
       accounts: [{ provider: "codex", status: "exhausted" }],
     };
-    state.history.thr_owner = [{ createdAt: 1, input: [{ type: "text", text: "За декабрь" }] }];
+    state.history.thr_owner = [
+      { createdAt: 1, input: [{ type: "text", text: "Старое разрешение" }] },
+    ];
+    state.messages = {
+      thr_owner: [{ messageSeq: 42, createdAt: 1000, text: "Точная цитата для задачи" }],
+      thr_parent: [{ messageSeq: 7, createdAt: 2000, text: "Цитата из другого треда" }],
+    };
   });
-  const run = () =>
+  const run = (extra: string[] = []) =>
     JSON.parse(
-      w.mgr(["dispatch", "--as", "researcher", "--prompt", "Отчёт"], { thread: "thr_owner" }).out,
+      w.mgr(["dispatch", "--as", "researcher", "--prompt", "Отчёт", ...extra], {
+        thread: "thr_owner",
+      }).out,
     );
   const child = run();
   expect(child.model).toBe("claude-code/spare/high");
-  expect(w.prompt(child.threadId)).toContain("За декабрь");
+  expect(w.prompt(child.threadId)).not.toContain("Старое разрешение");
+  expect(w.prompt(child.threadId)).not.toContain("в родительском треде");
+  expect(w.calls().some((c) => c[1] === "history")).toBe(false);
   expect(
     w
       .calls()
       .filter((c) => c[1] === "show")
       .map((c) => c[2]),
   ).toEqual(["thr_owner", "thr_parent"]);
+
+  const quoted = run(["--quote-msg", "42", "--quote-msg", "@thread:thr_parent#msg=7"]);
+  expect(quoted.quoted).toEqual(["thr_owner#msg=42", "thr_parent#msg=7"]);
+  expect(w.prompt(quoted.threadId)).toContain("# Цитата");
+  expect(w.prompt(quoted.threadId)).toContain("Точная цитата для задачи");
+  expect(w.prompt(quoted.threadId)).toContain("Цитата из другого треда");
+
   w.setState((state) => (state.threads[0].canSpawnChild = false));
   expect(run().reason).toContain("hierarchy limit");
-  expect(w.calls().filter((c) => c[1] === "spawn")).toHaveLength(1);
+  expect(w.calls().filter((c) => c[1] === "spawn")).toHaveLength(2);
 });
 
 test("--model replaces the role's model for one task; without it the role's model stays, and no role means no model", () => {
@@ -191,7 +209,7 @@ test("a fork gets its brief once it is idle and is told to send its verdict itse
 
   const brief = dispatchedChild();
   expect(brief.w.prompt(brief.id)).toContain("BB передаст родителю последний ответ");
-  expect(brief.w.prompt(brief.id)).toContain("факт проверки либо блокер");
+  expect(brief.w.prompt(brief.id)).toContain("чем подтверждён");
   expect(brief.w.prompt(brief.id)).not.toContain("bb thread tell");
   expect(brief.w.prompt(brief.id)).toContain("задачу делаешь сам в этом треде");
 
@@ -223,13 +241,124 @@ test("ctx tells a node to archive a child it started without dispatch, and does 
   expect(ctx).not.toContain("не закрывать");
 });
 
-test("E1: a node's own thread must name the role", () => {
+test("E1: a node's own thread can dispatch without --as, includes «Можно без вопроса», and still rejects unknown --as", () => {
   const w = world();
   tree(w);
   const node = w.mgr(["thread", "root"]).out;
-  const done = w.mgr(["dispatch", "--prompt", "x"], { thread: node });
-  expect(done.code).toBe(1);
-  expect(JSON.parse(done.out).reason).toContain("--as is one of");
+  expect(w.mgr(["card", "set", "root", "Можно без вопроса", "Правки в тестах"]).code).toBe(0);
+
+  const ok = w.mgr(["dispatch", "--prompt", "Разовая задача без роли"], { thread: node });
+  expect(ok.code).toBe(0);
+  const spawned = JSON.parse(ok.out);
+  expect(spawned.role).toBeUndefined();
+  expect(w.prompt(spawned.threadId)).toContain("[исполнитель · без роли ·");
+  expect(w.prompt(spawned.threadId)).toContain("## Можно без вопроса");
+  expect(w.prompt(spawned.threadId)).toContain("Правки в тестах");
+  expect(w.mgr(["ctx", "root", "--worker"]).out).toContain("Правки в тестах");
+
+  const bad = w.mgr(["dispatch", "--as", "nonexistent", "--prompt", "x"], { thread: node });
+  expect(bad.code).toBe(1);
+  expect(JSON.parse(bad.out).reason).toContain("--as is one of");
+});
+
+test("worktree follows role frontmatter and --worktree/--no-worktree, 2-part models omit effort/tier, and system roles stay hidden", () => {
+  const w = world([
+    thread("thr_git", null, {
+      environment: { id: "env_git", path: "/tmp/repo", isWorktree: false, isGitRepo: true },
+    }),
+    thread("thr_nogit", null, {
+      environment: { id: "env_plain", path: "/tmp/plain", isWorktree: false, isGitRepo: false },
+    }),
+  ]);
+  w.put(
+    join(w.home, "roles/keeper.md"),
+    "---\nkind: system\nmodel: codex/gpt-6.2-astra/high\n---\nСлужебная роль.\n",
+  );
+  w.put(
+    join(w.home, "roles/designer.md"),
+    "---\nmodel: antigravity-plus/gemini-4-carbon\nworktree: false\n---\nДизайн.\n",
+  );
+  w.put(
+    join(w.home, "roles/migrator.md"),
+    "---\nmodel: claude-code/claude-opus-5-5/high\nworktree: true\ncan_delegate: true\n---\nМиграция.\n",
+  );
+
+  const help = w.mgr(["help", "dispatch"]).out;
+  expect(help).not.toContain("keeper");
+  expect(help).toContain("designer antigravity-plus/gemini-4-carbon");
+  expect(w.mgr(["dispatch", "--as", "keeper", "--prompt", "x"], { thread: "thr_git" }).code).toBe(
+    1,
+  );
+
+  const des = JSON.parse(
+    w.mgr(["dispatch", "--as", "designer", "--prompt", "Экран"], { thread: "thr_git" }).out,
+  );
+  expect(des.worktree).toBe(false);
+  expect(des.model).toBe("antigravity-plus/gemini-4-carbon");
+  const desSpawn = w
+    .calls()
+    .filter((c) => c[1] === "spawn")
+    .at(-1)!;
+  expect(desSpawn).not.toContain("--reasoning-level");
+  expect(desSpawn).not.toContain("--service-tier");
+  expect(desSpawn).not.toContain("--new-environment");
+
+  const desWt = JSON.parse(
+    w.mgr(["dispatch", "--as", "designer", "--worktree", "--prompt", "Экран"], {
+      thread: "thr_git",
+    }).out,
+  );
+  expect(desWt.worktree).toBe(true);
+  expect(
+    w
+      .calls()
+      .filter((c) => c[1] === "spawn")
+      .at(-1)!,
+  ).toContain("worktree");
+
+  const migNoWt = JSON.parse(
+    w.mgr(["dispatch", "--as", "migrator", "--no-worktree", "--prompt", "Миграция"], {
+      thread: "thr_git",
+    }).out,
+  );
+  expect(migNoWt.worktree).toBe(false);
+  expect(w.prompt(migNoWt.threadId)).toContain("mgr dispatch");
+  expect(w.json(join(w.home, "state/dispatched.json"))[migNoWt.threadId].canDelegate).toBe(true);
+
+  const migWarn = JSON.parse(
+    w.mgr(["dispatch", "--as", "migrator", "--prompt", "Миграция"], { thread: "thr_nogit" }).out,
+  );
+  expect(migWarn.worktree).toBe(false);
+  expect(migWarn.warnings[0]).toContain("not a git repository");
+
+  const failWt = w.mgr(["dispatch", "--worktree", "--prompt", "x"], { thread: "thr_nogit" });
+  expect(failWt.code).toBe(1);
+  expect(JSON.parse(failWt.out).reason).toContain("--worktree requires a git repository");
+});
+
+test("ctx prunes archived dispatched children and dispatch appends dispatch-log.jsonl", () => {
+  const w = world();
+  tree(w);
+  const node = w.mgr(["thread", "root"]).out;
+  const first = JSON.parse(w.mgr(["dispatch", "--prompt", "Раз"], { thread: node }).out).threadId;
+  const second = JSON.parse(w.mgr(["dispatch", "--prompt", "Два"], { thread: node }).out).threadId;
+  w.setState((state) => {
+    state.threads.find((t: Thread) => t.id === first).archivedAt = Date.now();
+  });
+  const ctx = w.mgr(["ctx", "root"]).out;
+  expect(ctx).toContain(second);
+  expect(ctx).not.toContain(first);
+  const ledger = w.json(join(w.home, "state/dispatched.json"));
+  expect(ledger[first]).toBeUndefined();
+  expect(ledger[second]).toBeDefined();
+
+  const log = w
+    .read(join(w.home, "state/dispatch-log.jsonl"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(log).toHaveLength(2);
+  expect(log[0]).toMatchObject({ threadId: first, by: node, key: "root", role: null });
 });
 
 test("E2: the owner closes a finished child after accepting it, and only that child; automation prompts are not a person", () => {

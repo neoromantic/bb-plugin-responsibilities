@@ -16,7 +16,7 @@ import {
   principles,
   sections,
 } from "../lib/cards";
-import { dispatched, ownership } from "../lib/executors";
+import { dispatched, ownership, pruneDispatched } from "../lib/executors";
 import {
   clip,
   MGR,
@@ -206,13 +206,13 @@ export async function run(argv: string[]) {
       [
         `Ты работаешь на узел ○ ${card.title} (${card.key}). Его дом: ${join(VAULT, card.note)}.`,
         clip(
-          ["Что это", "Зачем", "Только с тобой", "Где живёт"]
+          ["Что это", "Зачем", "Можно без вопроса", "Только с тобой", "Где живёт"]
             .filter((heading) => found[heading])
             .map((heading) => `## ${heading}\n${found[heading]}`)
             .join("\n\n"),
           CARD,
         ),
-        `Закончил или упёрся — отчитайся так, как сказано в твоём брифе: вердикт в 2–4 строки и путь к результату.\nВопрос, который решает ${OWNER_NAME}, — в своём треде, с вариантом по умолчанию.\nДеньги, сообщения людям, публичное и необратимое — только когда это разрешил ${OWNER_NAME}.`,
+        `Закончил или упёрся — отчитайся соразмерно задаче: результат, подтверждение и точный путь, либо блокер.\nВопрос, который решает ${OWNER_NAME}, — в своём треде, с вариантом по умолчанию.\nДеньги, сообщения людям, публичное и необратимое — только когда это разрешил ${OWNER_NAME}.`,
       ].join("\n\n"),
     );
     return;
@@ -229,6 +229,17 @@ export async function run(argv: string[]) {
     ]).catch((error: Error) => error);
     const nodeThreads = new Set(cards.map((other) => other.thread));
     const owned = dispatched();
+    if (!(threads instanceof Error)) {
+      const activeIds = new Set(
+        threads.filter((thread: any) => !thread.archivedAt).map((thread: any) => thread.id),
+      );
+      if (threads.length < 50) {
+        const stale = Object.entries(owned)
+          .filter(([threadId, entry]) => entry.by === card.thread && !activeIds.has(threadId))
+          .map(([threadId]) => threadId);
+        pruneDispatched(stale);
+      }
+    }
     executors =
       threads instanceof Error
         ? threads

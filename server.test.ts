@@ -684,3 +684,98 @@ test("a level set while a look is on its way takes effect after it; an older rea
   expect(sent).toHaveLength(1);
   await stop();
 });
+
+test("contributeInstructions skips children.md for ordinary executors and prunes dispatched.json at startup and on archive", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-exec-"));
+  for (const dir of ["notes", "data/state"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(
+    join(root, "data/state/thread-context.json"),
+    JSON.stringify({ version: 1, threads: { thr_node: "Ты узел." } }),
+  );
+  writeFileSync(
+    join(root, "data/state/dispatched.json"),
+    JSON.stringify({
+      thr_exec: { by: "thr_node", key: "root", role: "developer", at: "2026-12-15T10:00:00Z" },
+      thr_big: {
+        by: "thr_node",
+        key: "root",
+        role: "developer",
+        canDelegate: true,
+        at: "2026-12-15T10:01:00Z",
+      },
+      thr_archived: { by: "thr_node", key: "root", at: "2026-12-15T09:00:00Z" },
+      thr_missing: { by: "thr_node", key: "root", at: "2026-12-15T08:00:00Z" },
+    }),
+  );
+  const plugin = load(async () => [], {
+    threads: [
+      { id: "thr_exec", archivedAt: null, deletedAt: null },
+      { id: "thr_big", archivedAt: null, deletedAt: null },
+      { id: "thr_archived", archivedAt: 123, deletedAt: null },
+    ],
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  try {
+    await plugin.rpc.board!({} as never);
+    const ledger = () => JSON.parse(readFileSync(join(root, "data/state/dispatched.json"), "utf8"));
+    expect(Object.keys(ledger()).sort()).toEqual(["thr_big", "thr_exec"]);
+
+    const getInstr = (threadId: string) =>
+      plugin.instructions()({ threadId, projectId: "proj_test" });
+    expect(getInstr("thr_node")).toContain("Ты узел.");
+    expect(getInstr("thr_node")).toContain("## Child threads you start");
+    expect(getInstr("thr_plain")).toContain("## Child threads you start");
+    expect(getInstr("thr_exec")).toBeNull();
+    expect(getInstr("thr_big")).toContain("## Child threads you start");
+
+    await plugin.events["thread.archived"]!({ thread: { id: "thr_exec" } });
+    expect(Object.keys(ledger())).toEqual(["thr_big"]);
+    expect(getInstr("thr_exec")).toContain("## Child threads you start");
+
+    await plugin.events["thread.deleted"]!({ thread: { id: "thr_big" } });
+    expect(ledger()).toEqual({});
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("roles RPC reads starters, saves overrides, configures evolution and resets", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-roles-"));
+  for (const dir of ["notes", "data"]) mkdirSync(join(root, dir), { recursive: true });
+  const plugin = load(async () => [], {
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  try {
+    const initial = (await plugin.rpc.roles!({} as never)) as {
+      roles: { slug: string; origin: string }[];
+      evolution: { cadence: string; mode: string };
+    };
+    expect(initial.roles.some((r) => r.slug === "developer" && r.origin === "starter")).toBe(true);
+    expect(initial.evolution).toMatchObject({ cadence: "off", mode: "propose" });
+
+    const saved = (await plugin.rpc.saveRole!({
+      slug: "developer",
+      description: "Edited",
+      model: "codex/gpt-6.3-astra/high",
+      worktree: true,
+      body: "# Developer\n\nEdited body.",
+    } as never)) as typeof initial;
+    expect(saved.roles.find((r) => r.slug === "developer")!.origin).toBe("modified");
+
+    const configured = (await plugin.rpc.setRoleEvolution!({
+      cadence: "daily",
+      mode: "apply",
+    } as never)) as typeof initial;
+    expect(configured.evolution).toMatchObject({ cadence: "daily", mode: "apply" });
+
+    const reset = (await plugin.rpc.resetRole!({ slug: "developer" } as never)) as typeof initial;
+    expect(reset.roles.find((r) => r.slug === "developer")!.origin).toBe("starter");
+    expect(plugin.invalidated.some((tags) => tags.includes("roles"))).toBe(true);
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true });
+  }
+});

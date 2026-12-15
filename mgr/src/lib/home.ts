@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const folder = (name: "MGR_HOME" | "VAULT_DIR") => {
@@ -24,7 +17,7 @@ export const OWNER = process.env.NODES_OWNER || "owner";
 export const OWNER_NAME = process.env.NODES_OWNER_NAME || "владелец";
 export const REGISTRY = at("registry.json");
 
-const BUNDLED = join(import.meta.dir, "../..");
+export const BUNDLED = join(import.meta.dir, "../..");
 export const MGR = at("bin/mgr");
 export const VAULT_NOTE = join(BUNDLED, "bin/vault-note");
 export const CHILD_RULES = join(BUNDLED, "rules/children.md");
@@ -35,19 +28,8 @@ export const roleFile = (role: string) =>
   [at("roles", `${role}.md`), join(BUNDLED, "roles", `${role}.md`)].find((path) =>
     existsSync(path),
   );
-export const roleNames = () =>
-  [
-    ...new Set(
-      [at("roles"), join(BUNDLED, "roles")]
-        .filter((path) => existsSync(path))
-        .flatMap((path) => readdirSync(path)),
-    ),
-  ]
-    .filter((file) => file.endsWith(".md"))
-    .map((file) => file.slice(0, -3))
-    .sort();
 
-function splitFront(text: string) {
+export function splitFront(text: string) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   const found: { front: Record<string, any>; body: string } = match
     ? { front: Bun.YAML.parse(match[1]) ?? {}, body: match[2] }

@@ -1,3 +1,8 @@
+---
+kind: executor
+description: Produce a concrete, self-contained plan without editing code
+---
+
 # Planner
 
 Give the executor a complete plan. You decide; you do not dig or write product code.

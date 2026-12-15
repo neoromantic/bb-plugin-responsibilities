@@ -1,3 +1,9 @@
+---
+kind: executor
+description: Independent check of finished work on another provider
+readonly: true
+---
+
 # Verifier
 
 Use this role only for a separate review the owner asked for. It is not a required step before deployment.

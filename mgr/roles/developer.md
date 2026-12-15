@@ -1,3 +1,9 @@
+---
+kind: executor
+description: Write code, tests and docs in a worktree
+worktree: true
+---
+
 # Developer
 
 Write code and tests in a fresh project worktree.

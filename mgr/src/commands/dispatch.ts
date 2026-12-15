@@ -1,26 +1,39 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { bb } from "../lib/bb";
-import { loadCards, sections } from "../lib/cards";
-import { recordDispatched, typedBy } from "../lib/executors";
-import { clip, MGR, OWNER_NAME, readFront, roleFile, roleNames, stamp } from "../lib/home";
+import { levelOf, loadCards, sections } from "../lib/cards";
+import { recordDispatched } from "../lib/executors";
+import { clip, MGR, OWNER_NAME, stamp, VAULT } from "../lib/home";
 import { ownerOf } from "../lib/node";
+import {
+  appendDispatchLog,
+  executorRoles,
+  formatModelSpec,
+  modelFlags,
+  parseModelSpec,
+  resolveRole,
+} from "../lib/roles";
 
 export const name = "dispatch";
-const PROVIDERS = ["codex", "claude-code"];
-const executorRoles = () => roleNames().filter((role) => role !== "guide" && role !== "value");
-const roleModels = (role: string) => {
-  const { front } = readFront(roleFile(role)!);
-  const models: string[] = [front.model, front.other].filter(Boolean);
-  return models;
-};
-
-export const summary = `[--as ROLE] (--prompt "task" | --prompt-file PATH|-) [--model provider/model/effort] [--of codex|claude-code] [--big] [--topic | --routine] [--fork] [--title "…"] [--dry-run] — one task in a new child thread you own, from any BB thread (a node's thread needs --as; verifier needs --of); --model replaces the role's model for this task; BB wakes you when it ends a turn, you accept the result and close it with mgr close (--routine: hidden worker; --topic: a conversation with the owner, wakes you only when stuck; --fork: a copy of your thread, it sends you its verdict with bb thread tell); one JSON line · roles and their models: ${executorRoles()
-  .map((role) => [role, roleModels(role).join(" | ")].filter(Boolean).join(" "))
-  .join(", ")}`;
-
 const POOLED: Record<string, string> = { codex: "codex", "claude-code": "claude" };
-const WORDS = { messages: 5, chars: 4000 };
+const QUOTE_CHARS = 4000;
+const BARE_HEADING =
+  /^(?:#+\s*)?(?:цель|источники|границы|готово|задача|goal|sources|limits|done):?\s*$/i;
+
+const roleSummaryLine = (role: ReturnType<typeof executorRoles>[number]) =>
+  [
+    role.slug,
+    [role.model, role.other].filter(Boolean).join(" | "),
+    role.worktree ? "(worktree)" : "",
+    role.readonly ? "(readonly)" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+export const summary = `[--as ROLE] (--prompt "task" | --prompt-file PATH|-) [--model provider/model[/effort]] [--of provider] [--worktree | --no-worktree] [--quote-msg N|@thread:ID#msg=N] [--big] [--topic | --routine] [--fork] [--title "…"] [--dry-run] — one task in a new child thread you own, from any BB thread; --as is optional when no preset fits; --model replaces the role's model for this task; BB wakes you when it ends a turn, you accept the result and close it with mgr close (--routine: hidden worker; --topic: a conversation with the owner, wakes you only when stuck; --fork: a copy of your thread, it sends you its verdict with bb thread tell); one JSON line · roles and their models: ${executorRoles()
+  .map(roleSummaryLine)
+  .join(", ")}`;
 
 type Out = {
   status: "spawned" | "dry-run" | "error";
@@ -28,21 +41,65 @@ type Out = {
   role?: string;
   mode?: "fork" | "brief";
   model?: string;
+  worktree?: boolean;
+  warnings?: string[];
+  quoted?: string[];
   reason?: string;
   prompt?: string;
 };
 
-async function ownerWords(threadId: string) {
-  const words: string[] = [];
-  let left = WORDS.chars;
-  for (const { at, text } of (await typedBy(threadId, 20)).slice(0, WORDS.messages)) {
-    if (!text) continue;
-    if (words.length && text.length > left) break;
-    const piece = clip(text, left);
+const normalizeTask = (raw: string) =>
+  raw
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .replace(/\n{3,}/g, "\n\n");
+
+function taskTitle(task: string) {
+  const lines = task
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const chosen = lines.find((line) => !BARE_HEADING.test(line)) ?? lines[0] ?? "Задача";
+  const clean = chosen
+    .replace(/^(?:#+\s*|\*+\s*|-\s*|\d+\.\s*)+/, "")
+    .replace(/^(?:цель|задача|goal):\s*/i, "")
+    .trim();
+  return clip(clean || chosen, 60);
+}
+
+function parseQuoteRef(raw: string, callerId: string) {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) return { threadId: callerId, seq: trimmed };
+  const match = trimmed.match(/^(?:@thread:)?(thr_[a-zA-Z0-9_-]+)#msg=(\d+)$/);
+  if (!match) throw new Error("--quote-msg expects a message number or @thread:thr_...#msg=N");
+  return { threadId: match[1]!, seq: match[2]! };
+}
+
+async function fetchQuotes(refs: { threadId: string; seq: string }[]) {
+  if (!refs.length) return { quotes: [] as string[], labels: [] as string[] };
+  const fetched = await Promise.all(
+    refs.map(async ({ threadId, seq }) => {
+      const res = await bb(["thread", "log", threadId, "--message", seq]);
+      const msg = res?.message as { createdAt?: number; text?: string } | undefined;
+      if (!msg?.text?.trim()) throw new Error(`message ${threadId}#msg=${seq} not found or empty`);
+      return {
+        label: `${threadId}#msg=${seq}`,
+        at: msg.createdAt ?? Date.now(),
+        text: msg.text.trim(),
+      };
+    }),
+  );
+  let left = QUOTE_CHARS;
+  const quotes: string[] = [];
+  const labels: string[] = [];
+  for (const item of fetched) {
+    if (left <= 0) break;
+    const piece = clip(item.text, left);
     left -= piece.length;
-    words.unshift(`${stamp(new Date(at))}\n${piece}`);
+    quotes.push(`${stamp(new Date(item.at))} · ${item.label}\n${piece}`);
+    labels.push(item.label);
   }
-  return words;
+  return { quotes, labels };
 }
 
 async function dispatch(argv: string[], out: Out) {
@@ -57,6 +114,9 @@ async function dispatch(argv: string[], out: Out) {
       topic: { type: "boolean" },
       routine: { type: "boolean" },
       fork: { type: "boolean" },
+      worktree: { type: "boolean" },
+      "no-worktree": { type: "boolean" },
+      "quote-msg": { type: "string", multiple: true },
       "dry-run": { type: "boolean" },
       prompt: { type: "string" },
       "prompt-file": { type: "string" },
@@ -68,40 +128,48 @@ async function dispatch(argv: string[], out: Out) {
     throw new Error(
       "--fork and --routine are mutually exclusive: routine work starts from a brief",
     );
+  if (values.worktree && values["no-worktree"])
+    throw new Error("--worktree and --no-worktree are mutually exclusive");
   const callerId = process.env.BB_THREAD_ID;
   if (!callerId) throw new Error("dispatch runs inside a BB thread: BB_THREAD_ID is not set");
-  const roles = executorRoles();
+
+  const activeRoles = executorRoles();
   const role = values.as;
-  const roleError = `--as is one of: ${roles.join(", ")}`;
-  if (role && !roles.includes(role)) throw new Error(roleError);
-  out.role = role;
+  const roleMeta = role ? resolveRole(role) : null;
+  const roleError = `--as is one of: ${activeRoles.map((item) => item.slug).join(", ")}`;
+  if (role && !roleMeta) throw new Error(roleError);
+  if (role) out.role = role;
+
   if ((values.prompt === undefined) === (values["prompt-file"] === undefined))
     throw new Error('give the task once: --prompt "…" or --prompt-file PATH (- reads stdin)');
-  const task = (
+  const task = normalizeTask(
     values.prompt ??
-    (values["prompt-file"] === "-"
-      ? await Bun.stdin.text()
-      : readFileSync(values["prompt-file"]!, "utf8"))
-  ).trim();
+      (values["prompt-file"] === "-"
+        ? await Bun.stdin.text()
+        : readFileSync(values["prompt-file"]!, "utf8")),
+  );
   if (!task) throw new Error("the task is empty");
-  if (values.of && !PROVIDERS.includes(values.of))
-    throw new Error(`--of is ${PROVIDERS.join(" or ")}: the provider that did the work`);
-  const developer = role === "developer";
-  if (values.big && !developer) throw new Error("--big is only for developer");
-  if (values.model && !/^[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(values.model))
+
+  if (values.of && !/^[a-z0-9-]+$/.test(values.of))
+    throw new Error("--of expects a provider id (e.g. codex, claude-code)");
+  if (values.model && !parseModelSpec(values.model))
     throw new Error(
-      "--model is provider/model/effort, as in a role file: claude-code/claude-fable-5-2/xhigh",
+      "--model is provider/model or provider/model/effort: claude-code/claude-fable-5-2/xhigh",
     );
   if (values.model && values.big)
     throw new Error("--big sets the effort itself: give --big or --model, not both");
   if (values.fork && role === "verifier")
     throw new Error("a verifier is an independent check: it starts from a brief, never --fork");
 
-  const { front, body } = role ? readFront(roleFile(role)!) : { front: {}, body: "" };
-  const models = values.model ? [values.model] : role ? roleModels(role) : [];
+  const quoteRefs = (values["quote-msg"] ?? []).map((raw) => parseQuoteRef(raw, callerId));
+  const models = values.model
+    ? [values.model]
+    : roleMeta
+      ? [roleMeta.model, roleMeta.other].filter((item): item is string => Boolean(item))
+      : [];
   if (models.length > 1 && !values.of)
     throw new Error(
-      `${role} needs --of ${PROVIDERS.join("|")}: the provider that did the work; it runs on the other one`,
+      `${role} needs --of <provider>: the provider that did the work; it runs on the other one`,
     );
   const chosen = values.of
     ? models.find((candidate) => !candidate.startsWith(`${values.of}/`))
@@ -112,15 +180,15 @@ async function dispatch(argv: string[], out: Out) {
         ? `--model is on ${values.of}, the provider that did the work (--of): the executor runs on the other one`
         : `${role} has no model outside ${values.of}`,
     );
-  let model = chosen?.split("/");
+  let model = chosen ? parseModelSpec(chosen) : null;
 
   const cards = loadCards();
   const caller = bb(["thread", "show", callerId]);
-  const [{ thread, environment }, owner, words, status] = await Promise.all([
+  const [{ thread, environment }, owner, quoted, status] = await Promise.all([
     caller,
     caller.then(({ thread }) => ownerOf(callerId, cards, thread)),
-    values.fork ? [] : ownerWords(callerId),
-    model && front.fallback && !values.fork && !values.model
+    fetchQuotes(quoteRefs),
+    model && roleMeta?.fallback && !values.fork && !values.model
       ? bb(["pool", "status"]).catch(() => null)
       : null,
   ]);
@@ -129,24 +197,29 @@ async function dispatch(argv: string[], out: Out) {
     throw new Error(
       `${card.key} is a ${card.kind}: it does no work itself. Give the task to a node that affects it: bb thread tell $(mgr thread KEY)`,
     );
-  if (card && !role) throw new Error(roleError);
-  if (model && status) {
+
+  if (model && status && roleMeta?.fallback) {
     const pool: {
       accounts: { provider: string; status: string }[];
       routing: Record<string, boolean>;
     } = status;
     const hasQuota = (provider: string) => {
+      const poolKey = POOLED[provider];
+      if (!poolKey) return true;
       const own = pool.accounts.filter(
         (account) =>
-          pool.routing[POOLED[provider]] &&
-          account.provider === POOLED[provider] &&
-          account.status !== "disabled",
+          pool.routing[poolKey] && account.provider === poolKey && account.status !== "disabled",
       );
       return !own.length || own.some((account) => account.status !== "exhausted");
     };
-    const spare = String(front.fallback).split("/");
-    if (!hasQuota(model[0]) && hasQuota(spare[0]) && spare[0] !== values.of) {
-      out.reason = `every ${model[0]} account is out of quota: ${role} runs on ${front.fallback} instead of ${chosen}`;
+    const spare = parseModelSpec(roleMeta.fallback);
+    if (
+      spare &&
+      !hasQuota(model.provider) &&
+      hasQuota(spare.provider) &&
+      spare.provider !== values.of
+    ) {
+      out.reason = `every ${model.provider} account is out of quota: ${role} runs on ${roleMeta.fallback} instead of ${chosen}`;
       model = spare;
     }
   }
@@ -156,39 +229,47 @@ async function dispatch(argv: string[], out: Out) {
       `BB will not give ${callerId} a child thread (its hierarchy limit): do the task in this thread; never start it without a parent`,
     );
   out.mode = values.fork ? "fork" : "brief";
-  if (values.fork && values.model && model![0] !== thread.providerId)
+  if (values.fork && values.model && model!.provider !== thread.providerId)
     throw new Error(
       `a fork stays on the caller's provider ${thread.providerId}: give a ${thread.providerId} model or drop --fork`,
     );
-  if (values.fork && model && model[0] !== thread.providerId) {
+  if (values.fork && model && model.provider !== thread.providerId) {
     out.reason = [
       out.reason,
-      `a fork stays on the caller's provider ${thread.providerId}: it keeps its own model instead of ${model.join("/")}`,
+      `a fork stays on the caller's provider ${thread.providerId}: it keeps its own model instead of ${formatModelSpec(model)}`,
     ]
       .filter(Boolean)
       .join("; ");
-    model = undefined;
+    model = null;
   }
-  const big = values.big && model?.[0] === "claude-code";
-  if (big) model![2] = "ultracode";
-  out.model = model?.join("/");
+  if (values.big) {
+    if (!model || model.provider !== "claude-code")
+      throw new Error("--big requires a claude-code model (or give --model without --big)");
+    model = { ...model, effort: "ultracode" };
+  }
+  if (model) out.model = formatModelSpec(model);
+
+  const wantWorktree = values.worktree
+    ? true
+    : values["no-worktree"]
+      ? false
+      : Boolean(roleMeta?.worktree);
+  if (values.worktree && !environment?.isGitRepo)
+    throw new Error("--worktree requires a git repository environment");
+  const warnings: string[] = [];
+  if (wantWorktree && !values.worktree && !environment?.isGitRepo)
+    warnings.push("worktree skipped: environment is not a git repository");
+  const useWorktree = wantWorktree && Boolean(environment?.isGitRepo);
+  out.worktree = useWorktree;
+  if (warnings.length) out.warnings = warnings;
+  if (quoted.labels.length) out.quoted = quoted.labels;
+
+  const canDelegate = Boolean(roleMeta?.canDelegate || values.big);
   const notifications = values.topic ? "stuck" : "auto";
-  const title = values.title ?? `${role ?? "задача"}: ${clip(task.split("\n")[0], 60)}`;
+  const title = values.title ?? `${role ? `${role}: ` : ""}${taskTitle(task)}`;
   const who = card ? `○ ${card.title} (${card.key})` : `тред ${callerId}`;
-  const modelFlags = (flag: string) =>
-    model
-      ? [
-          ...(flag ? [flag, model[0]] : []),
-          "--model",
-          model[1],
-          "--reasoning-level",
-          model[2],
-          "--service-tier",
-          "default",
-        ]
-      : [];
   const place = (mode: "fork" | "brief") =>
-    developer && environment?.isGitRepo
+    useWorktree
       ? ["--new-environment", "worktree"]
       : mode === "fork"
         ? []
@@ -206,28 +287,50 @@ async function dispatch(argv: string[], out: Out) {
     ...(card
       ? [`Родитель — ${owner!.depth === 0 ? "тред узла" : "исполнитель"} ${callerId}.`]
       : []),
-    "В 2–4 строках дай результат и факт проверки либо блокер. Укажи точный путь, ссылку или коммит с деталями.",
+    "Ответь соразмерно задаче: коротко для простого шага, структурированно для исследования, плана или разбора. Начни с сути: результат и чем подтверждён (команда, тест, PR, скриншот), либо блокер и чего не хватает. Дай точные пути, ссылки или коммиты с деталями.",
     report,
     ...(values.routine
       ? ["Фоновая задача. Перед вопросом выполни bb thread update --self --visibility visible."]
       : []),
     `Если решает ${OWNER_NAME}, спроси здесь один раз через форму BB или провайдера (AskUserQuestion). Без формы — в видимом чате с номерами и вариантом по умолчанию для каждого вопроса. Затем заверши ход.`,
-    `Ты исполнитель, задачу делаешь сам в этом треде. Делегируй через \`${MGR} dispatch\` только часть, прямо названную ролью или задачей. Приняв её, сам выполни \`mgr close THREAD\`.`,
-    ...(big ? ["Задача большая: можно запускать Claude Workflow."] : []),
+    canDelegate
+      ? `Делегируй только независимую часть через \`${MGR} dispatch\` и прими её через \`${MGR} close THREAD\`.${values.big ? " Задача большая: можно запускать Claude Workflow." : ""}`
+      : "Ты исполнитель, задачу делаешь сам в этом треде без запуска подтредов.",
   ].join("\n");
+
   const found = card && !values.fork ? sections(card.body) : null;
+  const cardBudgets: [string, number][] = [
+    ["Что это", 500],
+    ["Зачем", 400],
+    ["Можно без вопроса", 600],
+    ["Только с тобой", 600],
+  ];
+  const cardParts = found
+    ? cardBudgets
+        .filter(([heading]) => found[heading])
+        .map(([heading, max]) => `## ${heading}\n${clip(found[heading]!, max)}`)
+    : [];
+  const nodeBlock =
+    card && !values.fork
+      ? [
+          `# Узел ${who}`,
+          `Уровень: ${levelOf(card)} · карточка: ${join(VAULT, card.note)} · места: \`${MGR} places\`.`,
+          ...(card.level === "советуется"
+            ? [
+                "Уровень узла «советуется»: готовь и проверяй, а внешние или необратимые действия выполняй только при явном подтверждении в задаче.",
+              ]
+            : []),
+          ...cardParts,
+        ].join("\n\n")
+      : "";
+
   const prompt = [
     head,
     values.fork &&
       "Ты отдельный исполнитель с копией контекста родителя. Выполни одну задачу ниже.",
-    body.trim(),
-    found &&
-      `# Узел ${who}\n\n${["Что это", "Зачем", "Только с тобой"]
-        .filter((heading) => found[heading])
-        .map((heading) => `## ${heading}\n${found[heading]}`)
-        .join("\n\n")}\n\nГде у узла знания и код: \`${MGR} places\`.`,
-    words.length &&
-      `# Контекст, задача ниже\n\n${OWNER_NAME} в родительском треде (дословно)\n\n${words.join("\n\n")}`,
+    roleMeta?.body,
+    nodeBlock,
+    quoted.quotes.length && `# Цитата\n\n${quoted.quotes.join("\n\n")}`,
     tail,
   ]
     .filter(Boolean)
@@ -236,13 +339,33 @@ async function dispatch(argv: string[], out: Out) {
   const life = {
     by: callerId,
     key: card?.key ?? null,
+    ...(role ? { role } : {}),
     ...(values.topic ? { topic: true as const } : {}),
+    ...(canDelegate ? { canDelegate: true as const } : {}),
     at: new Date().toISOString(),
   };
   if (values["dry-run"]) {
     Object.assign(out, { status: "dry-run", prompt });
     return;
   }
+
+  const recordSuccess = (threadId: string) => {
+    recordDispatched(threadId, life);
+    appendDispatchLog({
+      at: life.at,
+      threadId,
+      by: callerId,
+      key: card?.key ?? null,
+      role: role ?? null,
+      model: out.model ?? null,
+      modelOverride: Boolean(values.model),
+      worktree: useWorktree,
+      mode: out.mode!,
+      title,
+    });
+    out.threadId = threadId;
+    out.status = "spawned";
+  };
 
   if (out.mode === "fork") {
     const fork = await bb(
@@ -264,8 +387,7 @@ async function dispatch(argv: string[], out: Out) {
         `BB could not fork ${callerId}: ${error.message}. Nothing started; without --fork the executor gets a brief`,
       );
     });
-    out.threadId = fork.id;
-    recordDispatched(fork.id, life);
+    recordSuccess(fork.id);
     await bb([
       "thread",
       "update",
@@ -279,10 +401,18 @@ async function dispatch(argv: string[], out: Out) {
       timeout: 130_000,
     });
     await bb(
-      ["thread", "tell", fork.id, "--mode", "queue", ...modelFlags(""), "--message-file", "-"],
+      [
+        "thread",
+        "tell",
+        fork.id,
+        "--mode",
+        "queue",
+        ...modelFlags(model, ""),
+        "--message-file",
+        "-",
+      ],
       { stdin: prompt },
     );
-    out.status = "spawned";
     return;
   }
   const spawned = await bb(
@@ -296,7 +426,7 @@ async function dispatch(argv: string[], out: Out) {
       callerId,
       "--parent-notifications",
       notifications,
-      ...modelFlags("--provider"),
+      ...modelFlags(model, "--provider"),
       "--permission-mode",
       "full",
       "--visibility",
@@ -308,9 +438,7 @@ async function dispatch(argv: string[], out: Out) {
     ],
     { stdin: prompt, timeout: 60_000 },
   );
-  out.threadId = spawned.id;
-  recordDispatched(spawned.id, life);
-  out.status = "spawned";
+  recordSuccess(spawned.id);
 }
 
 export async function run(argv: string[]) {

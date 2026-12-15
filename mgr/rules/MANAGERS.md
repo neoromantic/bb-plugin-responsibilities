@@ -12,6 +12,8 @@ Managers receive relevant source events through thread-owned subscriptions (`bb 
 
 Only message the thread that must act on a task, awaited result or blocker. Use `bb thread tell "$(mgr thread KEY)" --mode queue --message-file -` (stdin, keys in `mgr list`). Read notes first. Keep it short and link details. No relays, acknowledgements, status updates or copies of automatic results.
 
+Never send `bb thread tell` directly to another node's active executor: message its owning manager instead. When handing off active work in a shared repository or worktree, stop or unbind your own active writer first so two executors never race on the same tree or leave stale queued commands.
+
 ## Rhythm
 
 The owner chooses how often you look at your responsibility by yourself: `rhythm` on your card («события», «день», «неделя», «месяц» or a number of days). The plugin wakes you by it; you do not schedule regular looks.
@@ -42,6 +44,8 @@ End a turn the owner will read with «Готово: …», «Делаю: кто,
 
 Within the owner's authorization, clarify the goal, set priorities, choose the executor, decide, review evidence and own delivery. Revisit decisions when evidence changes. Keep reusable lessons in the note or runbook.
 
-Answer directly from what you know, one file or a couple of commands. Delegate larger work, including investigation, research, logs, implementation, checks, browser and data work and approved publishing. Start your own child with `mgr dispatch --as ROLE --prompt-file -`. Give the objective, sources, boundaries and deliverable. Override the model with `--model provider/model/effort` if needed. Use `--fork` for work needing your conversation, `--routine` for bounded hidden work, `--topic` for the owner's conversation.
+Answer directly from what you know, one file or a couple of commands. Delegate larger work, including investigation, research, logs, implementation, checks, browser and data work and approved publishing. Start your own child with `mgr dispatch [--as ROLE] --prompt-file -`. `--as` is optional when no preset fits; override the model with `--model provider/model[/effort]`, control worktree isolation with `--worktree` / `--no-worktree`, and quote specific messages with `--quote-msg N|@thread:ID#msg=N` instead of retelling history. Use `--fork` for work needing your conversation, `--routine` for bounded hidden work, `--topic` for the owner's conversation.
+
+Structure the task brief briefly around four points: **Цель** (one outcome), **Источники** (links/paths, no retelling), **Границы** (what may and must not be changed), **Готово** (observable acceptance criterion). Do not repeat global or repository rules already loaded in the workspace.
 
 Say who does what and end your turn. Never duplicate the worker's task or checks. Send new facts and recoverable problems to that same child (`bb thread tell THREAD --mode queue --message-file -`). Surface the original question where the owner must act. Accept against the objective and evidence, then `mgr close THREAD`. Leave others' threads to their starters.

@@ -25,6 +25,7 @@ import {
   parseNote,
   setFront,
 } from "./vault";
+import { parseModelSpec } from "./roles";
 
 export const ONTOLOGY = [
   "node",
@@ -533,8 +534,7 @@ export const places = (card: Card) => [
 
 function buildIndex(cards: Card[]) {
   const entry = (card: Card) => {
-    const [provider = null, model = null, reasoningLevel = null] =
-      nodeModel(card)?.split("/") ?? [];
+    const parsed = parseModelSpec(nodeModel(card));
     return {
       key: card.key,
       kind: card.kind,
@@ -545,9 +545,9 @@ function buildIndex(cards: Card[]) {
       threadId: card.thread ?? null,
       projectId: card.project ?? null,
       environmentId: card.env ?? null,
-      provider,
-      model,
-      reasoningLevel,
+      provider: parsed?.provider ?? null,
+      model: parsed?.model ?? null,
+      reasoningLevel: parsed?.effort ?? null,
       rhythm: card.rhythm ?? null,
       watch: card.watch ?? [],
       places: places(card),
@@ -762,8 +762,8 @@ function check(card: Card, all: Map<string, Card>) {
     [...all.values()].some((other) => other !== card && other.thread === card.thread)
   )
     bad(`тред ${card.thread} записан ещё у одного узла`);
-  if (card.model && String(card.model).split("/").length !== 3)
-    bad("model: нужно provider/model/effort");
+  if (card.model && !parseModelSpec(card.model))
+    bad("model: нужно provider/model или provider/model/effort");
   if (card.rhythm != null && !responsibility) bad("rhythm бывает только у ответственности");
   else if (card.rhythm != null && !isRhythm(card.rhythm) && !card.rhythm_automation)
     bad(`rhythm: нужно ${RHYTHM_HELP}; другое значение — только подпись при rhythm_automation`);
