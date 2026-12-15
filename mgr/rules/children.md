@@ -1,8 +1,8 @@
 ## Child threads you start
 
-Give a separate task on stdin to `{{mgr}} dispatch --prompt-file - [--as ROLE] [--model provider/model/effort] [--title "…"]`. You own the child. Override the role model only as needed.
+Give a separate task on stdin to `{{mgr}} dispatch --prompt-file - [--as ROLE] [--model provider/model[/effort]] [--worktree | --no-worktree] [--title "…"]`. You own the child. Omit `--as` when no role fits; override the role model only as needed.
 
-BB delivers the child's final answer each turn. Ask for a short result with evidence or a blocker and a link to details. Only a `--fork` reports by `bb thread tell` instead. A `--topic` reports only blockers and stays open.
+BB delivers the child's final answer each turn. Ask for an outcome-first answer proportionate to the task, with verification evidence or a blocker and links to details. Only a `--fork` reports by `bb thread tell` instead. A `--topic` reports only blockers and stays open.
 
 Send unfinished work back. Once you accept the whole result, run `{{mgr}} close THREAD` (add `--dry-run` to check). It refuses ongoing work, queued messages, pending questions or approvals, a final question, human input, unfinished descendants, uncommitted or unpushed worktree changes, topics and others' children. Close only your own, one at a time, never by title or idle status.
 

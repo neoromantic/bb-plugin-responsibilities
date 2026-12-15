@@ -684,3 +684,212 @@ test("a level set while a look is on its way takes effect after it; an older rea
   expect(sent).toHaveLength(1);
   await stop();
 });
+
+test("contributeInstructions skips children.md for ordinary executors and prunes dispatched.json at startup and on archive", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-exec-"));
+  for (const dir of ["notes", "data/state"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(
+    join(root, "data/state/thread-context.json"),
+    JSON.stringify({ version: 1, threads: { thr_node: "Ты узел." } }),
+  );
+  writeFileSync(
+    join(root, "data/state/dispatched.json"),
+    JSON.stringify({
+      thr_exec: { by: "thr_node", key: "root", role: "developer", at: "2026-12-15T10:00:00Z" },
+      thr_big: {
+        by: "thr_node",
+        key: "root",
+        role: "developer",
+        canDelegate: true,
+        at: "2026-12-15T10:01:00Z",
+      },
+      thr_archived: { by: "thr_node", key: "root", at: "2026-12-15T09:00:00Z" },
+      thr_missing: { by: "thr_node", key: "root", at: "2026-12-15T08:00:00Z" },
+    }),
+  );
+  const plugin = load(async () => [], {
+    threads: [
+      { id: "thr_exec", archivedAt: null, deletedAt: null },
+      { id: "thr_big", archivedAt: null, deletedAt: null },
+      { id: "thr_archived", archivedAt: 123, deletedAt: null },
+    ],
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  try {
+    await plugin.rpc.board!({} as never);
+    const ledger = () => JSON.parse(readFileSync(join(root, "data/state/dispatched.json"), "utf8"));
+    expect(Object.keys(ledger()).sort()).toEqual(["thr_big", "thr_exec"]);
+
+    const getInstr = (threadId: string) =>
+      plugin.instructions()({ threadId, projectId: "proj_test" });
+    expect(getInstr("thr_node")).toContain("Ты узел.");
+    expect(getInstr("thr_node")).toContain("## Child threads you start");
+    expect(getInstr("thr_plain")).toContain("## Child threads you start");
+    expect(getInstr("thr_exec")).toBeNull();
+    expect(getInstr("thr_big")).toContain("## Child threads you start");
+
+    await plugin.events["thread.archived"]!({ thread: { id: "thr_exec" } });
+    expect(Object.keys(ledger())).toEqual(["thr_big"]);
+    expect(getInstr("thr_exec")).toContain("## Child threads you start");
+
+    await plugin.events["thread.deleted"]!({ thread: { id: "thr_big" } });
+    expect(ledger()).toEqual({});
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("roles RPC serves catalog, thread-titled proposals, optimistic concurrency, review settings and rollback", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-server-roles-"));
+  for (const dir of ["notes", "data/state"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(
+    join(root, "data/state/role-proposals.json"),
+    JSON.stringify([
+      {
+        id: "prop_1",
+        at: Date.now() - 1000,
+        runId: "evo_1",
+        threadId: "thr_review",
+        action: "update",
+        role: "operator",
+        reason: "Clarify checks",
+        evidence: ["thr_ev1", "thr_missing"],
+        status: "pending",
+        after: {
+          description: "Updated op",
+          model: "codex/gpt-6.2-sol/high",
+          fallback: null,
+          other: null,
+          worktree: false,
+          readonly: false,
+          canDelegate: false,
+          text: "Check state carefully.",
+        },
+      },
+    ]),
+  );
+  const plugin = load(async () => [], {
+    threads: [{ id: "thr_ev1", title: "Synthetic evidence thread" }],
+    settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
+  });
+  const stop = plugin.start();
+  try {
+    const initial = (await plugin.rpc.roles!({} as never)) as {
+      roles: { slug: string; origin: string; revision: number }[];
+      review: { schedule: string; mode: string; appliedToday: number };
+      proposals: { id: string; threads: { id: string; title: string | null }[] }[];
+    };
+    expect(initial.roles.some((r) => r.slug === "developer" && r.origin === "starter")).toBe(true);
+    expect(initial.review).toMatchObject({ schedule: "off", mode: "propose", appliedToday: 0 });
+    expect(initial.proposals[0]!.threads).toEqual([
+      { id: "thr_ev1", title: "Synthetic evidence thread" },
+      { id: "thr_missing", title: null },
+    ]);
+
+    const saved = (await plugin.rpc.saveRole!({
+      slug: "developer",
+      base: 0,
+      description: "Edited",
+      model: "codex/gpt-6.3-astra/high",
+      fallback: null,
+      other: null,
+      worktree: true,
+      readonly: false,
+      canDelegate: false,
+      text: "Edited body.",
+    } as never)) as { ok: boolean; change: string | null; revision: number | null };
+    expect(saved).toMatchObject({ ok: true, revision: 1 });
+    expect(saved.change).toBeString();
+
+    const conflict = await plugin.rpc.saveRole!({
+      slug: "developer",
+      base: 0,
+      description: "Stale",
+      model: null,
+      fallback: null,
+      other: null,
+      worktree: true,
+      readonly: false,
+      canDelegate: false,
+      text: "",
+    } as never);
+    expect(conflict).toEqual({ ok: false, code: "conflict", field: null });
+
+    const history = (await plugin.rpc.roleHistory!({ slug: "developer" } as never)) as {
+      entries: { id: string; later: number }[];
+      more: boolean;
+    };
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries[0]!.later).toBe(0);
+    expect(await plugin.rpc.roleChange!({ id: history.entries[0]!.id } as never)).toMatchObject({
+      after: { description: "Edited", model: "codex/gpt-6.3-astra/high", text: "Edited body." },
+    });
+
+    expect(await plugin.rpc.disableRole!({ slug: "developer" } as never)).toMatchObject({
+      ok: true,
+      revision: 2,
+    });
+    expect(await plugin.rpc.enableRole!({ slug: "developer" } as never)).toMatchObject({
+      ok: true,
+      revision: 3,
+    });
+
+    expect(
+      await plugin.rpc.setRoleReview!({ schedule: "daily", mode: "apply" } as never),
+    ).toMatchObject({ ok: true });
+    expect(await plugin.rpc.rejectProposal!({ id: "prop_1" } as never)).toMatchObject({ ok: true });
+    expect(await plugin.rpc.reopenProposal!({ id: "prop_1" } as never)).toMatchObject({ ok: true });
+    expect(await plugin.rpc.applyProposal!({ id: "prop_1", base: 0 } as never)).toMatchObject({
+      ok: true,
+      revision: 1,
+    });
+
+    expect(await plugin.rpc.rollbackRole!({ id: saved.change!, base: 3 } as never)).toMatchObject({
+      ok: true,
+      revision: 4,
+    });
+    expect(
+      await plugin.rpc.saveRole!({
+        slug: "developer",
+        base: 4,
+        description: "Another edit",
+        model: null,
+        fallback: null,
+        other: null,
+        worktree: true,
+        readonly: false,
+        canDelegate: false,
+        text: "",
+      } as never),
+    ).toMatchObject({ ok: true, revision: 5 });
+    expect(await plugin.rpc.resetRole!({ slug: "developer", base: 5 } as never)).toMatchObject({
+      ok: true,
+      revision: 6,
+    });
+
+    const custom = (await plugin.rpc.saveRole!({
+      slug: "custom-one",
+      base: null,
+      description: "Custom role",
+      model: null,
+      fallback: null,
+      other: null,
+      worktree: false,
+      readonly: false,
+      canDelegate: false,
+      text: "",
+    } as never)) as { ok: boolean; revision: number };
+    expect(custom).toMatchObject({ ok: true, revision: 1 });
+    expect(await plugin.rpc.removeRole!({ slug: "custom-one", base: 1 } as never)).toMatchObject({
+      ok: true,
+      revision: null,
+    });
+
+    expect(plugin.invalidated.some((tags) => tags.includes("roles"))).toBe(true);
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true });
+  }
+});

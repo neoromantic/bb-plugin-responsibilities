@@ -60,3 +60,9 @@ Screens captured on 14 December 2026
 - `needs-you-read.png` uses the same layout. A result and a notice move to **Разобрано** after two spoken **прочитано** commands. The browser received two synthetic Russian speech clips over one virtual microphone. After BB stopped listening, the list was opened to show both cards.
 
 Dark theme at 1× scale. No cropping, resampling or UI redrawing.
+
+## Roles
+
+`nodes-roles.png` is an unmodified screenshot of official BB 0.50.1 with Responsibilities from this change, installed from its source folder into an isolated disposable runtime with its own home, data and notes folders, captured on 15 December 2026. It shows **«Узлы» → Роли → Каталог** with synthetic starter, modified, custom and disabled roles, 30-day dispatch counts, a pending evolution proposal banner and the sidebar's proposal counter and today badge. All roles, threads, logs and proposals are synthetic; no provider credentials or real agent runs were used.
+
+Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize or UI redraw.

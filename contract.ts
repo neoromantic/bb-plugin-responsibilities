@@ -29,6 +29,161 @@ export type Folder = z.infer<typeof folderSchema>;
 
 const name = z.string().regex(/^\w[\w-]*$/);
 const pair = z.string().regex(/^\w[\w~>-]*$/);
+export const ROLE_SLUG = /^[a-z][a-z0-9-]{0,31}$/;
+export const ROLE_MODEL = /^[^/\s]+\/[^/\s]+(\/[^/\s]+)?$/;
+export const ROLE_FIELDS = [
+  "description",
+  "model",
+  "fallback",
+  "other",
+  "worktree",
+  "readonly",
+  "canDelegate",
+  "text",
+] as const;
+export type RoleFieldKey = (typeof ROLE_FIELDS)[number];
+
+const slug = z.string().regex(ROLE_SLUG);
+const model = z.string().regex(ROLE_MODEL).nullable();
+const roleOrigin = z.enum(["starter", "modified", "custom", "disabled"]);
+const roleKind = z.enum(["executor", "system"]);
+const evolutionCadence = z.enum(["off", "daily", "weekly"]);
+const evolutionMode = z.enum(["propose", "apply"]);
+
+export const roleFieldsSchema = z.object({
+  description: z.string(),
+  model,
+  fallback: model,
+  other: model,
+  worktree: z.boolean(),
+  readonly: z.boolean(),
+  canDelegate: z.boolean(),
+  text: z.string(),
+});
+export type RoleFields = z.infer<typeof roleFieldsSchema>;
+
+const roleSchema = roleFieldsSchema.extend({
+  slug,
+  kind: roleKind,
+  origin: roleOrigin,
+  revision: z.number(),
+  starter: roleFieldsSchema.nullable(),
+  runs30: z.number(),
+  overrides30: z.number(),
+  changes: z.number(),
+});
+export type Role = z.infer<typeof roleSchema>;
+
+const roleProposalSchema = z.object({
+  id: z.string(),
+  at: z.number(),
+  action: z.enum(["create", "update", "delete", "disable"]),
+  slug,
+  reason: z.string(),
+  threads: z.array(
+    z.object({ id: z.string().regex(/^thr_[\w-]+$/), title: z.string().nullable() }),
+  ),
+  after: roleFieldsSchema.nullable(),
+  changedAfter: z.number().nullable(),
+  blocked: z.enum(["exists", "missing"]).nullable(),
+});
+export type RoleProposal = z.infer<typeof roleProposalSchema>;
+
+export const rolesView = z.object({
+  roles: z.array(roleSchema),
+  unassigned30: z.number(),
+  models: z.array(z.string()),
+  review: z.object({
+    schedule: evolutionCadence,
+    mode: evolutionMode,
+    nextAt: z.number().nullable(),
+    running: z
+      .object({ threadId: z.string(), startedAt: z.number(), focus: z.string().nullable() })
+      .nullable(),
+    last: z
+      .object({
+        at: z.number(),
+        threadId: z.string().nullable(),
+        outcome: z.enum(["proposed", "applied", "nothing", "failed"]),
+        count: z.number(),
+        summary: z.string(),
+      })
+      .nullable(),
+    appliedToday: z.number(),
+  }),
+  proposals: z.array(roleProposalSchema),
+});
+export type RolesView = z.infer<typeof rolesView>;
+
+export const roleChangeSchema = z.object({
+  id: z.string(),
+  at: z.number(),
+  slug,
+  source: z.enum(["manual", "review", "rollback"]),
+  action: z.enum(["create", "update", "reset", "disable", "restore", "delete"]),
+  fields: z.array(z.enum(ROLE_FIELDS)),
+  reason: z.string().nullable(),
+  threadId: z.string().nullable(),
+  of: z.object({ id: z.string(), at: z.number() }).nullable(),
+  undone: z.boolean(),
+  later: z.number(),
+});
+export type RoleChange = z.infer<typeof roleChangeSchema>;
+
+export const roleHistoryView = z.object({
+  entries: z.array(roleChangeSchema),
+  more: z.boolean(),
+});
+export type RoleHistoryView = z.infer<typeof roleHistoryView>;
+
+export const roleSnapshotDiff = z.object({
+  before: roleFieldsSchema.nullable(),
+  after: roleFieldsSchema.nullable(),
+});
+export type RoleSnapshotDiff = z.infer<typeof roleSnapshotDiff>;
+
+const roleRefusalCode = z.enum([
+  "empty",
+  "format",
+  "long",
+  "taken",
+  "system",
+  "disabled-starter",
+  "same-provider",
+  "conflict",
+  "gone",
+  "blocked",
+  "undone",
+]);
+export type RoleRefusalCode = z.infer<typeof roleRefusalCode>;
+
+const roleDone = z.object({
+  ok: z.literal(true),
+  change: z.string().nullable(),
+  revision: z.number().nullable(),
+});
+const roleRefused = z.object({
+  ok: z.literal(false),
+  code: roleRefusalCode,
+  field: z.enum(["slug", ...ROLE_FIELDS]).nullable(),
+});
+export const roleResult = z.discriminatedUnion("ok", [roleDone, roleRefused]);
+export type RoleResult = z.infer<typeof roleResult>;
+
+const base = z.number().nullable();
+const roleSaveInput = z.object({
+  slug: z.string(),
+  base,
+  description: z.string(),
+  model: z.string().nullable(),
+  fallback: z.string().nullable(),
+  other: z.string().nullable(),
+  worktree: z.boolean(),
+  readonly: z.boolean(),
+  canDelegate: z.boolean(),
+  text: z.string(),
+});
+export type RoleSaveInput = z.infer<typeof roleSaveInput>;
 
 /** The «Узлы» screen: off, not set up yet (with the reason), or the export with what the plugin adds. */
 export const nodesView = z.discriminatedUnion("state", [
@@ -145,4 +300,31 @@ export const contract = {
     output: saved,
   },
   removeFolder: { input: z.object({ source: z.string() }), output: saved },
+  roles: { input: z.object({}), output: rolesView, tags: () => ["roles"] },
+  roleHistory: {
+    input: z.object({ slug: slug.optional(), before: z.number().optional() }),
+    output: roleHistoryView,
+    tags: () => ["roles"],
+  },
+  roleChange: { input: z.object({ id: z.string().min(1) }), output: roleSnapshotDiff },
+  saveRole: { input: roleSaveInput, output: roleResult },
+  resetRole: { input: z.object({ slug, base }), output: roleResult },
+  disableRole: { input: z.object({ slug }), output: roleResult },
+  enableRole: { input: z.object({ slug }), output: roleResult },
+  removeRole: { input: z.object({ slug, base }), output: roleResult },
+  setRoleReview: {
+    input: z.object({
+      schedule: evolutionCadence.optional(),
+      mode: evolutionMode.optional(),
+    }),
+    output: roleResult,
+  },
+  startRoleReview: {
+    input: z.object({ focus: z.string().trim().max(200) }),
+    output: z.object({ threadId: z.string(), already: z.boolean() }),
+  },
+  applyProposal: { input: z.object({ id: z.string().min(1), base }), output: roleResult },
+  rejectProposal: { input: z.object({ id: z.string().min(1) }), output: roleResult },
+  reopenProposal: { input: z.object({ id: z.string().min(1) }), output: roleResult },
+  rollbackRole: { input: z.object({ id: z.string().min(1), base }), output: roleResult },
 };

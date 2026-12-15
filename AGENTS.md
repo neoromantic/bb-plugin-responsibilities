@@ -98,7 +98,7 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
   sender), `looks.ts` (looks by rhythm: the grid of dues, the one-a-minute pass, the receipt of
   each look and its end by BB's event log), `board.ts` (the export schema), `settings.tsx` (the
   Status and Files settings sections) and the «Узлы» screen in `board-app.tsx`, `screen.tsx`,
-  `rhythms.tsx`, `values.tsx`, `monitoring.tsx`, `source-directory.tsx`, `nodes.ts`.
+  `rhythms.tsx`, `values.tsx`, `monitoring.tsx`, `source-directory.tsx`, `roles.tsx`, `roles-review.tsx`, `role-diff.tsx`, `role-labels.ts`, `nodes.ts`.
   The server never imports `mgr/` or `signals/`; it runs them as processes with `MGR_HOME`,
   `VAULT_DIR`, `NODES_OWNER`, `NODES_OWNER_NAME`, `BB_CLI` and `BB_SERVER_URL`.
 - `mgr/` documents its data folder, commands and export in `mgr/README.md`; `signals/` documents the

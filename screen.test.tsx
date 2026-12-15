@@ -2,11 +2,15 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DAY, exportSchema, type Board, type Look } from "./board";
+import type { RolesView } from "./contract";
 import type { Threads } from "./duties";
 import { Index, UI, unfolded, type Ui } from "./nodes";
 import { needQueue, type Queue } from "./need-queue";
 import type { Card, Prompt } from "./needs";
 import { ThreadSubscriptions } from "./monitoring";
+import { RolesPage } from "./roles";
+import { HistoryTab } from "./roles-review";
+import type { RolesQuery } from "./role-labels";
 import { SCREEN_CSS } from "./screen-css";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
 
@@ -137,6 +141,19 @@ const actions: Actions = {
   reviewUndo: nothing,
   guide: nothing,
   place: nothing,
+  roleHistory: async () => ({ entries: [], more: false }),
+  roleChange: async () => ({ before: null, after: null }),
+  saveRole: async () => ({ ok: true, change: null, revision: 1 }),
+  resetRole: async () => ({ ok: true, change: null, revision: 1 }),
+  disableRole: async () => ({ ok: true, change: null, revision: 1 }),
+  enableRole: async () => ({ ok: true, change: null, revision: 1 }),
+  removeRole: async () => ({ ok: true, change: null, revision: null }),
+  setRoleReview: async () => ({ ok: true, change: null, revision: null }),
+  startRoleReview: async () => ({ threadId: "thr_review", already: false }),
+  applyProposal: async () => ({ ok: true, change: null, revision: 1 }),
+  rejectProposal: async () => ({ ok: true, change: null, revision: null }),
+  reopenProposal: async () => ({ ok: true, change: null, revision: null }),
+  rollbackRole: async () => ({ ok: true, change: null, revision: 1 }),
 };
 const chat: Chat = ({ threadId, lead }) => (
   <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column" }}>
@@ -217,6 +234,7 @@ function render(
     queue = queueFor(data),
     threads = { status: "loading" },
     now = NOW,
+    roles,
   }: {
     theme?: string;
     ui?: Ui;
@@ -224,6 +242,7 @@ function render(
     queue?: Queue;
     threads?: Threads;
     now?: number;
+    roles?: RolesQuery;
   } = {},
 ) {
   const side = renderToStaticMarkup(
@@ -236,6 +255,10 @@ function render(
       setUi={() => {}}
       subPath={subPath}
       actions={actions}
+      roles={{
+        pending: roles?.data?.proposals.length ?? 0,
+        appliedToday: roles?.data?.review.appliedToday ?? 0,
+      }}
     />,
   );
   const page = renderToStaticMarkup(
@@ -249,6 +272,7 @@ function render(
       chat={chat}
       ui={ui}
       setUi={() => {}}
+      roles={roles}
     />,
   );
   const dir = process.env.BOARD_RENDER_DIR;
@@ -1087,4 +1111,325 @@ test("an offline retry keeps the last success and never raises a source or group
     "Пока нет",
   ])
     expect(pending).toContain(word);
+});
+
+const starterBase = {
+  description: "Write code and tests.",
+  model: "claude-code/claude-opus-5-5/high",
+  fallback: null,
+  other: null,
+  worktree: true,
+  readonly: false,
+  canDelegate: false,
+  text: "How you work:\n\n1. Read code.\n2. Keep diff small.",
+};
+
+const sampleRolesView: RolesView = {
+  roles: [
+    {
+      ...starterBase,
+      slug: "developer",
+      kind: "executor",
+      origin: "modified",
+      revision: 3,
+      model: "claude-code/claude-opus-5-5/ultracode",
+      canDelegate: true,
+      text: "How you work:\n\n1. Read AGENTS.md first.\n2. Keep diff small.",
+      starter: starterBase,
+      runs30: 42,
+      overrides30: 3,
+      changes: 2,
+    },
+    {
+      slug: "developer-frontend",
+      kind: "executor",
+      origin: "custom",
+      revision: 1,
+      description: "Frontend components and stylesheets.",
+      model: "antigravity-plus/gemini-pro-orchestrator-neon",
+      fallback: null,
+      other: null,
+      worktree: true,
+      readonly: false,
+      canDelegate: false,
+      text: "",
+      starter: null,
+      runs30: 9,
+      overrides30: 0,
+      changes: 1,
+    },
+    {
+      slug: "writer",
+      kind: "executor",
+      origin: "disabled",
+      revision: 1,
+      description: "Prepare a draft.",
+      model: "codex/gpt-6.2-sol/high",
+      fallback: null,
+      other: null,
+      worktree: false,
+      readonly: false,
+      canDelegate: false,
+      text: "Draft cleanly.",
+      starter: {
+        description: "Prepare a draft.",
+        model: "codex/gpt-6.2-sol/high",
+        fallback: null,
+        other: null,
+        worktree: false,
+        readonly: false,
+        canDelegate: false,
+        text: "Draft cleanly.",
+      },
+      runs30: 0,
+      overrides30: 0,
+      changes: 1,
+    },
+    {
+      slug: "guide",
+      kind: "system",
+      origin: "starter",
+      revision: 0,
+      description: "Guide conversations.",
+      model: null,
+      fallback: null,
+      other: null,
+      worktree: false,
+      readonly: false,
+      canDelegate: false,
+      text: "System guide instructions.",
+      starter: null,
+      runs30: 5,
+      overrides30: 0,
+      changes: 0,
+    },
+  ],
+  unassigned30: 14,
+  models: [
+    "antigravity-plus/gemini-pro-orchestrator-neon",
+    "claude-code/claude-opus-5-5/ultracode",
+  ],
+  review: {
+    schedule: "weekly",
+    mode: "propose",
+    nextAt: NOW + 2 * DAY,
+    running: null,
+    last: {
+      at: NOW - 3600_000,
+      threadId: "thr_evo_last",
+      outcome: "proposed",
+      count: 2,
+      summary: "Обнаружены повторяющиеся правки модели у developer и UI-задачи.",
+    },
+    appliedToday: 1,
+  },
+  proposals: [
+    {
+      id: "prop_1",
+      at: NOW - 1800_000,
+      action: "update",
+      slug: "developer",
+      reason: "Модель часто меняют вручную.",
+      threads: [{ id: "thr_ev1", title: "UI fix task" }],
+      after: {
+        ...starterBase,
+        model: "claude-code/claude-fable-5-2/xhigh",
+        canDelegate: true,
+        text: "Updated instructions.",
+      },
+      changedAfter: NOW - 600_000,
+      blocked: null,
+    },
+    {
+      id: "prop_2",
+      at: NOW - 1200_000,
+      action: "create",
+      slug: "researcher-deep",
+      reason: "Долгие исследования без роли.",
+      threads: [{ id: "thr_raw9", title: null }],
+      after: {
+        description: "Deep multi-source investigation.",
+        model: "claude-code/claude-opus-5-5/xhigh",
+        fallback: null,
+        other: null,
+        worktree: false,
+        readonly: true,
+        canDelegate: false,
+        text: "Verify every primary claim.",
+      },
+      changedAfter: null,
+      blocked: null,
+    },
+  ],
+};
+
+test("roles routes never collide with slug names like new or history", () => {
+  expect(route("roles")).toEqual({
+    page: "roles",
+    view: "catalog",
+    selected: null,
+    edit: false,
+  });
+  expect(route("roles/catalog/developer")).toEqual({
+    page: "roles",
+    view: "catalog",
+    selected: "developer",
+    edit: false,
+  });
+  expect(route("roles/catalog/new/edit")).toEqual({
+    page: "roles",
+    view: "catalog",
+    selected: "new",
+    edit: true,
+  });
+  expect(route("roles/catalog/history")).toEqual({
+    page: "roles",
+    view: "catalog",
+    selected: "history",
+    edit: false,
+  });
+  expect(route("roles/new")).toEqual({
+    page: "roles",
+    view: "new",
+    selected: null,
+    edit: false,
+  });
+  expect(route("roles/review/prop_1")).toEqual({
+    page: "roles",
+    view: "review",
+    selected: "prop_1",
+    edit: false,
+  });
+  expect(route("roles/history/developer-frontend")).toEqual({
+    page: "roles",
+    view: "history",
+    selected: "developer-frontend",
+    edit: false,
+  });
+});
+
+test("Roles section renders sidebar counters, catalog groups, form states, review proposals and empty states", () => {
+  const rolesQuery: RolesQuery = {
+    data: sampleRolesView,
+    error: null,
+    refetch() {},
+  };
+
+  const catalog = render("roles-catalog", "roles/catalog/developer-frontend", {
+    roles: rolesQuery,
+  });
+  expect(catalog.side).toContain("1 сегодня");
+  expect(catalog.side).toContain("2 предложения пересмотра");
+  expect(catalog.side).toContain('class="pin sel"');
+  expect(catalog.page).toContain("antigravity-plus/<wbr/>gemini-pro-orchestrator-neon");
+  expect(catalog.page).toContain("Без роли · 14 запусков");
+  expect(catalog.page).toContain("Инструкции нет: роль задаёт только модель и флаги.");
+  expect(catalog.page).toContain("Удалить роль…");
+  expect(catalog.page).toContain("Отключённые");
+  expect(catalog.page).toContain('aria-label="Вернуть роль writer"');
+
+  const modifiedView = render("roles-mod", "roles/catalog/developer", { roles: rolesQuery });
+  expect(modifiedView.page).toContain("Есть предложение пересмотра.");
+  expect(modifiedView.page).toContain("Сбросить к стартовой");
+  expect(modifiedView.page).toContain("Отключить роль");
+  expect(modifiedView.page).toContain("История роли · 2 изменения");
+
+  const systemView = render("roles-sys", "roles/catalog/guide", { roles: rolesQuery });
+  expect(systemView.page).toContain("Системная роль.");
+  expect(systemView.page).not.toContain("Отключить роль");
+
+  const systemEdit = render("roles-sys-edit", "roles/catalog/guide/edit", { roles: rolesQuery });
+  expect(systemEdit.page).toContain("rl-editing");
+  expect(systemEdit.page).not.toContain("Запасная и другая модель");
+  expect(systemEdit.page).not.toContain("rl-flags");
+
+  const newForm = render("roles-new", "roles/new", { roles: rolesQuery });
+  expect(newForm.page).toContain("<h2>Новая роль</h2>");
+  expect(newForm.page).toContain("Создать роль");
+  expect(newForm.page).toContain('role="switch"');
+
+  const missingRole = render("roles-gone", "roles/catalog/missing", { roles: rolesQuery });
+  expect(missingRole.page).toContain("Роли «missing» больше нет.");
+
+  const reviewPage = render("roles-review", "roles/review/prop_1", { roles: rolesQuery });
+  expect(reviewPage.page).toContain("UI fix task");
+  expect(reviewPage.page).toContain("thr_raw9");
+  expect(reviewPage.page).toContain("После этого предложения роль меняли вручную");
+  expect(reviewPage.page).toContain("Предложения <span>2</span>");
+  expect(reviewPage.page).toContain("Пересмотреть сейчас");
+  expect(reviewPage.page).toContain("Автопересмотр");
+
+  const runningReview: RolesQuery = {
+    data: {
+      ...sampleRolesView,
+      proposals: [],
+      review: {
+        ...sampleRolesView.review,
+        running: { threadId: "thr_run1", startedAt: NOW, focus: "задачи без роли" },
+      },
+    },
+    error: null,
+    refetch() {},
+  };
+  const runningHtml = render("roles-running", "roles/review", { roles: runningReview });
+  expect(runningHtml.page).toContain("Пересмотр идёт");
+  expect(runningHtml.page).toContain("Фокус: задачи без роли.");
+  expect(runningHtml.page).toContain("Открыть тред пересмотра");
+
+  const applyEmpty: RolesQuery = {
+    data: {
+      ...sampleRolesView,
+      proposals: [],
+      review: { ...sampleRolesView.review, mode: "apply" },
+    },
+    error: null,
+    refetch() {},
+  };
+  expect(render("roles-apply-empty", "roles/review", { roles: applyEmpty }).page).toContain(
+    "Предложения не копятся",
+  );
+
+  const neverRun: RolesQuery = {
+    data: {
+      ...sampleRolesView,
+      proposals: [],
+      review: {
+        schedule: "off",
+        mode: "propose",
+        nextAt: null,
+        running: null,
+        last: null,
+        appliedToday: 0,
+      },
+    },
+    error: null,
+    refetch() {},
+  };
+  expect(render("roles-never-run", "roles/review", { roles: neverRun }).page).toContain(
+    "Предложений пока нет",
+  );
+
+  const loadingHtml = renderToStaticMarkup(
+    <RolesPage
+      roles={{ data: undefined, error: null, refetch() {} }}
+      at={{ page: "roles", view: "catalog", selected: null, edit: false }}
+      threads={{ status: "loading" }}
+      now={NOW}
+      actions={actions}
+    />,
+  );
+  expect(loadingHtml).toContain("Загружаю роли…");
+
+  const historyHtml = renderToStaticMarkup(
+    <HistoryTab
+      roles={rolesQuery}
+      slugFilter="developer"
+      threads={{ status: "loading" }}
+      now={NOW}
+      actions={actions}
+      notify={() => {}}
+    />,
+  );
+  expect(historyHtml).toContain("Роль: <b>developer</b>");
+  expect(historyHtml).toContain("Загружаю историю…");
 });
