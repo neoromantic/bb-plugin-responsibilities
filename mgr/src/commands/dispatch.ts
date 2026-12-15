@@ -328,7 +328,7 @@ async function dispatch(argv: string[], out: Out) {
     head,
     values.fork &&
       "Ты отдельный исполнитель с копией контекста родителя. Выполни одну задачу ниже.",
-    roleMeta?.body,
+    roleMeta?.text,
     nodeBlock,
     quoted.quotes.length && `# Цитата\n\n${quoted.quotes.join("\n\n")}`,
     tail,

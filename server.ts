@@ -14,6 +14,9 @@ import {
   attentionRow,
   contract,
   NOTES,
+  roleHistoryView,
+  roleResult,
+  roleSnapshotDiff,
   rolesView,
   type FilesView,
   type NodesView,
@@ -1202,11 +1205,11 @@ export default function plugin(bb: BbPluginApi) {
   const otherFolders = (source: string | null) =>
     switches ? folders(db, switches.notesFolder).filter((folder) => folder.source !== source) : [];
 
-  const rolesCall = async (args: string[], input = "", invalidate = true) => {
+  const rolesAction = async (args: string[], input = "") => {
     await loaded.promise;
-    const next = rolesView.parse(JSON.parse(await mgr(["roles", ...args], input)));
-    if (invalidate) bb.rpc.experimental_invalidate(["roles"]);
-    return next;
+    const result = roleResult.parse(JSON.parse(await mgr(["roles", ...args], input)));
+    bb.rpc.experimental_invalidate(["roles"]);
+    return result;
   };
 
   bb.rpc.register(contract, {
@@ -1428,26 +1431,61 @@ export default function plugin(bb: BbPluginApi) {
       await filesChanged();
       return { ok: true as const };
     },
-    roles: () => rolesCall(["list", "--json"], "", false),
-    saveRole: ({ slug, ...input }) => rolesCall(["save", slug, "--json"], JSON.stringify(input)),
-    resetRole: ({ slug }) => rolesCall(["reset", slug, "--json"]),
-    deleteRole: ({ slug }) => rolesCall(["delete", slug, "--json"]),
-    setRoleEvolution: ({ cadence, mode }) =>
-      rolesCall([
+    roles: async () => {
+      await loaded.promise;
+      const currentRoles = rolesView.parse(JSON.parse(await mgr(["roles", "list", "--json"])));
+      const ids = [
+        ...new Set(
+          currentRoles.proposals.flatMap((proposal) => proposal.threads.map((item) => item.id)),
+        ),
+      ];
+      if (!ids.length) return currentRoles;
+      const titles = new Map<string, string | null>();
+      for (const thread of await listThreads(ids).catch(() => [])) {
+        titles.set(thread.id, thread.title || thread.titleFallback || null);
+      }
+      return {
+        ...currentRoles,
+        proposals: currentRoles.proposals.map((proposal) => ({
+          ...proposal,
+          threads: proposal.threads.map((item) => ({
+            id: item.id,
+            title: titles.get(item.id) ?? item.title,
+          })),
+        })),
+      };
+    },
+    roleHistory: async ({ slug, before }) => {
+      await loaded.promise;
+      const args = [
+        "roles",
+        "history",
+        ...(slug ? ["--slug", slug] : []),
+        ...(before !== undefined ? ["--before", String(before)] : []),
+        "--json",
+      ];
+      return roleHistoryView.parse(JSON.parse(await mgr(args)));
+    },
+    roleChange: async ({ id }) => {
+      await loaded.promise;
+      return roleSnapshotDiff.parse(JSON.parse(await mgr(["roles", "change", id, "--json"])));
+    },
+    saveRole: (input) => rolesAction(["save", "--json"], JSON.stringify(input)),
+    resetRole: ({ slug, base }) => rolesAction(["reset", slug, "--base", String(base), "--json"]),
+    disableRole: ({ slug }) => rolesAction(["disable", slug, "--json"]),
+    enableRole: ({ slug }) => rolesAction(["enable", slug, "--json"]),
+    removeRole: ({ slug, base }) => rolesAction(["remove", slug, "--base", String(base), "--json"]),
+    setRoleReview: ({ schedule, mode }) =>
+      rolesAction([
         "config",
-        ...(cadence ? ["--cadence", cadence] : []),
+        ...(schedule ? ["--schedule", schedule] : []),
         ...(mode ? ["--mode", mode] : []),
         "--json",
       ]),
-    runRoleEvolution: async ({ note }) => {
+    startRoleReview: async ({ focus }) => {
       await loaded.promise;
       const started = z
-        .object({
-          alreadyRunning: z.boolean(),
-          runId: z.string(),
-          threadId: z.string(),
-          view: rolesView,
-        })
+        .object({ threadId: z.string(), already: z.boolean() })
         .parse(
           JSON.parse(
             await mgr([
@@ -1455,7 +1493,7 @@ export default function plugin(bb: BbPluginApi) {
               "evolve",
               "--trigger",
               "manual",
-              ...(note ? ["--note", note] : []),
+              ...(focus ? ["--focus", focus] : []),
               "--json",
             ]),
           ),
@@ -1463,9 +1501,10 @@ export default function plugin(bb: BbPluginApi) {
       bb.rpc.experimental_invalidate(["roles"]);
       return started;
     },
-    applyRoleProposal: ({ id }) => rolesCall(["apply", id, "--json"]),
-    dismissRoleProposal: ({ id }) => rolesCall(["dismiss", id, "--json"]),
-    revertRoleChange: ({ id }) => rolesCall(["revert", id, "--json"]),
+    applyProposal: ({ id, base }) => rolesAction(["apply", id, "--base", String(base), "--json"]),
+    rejectProposal: ({ id }) => rolesAction(["reject", id, "--json"]),
+    reopenProposal: ({ id }) => rolesAction(["reopen", id, "--json"]),
+    rollbackRole: ({ id, base }) => rolesAction(["rollback", id, "--base", String(base), "--json"]),
   });
 
   if (unscanned !== null) {

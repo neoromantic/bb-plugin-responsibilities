@@ -741,38 +741,152 @@ test("contributeInstructions skips children.md for ordinary executors and prunes
   }
 });
 
-test("roles RPC reads starters, saves overrides, configures evolution and resets", async () => {
+test("roles RPC serves catalog, thread-titled proposals, optimistic concurrency, review settings and rollback", async () => {
   const root = mkdtempSync(join(tmpdir(), "resp-server-roles-"));
-  for (const dir of ["notes", "data"]) mkdirSync(join(root, dir), { recursive: true });
+  for (const dir of ["notes", "data/state"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(
+    join(root, "data/state/role-proposals.json"),
+    JSON.stringify([
+      {
+        id: "prop_1",
+        at: Date.now() - 1000,
+        runId: "evo_1",
+        threadId: "thr_review",
+        action: "update",
+        role: "operator",
+        reason: "Clarify checks",
+        evidence: ["thr_ev1", "thr_missing"],
+        status: "pending",
+        after: {
+          description: "Updated op",
+          model: "codex/gpt-6.2-sol/high",
+          fallback: null,
+          other: null,
+          worktree: false,
+          readonly: false,
+          canDelegate: false,
+          text: "Check state carefully.",
+        },
+      },
+    ]),
+  );
   const plugin = load(async () => [], {
+    threads: [{ id: "thr_ev1", title: "Synthetic evidence thread" }],
     settings: { nodes: true, dataFolder: join(root, "data"), notesFolder: join(root, "notes") },
   });
   const stop = plugin.start();
   try {
     const initial = (await plugin.rpc.roles!({} as never)) as {
-      roles: { slug: string; origin: string }[];
-      evolution: { cadence: string; mode: string };
+      roles: { slug: string; origin: string; revision: number }[];
+      review: { schedule: string; mode: string; appliedToday: number };
+      proposals: { id: string; threads: { id: string; title: string | null }[] }[];
     };
     expect(initial.roles.some((r) => r.slug === "developer" && r.origin === "starter")).toBe(true);
-    expect(initial.evolution).toMatchObject({ cadence: "off", mode: "propose" });
+    expect(initial.review).toMatchObject({ schedule: "off", mode: "propose", appliedToday: 0 });
+    expect(initial.proposals[0]!.threads).toEqual([
+      { id: "thr_ev1", title: "Synthetic evidence thread" },
+      { id: "thr_missing", title: null },
+    ]);
 
     const saved = (await plugin.rpc.saveRole!({
       slug: "developer",
+      base: 0,
       description: "Edited",
       model: "codex/gpt-6.3-astra/high",
+      fallback: null,
+      other: null,
       worktree: true,
-      body: "# Developer\n\nEdited body.",
-    } as never)) as typeof initial;
-    expect(saved.roles.find((r) => r.slug === "developer")!.origin).toBe("modified");
+      readonly: false,
+      canDelegate: false,
+      text: "Edited body.",
+    } as never)) as { ok: boolean; change: string | null; revision: number | null };
+    expect(saved).toMatchObject({ ok: true, revision: 1 });
+    expect(saved.change).toBeString();
 
-    const configured = (await plugin.rpc.setRoleEvolution!({
-      cadence: "daily",
-      mode: "apply",
-    } as never)) as typeof initial;
-    expect(configured.evolution).toMatchObject({ cadence: "daily", mode: "apply" });
+    const conflict = await plugin.rpc.saveRole!({
+      slug: "developer",
+      base: 0,
+      description: "Stale",
+      model: null,
+      fallback: null,
+      other: null,
+      worktree: true,
+      readonly: false,
+      canDelegate: false,
+      text: "",
+    } as never);
+    expect(conflict).toEqual({ ok: false, code: "conflict", field: null });
 
-    const reset = (await plugin.rpc.resetRole!({ slug: "developer" } as never)) as typeof initial;
-    expect(reset.roles.find((r) => r.slug === "developer")!.origin).toBe("starter");
+    const history = (await plugin.rpc.roleHistory!({ slug: "developer" } as never)) as {
+      entries: { id: string; later: number }[];
+      more: boolean;
+    };
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries[0]!.later).toBe(0);
+    expect(await plugin.rpc.roleChange!({ id: history.entries[0]!.id } as never)).toMatchObject({
+      after: { description: "Edited", model: "codex/gpt-6.3-astra/high", text: "Edited body." },
+    });
+
+    expect(await plugin.rpc.disableRole!({ slug: "developer" } as never)).toMatchObject({
+      ok: true,
+      revision: 2,
+    });
+    expect(await plugin.rpc.enableRole!({ slug: "developer" } as never)).toMatchObject({
+      ok: true,
+      revision: 3,
+    });
+
+    expect(
+      await plugin.rpc.setRoleReview!({ schedule: "daily", mode: "apply" } as never),
+    ).toMatchObject({ ok: true });
+    expect(await plugin.rpc.rejectProposal!({ id: "prop_1" } as never)).toMatchObject({ ok: true });
+    expect(await plugin.rpc.reopenProposal!({ id: "prop_1" } as never)).toMatchObject({ ok: true });
+    expect(await plugin.rpc.applyProposal!({ id: "prop_1", base: 0 } as never)).toMatchObject({
+      ok: true,
+      revision: 1,
+    });
+
+    expect(await plugin.rpc.rollbackRole!({ id: saved.change!, base: 3 } as never)).toMatchObject({
+      ok: true,
+      revision: 4,
+    });
+    expect(
+      await plugin.rpc.saveRole!({
+        slug: "developer",
+        base: 4,
+        description: "Another edit",
+        model: null,
+        fallback: null,
+        other: null,
+        worktree: true,
+        readonly: false,
+        canDelegate: false,
+        text: "",
+      } as never),
+    ).toMatchObject({ ok: true, revision: 5 });
+    expect(await plugin.rpc.resetRole!({ slug: "developer", base: 5 } as never)).toMatchObject({
+      ok: true,
+      revision: 6,
+    });
+
+    const custom = (await plugin.rpc.saveRole!({
+      slug: "custom-one",
+      base: null,
+      description: "Custom role",
+      model: null,
+      fallback: null,
+      other: null,
+      worktree: false,
+      readonly: false,
+      canDelegate: false,
+      text: "",
+    } as never)) as { ok: boolean; revision: number };
+    expect(custom).toMatchObject({ ok: true, revision: 1 });
+    expect(await plugin.rpc.removeRole!({ slug: "custom-one", base: 1 } as never)).toMatchObject({
+      ok: true,
+      revision: null,
+    });
+
     expect(plugin.invalidated.some((tags) => tags.includes("roles"))).toBe(true);
   } finally {
     await stop();
