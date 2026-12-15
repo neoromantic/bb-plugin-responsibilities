@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 import { expand } from "./runtime";
-import { advice, sensitive, type Card, type Submission } from "./needs";
+import { marker, numbered, optionHeading, quickReplies } from "./need-options";
+import { advice, sensitive, type Card, type Reference, type Submission } from "./needs";
 
 type Lead = Card["lead"];
 const topics = ["summary", "context", "tried", "applied", "remaining"] as const;
@@ -26,7 +27,6 @@ const clean = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-export const numbered = /^\d{1,2}[.)] /;
 const heading =
   /^(?:нужно от тебя|вопросы?|нужен (?:ответ|выбор)|your (?:decision|input))\s*[:：]\s*/i;
 
@@ -34,7 +34,7 @@ export function explicitChoice({ summary, context }: Pick<Submission, "summary" 
   return numbered.test(summary) && summary.endsWith("?") && advice.test(context ?? "");
 }
 
-type Excerpt = Pick<Submission, "summary" | "context" | "remaining">;
+type Excerpt = Pick<Card, "summary" | "context" | "remaining" | "choices" | "listed">;
 
 export function questionFacts({ summary, context, remaining }: Excerpt) {
   const seen = new Set([summary.replace(numbered, "")]);
@@ -62,13 +62,13 @@ export function questionFacts({ summary, context, remaining }: Excerpt) {
   };
 }
 
-export function candidate(text: string, target?: string) {
+export function candidate(text: string, target?: string, card?: Reference) {
   if (!text || sensitive.test(text)) return null;
   const plain = text
     .replace(/```[\s\S]*?(?:```|$)/g, "")
     .replace(/^\s*(?:>|(?:USER|ASSISTANT|SYSTEM):|\[bb_delivery).*$/gim, "")
     .split(/\r?\n/)
-    .map((line) => clean(line).replace(heading, ""))
+    .map((line) => clean(line.replace(/^\s*\*\s+/, "- ")).replace(heading, ""))
     .join("\n");
   if (
     /вопрос (?:снят|закрыт)|ответ(?:а)? (?:больше )?не (?:нуж|требу)|already resolved|no reply needed/i.test(
@@ -77,11 +77,21 @@ export function candidate(text: string, target?: string) {
   )
     return null;
   const blocks: string[] = [];
-  for (const part of plain.trim().split(/\n{2,}|\n(?=\d{1,2}[.)] )/)) {
+  let listing = false;
+  for (const part of plain
+    .trim()
+    .split(/\n{2,}|\n(?=\d{1,2}[.)] )|(?<=[.!?]) +(?=\d{1,2}[.)] [^?\n]*\?)/)) {
+    if (listing && /^(?:\d{1,2}[.)]|[-•]) /.test(part) && !part.includes("?")) {
+      blocks[blocks.length - 1] += "\n" + part.replace(numbered, "- ");
+      continue;
+    }
+    listing = optionHeading.test(part.split(/\n|(?<=[.!?]) +/).at(-1)!);
     if (
       blocks.length &&
       !numbered.test(part) &&
       (advice.test(part) ||
+        optionHeading.test(part) ||
+        marker.test(part) ||
         /^(?:если |только |иначе |условие|причина|обоснование|потому что |но |unless |only if )/i.test(
           part,
         ))
@@ -90,42 +100,40 @@ export function candidate(text: string, target?: string) {
     else blocks.push(part);
   }
   let last: Excerpt | null = null;
+  const matches = (line: string) =>
+    !target || target === line || target === line.replace(numbered, "");
   for (const block of blocks.reverse()) {
-    const lines = block.trim().split(/\n+|(?<!\b\d{1,2}\.)(?<=[.!?]) +/);
+    const lines = block.trim().split(/\n+|(?<!\b\d{1,2}\.)(?<!^[А-ЕA-F]\.)(?<=[.!?]) +/m);
     const index = lines.findLastIndex(
       (line) =>
-        line.length >= 8 &&
+        (line.length >= 8 || /(?:\/| или )\s*\S+\?$/.test(line)) &&
         line.length <= 320 &&
         !line.endsWith(":") &&
-        (!target || target === line || target === line.replace(numbered, "")) &&
+        matches(line) &&
         /\?|нуж(?:ен|но|на) (?:тво|выбор|ответ|решение)|жду (?:тво|выбор|ответ)|без тебя|нуждаюсь в|please (?:decide|choose|confirm)|need your|waiting for you/i.test(
           line,
         ),
     );
     if (index < 0) continue;
+    const previous = lines.slice(0, index);
+    if (target && (last || previous.some(matches))) return null;
     const summary = lines[index]!;
-    const before = lines[index - 1];
+    const before = previous.some((line) => line.includes("?")) ? undefined : previous.at(-1);
     const rest = lines.slice(index + 1);
     const end = rest.findIndex((line) => line.includes("?"));
-    const reason = rest
-      .slice(0, end < 0 ? undefined : end)
+    const following = rest.slice(0, end < 0 ? undefined : end);
+    const reason = following
       .filter((line) => !line.endsWith(":"))
       .join(" ")
       .trim();
-    const context = before && before.length <= 400 && !before.includes("?") ? before : undefined;
-    const facts = questionFacts({
+    const context = before && before.length <= 400 ? before : undefined;
+    const excerpt = questionFacts({
       summary,
       context,
       remaining: reason,
     });
-    if (
-      advice.test(reason) &&
-      / (?:да|нет)[.!]?$/i.test(reason) &&
-      !/[.!?] /.test(reason) &&
-      clean(text).replace(heading, "") === summary + " " + reason
-    )
-      return { ...facts, wholeReply: true as const };
-    if (target || explicitChoice(facts)) return facts;
+    const facts = { ...excerpt, ...quickReplies(excerpt, following, card) };
+    if (!target && explicitChoice(facts)) return facts;
     last ??= facts;
   }
   return last;

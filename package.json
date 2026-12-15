@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-responsibilities",
-  "version": "0.15.2",
+  "version": "0.16.0",
   "description": "Shows which threads need you, highlights manager threads, filters the BB thread list, adds New child thread, and optionally runs nodes of responsibilities with signal subscriptions.",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,7 @@
     "need-forms.ts",
     "need-instruction.tsx",
     "need-model.ts",
+    "need-options.ts",
     "need-page.tsx",
     "need-css.ts",
     "need-queue.ts",

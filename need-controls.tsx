@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { clock, days } from "./board";
 import type { Attempt, Card, Option, Snapshot } from "./needs";
 import type { NeedItem, Queue } from "./need-queue";
@@ -102,16 +102,6 @@ export const icons = {
   check: draw(
     <>
       <path d="M2.8 7.4 5.7 10.2 11.2 4.2" />
-    </>,
-  ),
-  dotm: draw(
-    <>
-      <circle cx="7" cy="7" r="2.6" fill="currentColor" stroke="none" />
-    </>,
-  ),
-  arrow: draw(
-    <>
-      <path d="M2.4 7h9M8 3.4 11.6 7 8 10.6" />
     </>,
   ),
   undo: draw(
@@ -245,9 +235,7 @@ export function Materials({
           {icons.file}
           <span>
             <b>{label}</b>
-            <small>
-              {post.outcome?.proof === label ? "Подтверждение результата" : "Сохранённая копия"}
-            </small>
+            {post.outcome?.proof === label && <small>Подтверждение результата</small>}
           </span>
           {icons.chev}
         </button>
@@ -396,33 +384,6 @@ export function Snooze({
   );
 }
 
-export function Basis({ label, children }: { label: ReactNode; children: ReactNode }) {
-  const [shown, setShown] = useState(false);
-  const id = useId();
-  const quotes = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (shown) quotes.current?.scrollIntoView({ block: "nearest" });
-  }, [shown]);
-  return (
-    <>
-      <button
-        type="button"
-        className="nd-basis"
-        aria-expanded={shown}
-        aria-controls={id}
-        onClick={() => setShown(!shown)}
-      >
-        <i />
-        <span>{label}</span>
-        {icons.chev}
-      </button>
-      <div ref={quotes} id={id} className="nd-quotes" hidden={!shown}>
-        {children}
-      </div>
-    </>
-  );
-}
-
 type Comparison = { source: string; version: number; answer: Attempt | null; read?: () => void };
 
 function Position({
@@ -437,9 +398,10 @@ function Position({
   children: ReactNode;
 }) {
   const { answer, source, version, read } = comparison;
-  const effect = useRef<HTMLDivElement>(null);
+  const position = useRef<HTMLDivElement>(null);
+  const [sourceName, setSourceName] = useState<string>();
   useEffect(() => {
-    if (active) effect.current?.scrollIntoView({ block: "nearest" });
+    if (active) position.current?.scrollIntoView({ block: "nearest" });
   }, [active, answer?.status]);
   const receipt =
     answer &&
@@ -453,20 +415,16 @@ function Position({
   const failed = answer?.status === "cancelled" || answer?.status === "uncertain";
   const groups = Map.groupBy(option.basis ?? [], (entry) => entry.by);
   return (
-    <div className={"nd-pos" + (active ? " on" : answer?.selected ? " off" : "")}>
+    <div ref={position} className={"nd-pos" + (active ? " on" : answer?.selected ? " off" : "")}>
       {children}
-      <div ref={effect} role="status" className={failed ? "nd-effect bad" : "nd-effect"}>
+      <div role="status" className={failed ? "nd-effect bad" : "nd-effect"}>
         {active && (
           <>
-            <b>
-              {answer ? (
-                <>
-                  {receipt} · {clock.format(answer.at)}
-                </>
-              ) : (
-                `Ещё не отправлено в «${source}»`
-              )}
-            </b>
+            {answer && (
+              <b>
+                {receipt} · {clock.format(answer.at)}
+              </b>
+            )}
             <span>{option.effect}</span>
             {answer && (
               <span>
@@ -481,23 +439,39 @@ function Position({
         )}
       </div>
       {Array.from(groups, ([by, entries]) => (
-        <Basis
+        <button
           key={by}
-          label={
-            <>
-              <b>{by}</b> · {entries[0]!.reason}
-              {entries.length > 1 && ` · ещё ${entries.length - 1}`}
-            </>
-          }
+          type="button"
+          className="nd-basis"
+          aria-haspopup="dialog"
+          onClick={() => setSourceName(by)}
         >
-          {entries.map(({ quote }, i) => (
-            <blockquote key={i}>«{quote}»</blockquote>
-          ))}
-          <button type="button" disabled={!read} onClick={read}>
-            {source} · Весь разбор · версия {version} {icons.chev}
-          </button>
-        </Basis>
+          <span>
+            <b>{by}</b> · {entries[0]!.reason}
+            {entries.length > 1 && ` · ещё ${entries.length - 1}`}
+          </span>
+          {icons.chev}
+        </button>
       ))}
+      {sourceName && (
+        <Sheet title={`${sourceName} · основания`} close={() => setSourceName(undefined)}>
+          <div className="nd-quotes">
+            {groups.get(sourceName)!.map(({ quote }, i) => (
+              <blockquote key={i}>«{quote}»</blockquote>
+            ))}
+            <button
+              type="button"
+              disabled={!read}
+              onClick={() => {
+                setSourceName(undefined);
+                read?.();
+              }}
+            >
+              {source} · Весь разбор · версия {version} {icons.chev}
+            </button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -509,7 +483,6 @@ export function Choices({
   onChange,
   disabled,
   title,
-  form,
   own,
   comparison,
 }: {
@@ -520,11 +493,19 @@ export function Choices({
   onChange(next: number[]): void;
   disabled: boolean;
   title: string;
-  form?: boolean;
   own?: { text?: string; edit(): void };
 }) {
+  const pair =
+    !many &&
+    !comparison &&
+    options.length === 2 &&
+    options.every((o) => o.label.length <= 24 && !o.detail && !o.condition && !o.preview);
   return (
-    <div className="nd-opts" role={many ? "group" : "radiogroup"} aria-label={title}>
+    <div
+      className={pair ? "nd-opts pair" : "nd-opts"}
+      role={many ? "group" : "radiogroup"}
+      aria-label={title}
+    >
       {options.map((o, i) => {
         const active = selected.includes(i);
         const option = (
@@ -532,16 +513,15 @@ export function Choices({
             key={i}
             type="button"
             disabled={disabled}
-            className={many ? "nd-opt step" : form ? "nd-opt radio" : "nd-opt"}
+            className={many ? "nd-opt step" : "nd-opt radio"}
             role={many ? "checkbox" : "radio"}
             aria-checked={active}
-            onClick={() =>
-              onChange(active ? selected.filter((x) => x !== i) : many ? [...selected, i] : [i])
-            }
+            onClick={(e) => {
+              onChange(active ? selected.filter((x) => x !== i) : many ? [...selected, i] : [i]);
+              if (!active && !comparison) e.currentTarget.scrollIntoView({ block: "nearest" });
+            }}
           >
-            <span className="k">
-              {many ? icons.check : form ? null : ("АБВГДЕЖЗИК"[i] ?? i + 1)}
-            </span>
+            <span className="k">{many && icons.check}</span>
             <span>
               <b>{o.label}</b>
               {o.detail && <small>{o.detail}</small>}
@@ -560,17 +540,15 @@ export function Choices({
       })}
       {own && (
         <button
-          className="nd-opt own"
+          className="nd-own"
           type="button"
           role={many ? "checkbox" : "radio"}
           aria-checked={!!own.text}
           onClick={own.edit}
           disabled={disabled}
         >
-          <span className="k">{icons.pencil}</span>
-          <span>
-            <b>{own.text || "Свой ответ…"}</b>
-          </span>
+          {icons.pencil}
+          <span>{own.text || "Свой ответ…"}</span>
         </button>
       )}
     </div>
