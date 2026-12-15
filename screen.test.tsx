@@ -314,6 +314,20 @@ test("«Ответственности»: the tree with each thread's last momen
       ["thr_parents", { ...idle, id: "thr_parents" }],
       ["thr_flat", { ...idle, id: "thr_flat", status: "error", latestAttentionAt: at(6, 23, 58) }],
       ["thr_body", { ...idle, id: "thr_body", status: "active", hasPendingInteraction: true }],
+      [
+        "thr_sauna",
+        {
+          ...idle,
+          id: "thr_sauna",
+          status: "error",
+          latestAttentionAt: at(7, 3, 0),
+          activity: { ...idle.activity, backgroundAgents: 1 },
+        },
+      ],
+      [
+        "thr_notes",
+        { ...idle, id: "thr_notes", activity: { ...idle.activity, backgroundAgents: 1 } },
+      ],
     ]),
     attention: new Map([
       [
@@ -347,6 +361,9 @@ test("«Ответственности»: the tree with each thread's last momen
   expect(tree).not.toContain("Родители");
   expect(tree).toContain('<span class="dl-ti">Дом</span><span class="dl-tw" role="button"');
   expect(tree).toContain('<span class="dl-st">нет данных</span>');
+  expect(tree).toContain(
+    '<span class="dl-ti">Сауна</span><span class="dl-mk"><span class="dl-th failed" title="сбой, фоновая работа ещё идёт">✕</span></span><span class="dl-st">сейчас</span>',
+  );
   const open = render("duties-open", "n/parents", { ui: shown("parents"), threads, now });
   expect(open.side).toContain('style="--d:2"');
   expect(open.side).toContain(
@@ -370,6 +387,10 @@ test("«Ответственности»: the tree with each thread's last momen
   expect(active.match(/class="dl-row/g)).toHaveLength(10);
   expect(active).toContain('<span class="dl-ti">Родители</span><span class="dl-br">Дом</span>');
   expect(active).toContain('<span class="dl-st">нет треда</span>');
+  expect(active).toContain(
+    '<span class="dl-br">Продукты</span><span class="dl-mk"><span class="dl-th " title="работает">↻</span></span><span class="dl-st">сейчас</span>',
+  );
+  expect(active.indexOf("Сауна")).toBeLessThan(active.indexOf("Родители"));
   expect(duties("activity", { threads: { status: "loading" } }).side).toContain("Читаю треды…");
   expect(duties("activity", { threads: { status: "error" } }).side).toContain(
     "Не получилось прочитать треды BB",

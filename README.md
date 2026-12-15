@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.13.2 release:
+For the published 0.13.3 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.2 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.13.3 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.2 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.13.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -191,10 +191,10 @@ Every row ends with a moment: the time for today, then `вчера 21:15`, `3 д
 
 What the moments mean:
 
-- **A thread's activity** is the newer of two records. The plugin keeps the time of the last answer of a finished turn for every thread. BB keeps its own mark, which it sets when a top-level thread finishes a turn, when any thread fails and when the thread is created. A thread that was only created says so on the card. Opening or reading a thread, the collector's ticks and refreshing the screen do not move it.
+- **A thread's activity** is the newer of two records. The plugin keeps the time of the last answer of a finished turn for every thread. BB keeps its own mark, which it sets when a top-level thread finishes a turn, when any thread fails and when the thread is created. A thread that was only created says so on the card. BB does not mark a subthread's turn that ends without an answer, so when a subthread's mark is newer than its last answer the card calls it **последняя активность**: it is the moment of an earlier failure, and what the thread did after it is not recorded. Opening or reading a thread, the collector's ticks and refreshing the screen do not move it.
 - **A card's change** is when the node's note file was last written on the BB server's machine, by you, by an agent or by `mgr`. A change that arrives through file sync or Git counts when it lands there. Rewriting the index of nodes does not touch the notes.
 
-Before the moment a row carries the marks of the thread list: an amber `?` for a thread that waits for your answer, a red `✕` for a failure, a dot for an unread result and `↻` for a running turn. A waiting or running thread reads **сейчас** and leads **Сегодня**. A node without a thread reads **нет треда**, and a node whose thread BB's list does not carry (hidden, archived or deleted) reads **нет данных**; both go to **Без даты** in **Активность**. A sleeping node is dimmed and carries a moon; a sprout is green.
+Before the moment a row carries the marks of the thread list: an amber `?` for a thread that waits for your answer, a red `✕` for a failure, a dot for an unread result and `↻` for a running turn. The `✕` stays when the last turn failed and background work it started is still alive; an idle thread with live background work shows `↻`. A waiting or running thread reads **сейчас** and leads **Сегодня**. A node without a thread reads **нет треда**, and a node whose thread BB's list does not carry (hidden, archived or deleted) reads **нет данных**; both go to **Без даты** in **Активность**. A sleeping node is dimmed and carries a moon; a sprout is green.
 
 **Nodes owner name** is how agents address you; **Nodes owner ID** is recorded as the author of your own assessments. Keep the ID once you have data.
 
