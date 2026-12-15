@@ -122,7 +122,7 @@ Use **Поиск** in the header, even when the queue is empty. Type the start o
 
 On a question, tap a reply to select it. Tap another to change it, or tap the same one to clear it. Nothing starts selected. For example, **Открыть вечернюю смену?** may come with the condition **Только если найдётся второй оператор**. Tap **Да**, then **Отправить «Да»** to answer without typing. The original thread gets the question, the selected answer and its conditions together. To send your own wording instead, choose **Свой ответ…**. For an open question, use **Написать ответ**.
 
-![A selected reply with a condition, a quote opened without choosing, and a read result found by author](assets/needs-you-choices.png)
+![Monday selected for question 2, with the review condition visible before sending](assets/needs-you-choices.png)
 
 On a question with supporting reports, tap a source below an option to read the exact quotes in a separate sheet. Opening it leaves your choice alone. Select an option to see its effect before sending. For example, a release today may require someone on call. Selecting today does not assign that person. After sending, the card shows whether the answer is queued or delivered. Choose **Дальше** to continue. A separate result from the author can confirm execution and show its evidence.
 

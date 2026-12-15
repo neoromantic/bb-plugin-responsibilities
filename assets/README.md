@@ -52,7 +52,7 @@ These screenshots show **«Узлы» → Нужен ты** in an isolated BB 0.
 Screens captured on 16 December 2026
 
 - `needs-you.png` shows a delivered instruction and an unsent choice on a 1270×960 desktop. The condition and effect of the choice are visible together.
-- `needs-you-choices.png` places three 320×780 screenshots side by side with 8 px gutters. A local test provider wrote the synthetic reply. The assessment flag was seeded on a question saved by 0.15.2. The first screen shows **Да** selected before sending. The second shows a quote opened with both options still unselected. The last shows a read result found by link caption while the queue is empty.
+- `needs-you-choices.png` shows the second numbered question on a 1270×960 desktop. The thread suggests today. **В понедельник** is selected and the condition **Только после проверки** remains visible before sending. The screenshot is unmodified.
 
 Screens captured on 14 December 2026
 
