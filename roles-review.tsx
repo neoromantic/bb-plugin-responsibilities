@@ -775,15 +775,6 @@ function HistoryRow({
   useEffect(() => {
     if (!confirmRestore) return;
     cancelBtnRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setConfirmRestore(false);
-      restoreBtnRef.current?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, [confirmRestore]);
 
   const toggleExpand = () => {
@@ -951,6 +942,13 @@ function HistoryRow({
               role="group"
               aria-labelledby={confirmQuestionId}
               style={{ marginTop: 8 }}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                setConfirmRestore(false);
+                requestAnimationFrame(() => restoreBtnRef.current?.focus());
+              }}
             >
               <b id={confirmQuestionId}>
                 Вернуть роль «{entry.slug}» к версии от {formatDayTime(entry.at, now)}?
@@ -967,7 +965,7 @@ function HistoryRow({
                   disabled={busy}
                   onClick={() => {
                     setConfirmRestore(false);
-                    restoreBtnRef.current?.focus();
+                    requestAnimationFrame(() => restoreBtnRef.current?.focus());
                   }}
                 >
                   Отмена
@@ -1041,7 +1039,7 @@ export function HistoryTab({
   useEffect(() => {
     let active = true;
     setError(null);
-    actions.roleHistory({ slug: slugFilter ?? undefined }).then(
+    actions.roleHistory(slugFilter ? { slug: slugFilter } : {}).then(
       (res) => {
         if (!active) return;
         setEntries(res.entries);
@@ -1063,7 +1061,7 @@ export function HistoryTab({
     setLoadingMore(true);
     try {
       const next = await actions.roleHistory({
-        slug: slugFilter ?? undefined,
+        ...(slugFilter ? { slug: slugFilter } : {}),
         before: oldest.at,
       });
       setEntries((cur) => [...(cur ?? []), ...next.entries]);

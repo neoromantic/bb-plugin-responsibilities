@@ -137,7 +137,11 @@ function useActions() {
       place: (key, x, y) => rpc.call("place", { key, x, y }),
       guide: async (scope) =>
         go(`g/${"key" in scope ? scope.key : "life"}/${(await rpc.call("guide", scope)).threadId}`),
-      roleHistory: (input = {}) => rpc.call("roleHistory", input),
+      roleHistory: (input = {}) =>
+        rpc.call("roleHistory", {
+          ...(input.slug ? { slug: input.slug } : {}),
+          ...(input.before !== undefined ? { before: input.before } : {}),
+        }),
       roleChange: (id) => rpc.call("roleChange", { id }),
       saveRole: (input) => rpc.call("saveRole", input),
       resetRole: (slug, base) => rpc.call("resetRole", { slug, base }),

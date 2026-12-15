@@ -138,7 +138,7 @@ export const SCREEN_CSS = String.raw`
   & .c-head h2 { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; gap: 7px; align-items: center; }
   & .btn { height: 28px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--line); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
   & .btn:hover:enabled { background: var(--hover); }
-  & .btn.pri { background: var(--pri); color: var(--prifg); border-color: var(--pri); font-weight: 500; } & .btn.pri:hover:enabled { filter: brightness(1.07); }
+  & .btn.pri { background: var(--pri); color: var(--prifg); border-color: var(--pri); font-weight: 500; } & .btn.pri:hover:enabled { background: var(--pri); filter: brightness(1.07); }
   & .btn.sm { height: 24px; padding: 0 9px; font-size: 12px; } & .btn.ghost { border-color: transparent; color: var(--mut); }
   & .btn.green { border-color: color-mix(in oklab, var(--sprout) 50%, var(--bg)); color: var(--sprout); }
   & .c-body { flex: 1; overflow: auto; min-height: 0; }
@@ -151,6 +151,7 @@ export const SCREEN_CSS = String.raw`
   & .sect span { font-weight: 400; text-transform: none; letter-spacing: 0; }
   & .link { color: var(--mut); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; cursor: pointer; white-space: nowrap; font-size: 12.5px; }
   & .link:hover { color: var(--fg); }
+  & .link svg { display: inline-block; vertical-align: middle; }
   & .via { color: var(--sub); font-size: 12px; } & .grow { flex: 1; }
   & .hint { color: var(--mut); font-size: 12.5px; margin: 7px 0 0; }
 

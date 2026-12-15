@@ -127,19 +127,21 @@ function Confirm({
 }) {
   useEffect(() => {
     cancelRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
-      triggerRef.current?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [cancelRef, triggerRef, onCancel]);
+  }, [cancelRef]);
 
   return (
-    <div className="rl-confirm" role="group" aria-labelledby={questionId}>
+    <div
+      className="rl-confirm"
+      role="group"
+      aria-labelledby={questionId}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+        requestAnimationFrame(() => triggerRef.current?.focus());
+      }}
+    >
       <b id={questionId}>{question}</b>
       <p>{consequence}</p>
       <div className="rl-acts">
@@ -150,7 +152,7 @@ function Confirm({
           disabled={busy}
           onClick={() => {
             onCancel();
-            triggerRef.current?.focus();
+            requestAnimationFrame(() => triggerRef.current?.focus());
           }}
         >
           Отмена
@@ -1241,60 +1243,68 @@ function Catalog({
   }, [at.view, at.selected, at.edit]);
 
   useEffect(() => {
-    if (!pendingFocusSlug || !roles.data) return;
-    const btn = rowRefs.current.get(pendingFocusSlug);
-    if (btn) {
-      btn.scrollIntoView?.({ block: "nearest" });
-      btn.focus();
-      setPendingFocusSlug(null);
-    }
-  }, [pendingFocusSlug, roles.data]);
+    if (!pendingFocusSlug || !roles.data || at.view !== "catalog" || at.selected !== null) return;
+    const frame = requestAnimationFrame(() => {
+      const btn = rowRefs.current.get(pendingFocusSlug);
+      if (btn && btn.offsetParent !== null) {
+        btn.scrollIntoView?.({ block: "nearest" });
+        btn.focus();
+        setPendingFocusSlug(null);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingFocusSlug, roles.data, at.view, at.selected]);
 
   useEffect(() => {
-    if (!focusFirstRow || !roles.data) return;
+    if (!focusFirstRow || !roles.data || at.view !== "catalog" || at.selected !== null) return;
     setFocusFirstRow(false);
-    if (isNarrow()) {
-      const firstBtn = rowRefs.current.values().next().value;
-      if (firstBtn) {
-        firstBtn.focus();
-        return;
-      }
-    }
-    searchRef.current?.focus();
-  }, [focusFirstRow, roles.data]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName;
-      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-
-      if (event.key === "/" && !inInput && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        event.preventDefault();
-        searchRef.current?.focus();
-        return;
-      }
-
-      if (event.key === "Escape" && !isEditing) {
-        if (document.activeElement === searchRef.current || query.trim() !== "") {
-          if (query !== "") {
-            event.preventDefault();
-            setQuery("");
-          }
+    requestAnimationFrame(() => {
+      if (isNarrow()) {
+        const firstBtn = rowRefs.current.values().next().value;
+        if (firstBtn && firstBtn.offsetParent !== null) {
+          firstBtn.focus();
           return;
         }
-        if (at.view === "catalog" && at.selected && isNarrow()) {
-          event.preventDefault();
-          const prevSlug = at.selected;
-          actions.go("roles");
-          setPendingFocusSlug(prevSlug);
-        }
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [actions, at.selected, at.view, isEditing, query, setQuery]);
+      searchRef.current?.focus();
+    });
+  }, [focusFirstRow, roles.data, at.view, at.selected]);
+
+  const handleWorkspaceKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName;
+    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+    if (event.key === "/" && !inInput && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      searchRef.current?.focus();
+      return;
+    }
+
+    if (event.key === "Escape") {
+      if (isEditing) {
+        event.stopPropagation();
+        return;
+      }
+      if (document.activeElement === searchRef.current || query.trim() !== "") {
+        if (query !== "") {
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery("");
+        }
+        return;
+      }
+      if (at.view === "catalog" && at.selected && isNarrow()) {
+        event.preventDefault();
+        event.stopPropagation();
+        const prevSlug = at.selected;
+        actions.go("roles");
+        setPendingFocusSlug(prevSlug);
+      }
+    }
+  };
 
   if (!roles.data && roles.error) {
     return (
@@ -1576,7 +1586,7 @@ function Catalog({
   }
 
   return (
-    <div className="monitor-workspace">
+    <div className="monitor-workspace" onKeyDown={handleWorkspaceKey}>
       <div className={`monitor-grid rl-grid${hasSelection ? " has-selection" : ""}`}>
         <aside className="monitor-directory">
           <div className="directory-tools">
