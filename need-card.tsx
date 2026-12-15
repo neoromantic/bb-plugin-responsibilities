@@ -69,7 +69,10 @@ function QuestionNote({ card, open }: { card: Card; open(): void }) {
       <Basis
         label={
           <>
-            {reasons[0] ?? "Во фрагменте нет отдельного основания"}
+            {reasons[0] ??
+              (card.wholeReply
+                ? "Основания в ответе нет"
+                : "Во фрагменте нет отдельного основания")}
             {reasons.length > 1 && ` · ещё ${reasons.length - 1}`}
           </>
         }

@@ -3,7 +3,14 @@ import { experimental_PluginRpcRefusal as Refusal, type BbPluginApi } from "@get
 import { answerForm, describePrompt } from "./need-forms";
 import { DAY, type Board } from "./board";
 import { reviewVersion, stalled } from "./need-queue";
-import { assess, candidate, decisionInput, explicitChoice, questionFacts } from "./need-model";
+import {
+  assess,
+  candidate,
+  decisionInput,
+  explicitChoice,
+  numbered,
+  questionFacts,
+} from "./need-model";
 import {
   cardKey,
   secretInput,
@@ -267,13 +274,14 @@ export function needsStore(
       return;
     const id = `auto:${thread.id}`;
     const facts = candidate(text);
+    if (!facts) return;
+    const questions = [facts.summary, facts.summary.replace(numbered, "")];
     if (
-      !facts ||
       db
         .prepare(
-          "SELECT 1 FROM need_cards WHERE thread=? AND automatic=0 AND withdrawn=0 AND at>=? AND (json_extract(body,'$.summary')=? OR json_extract(body,'$.title')=?)",
+          "SELECT 1 FROM need_cards WHERE thread=? AND automatic=0 AND withdrawn=0 AND at>=? AND (json_extract(body,'$.summary') IN (?,?) OR json_extract(body,'$.title') IN (?,?))",
         )
-        .get(thread.id, at - DAY, facts.summary, facts.summary)
+        .get(thread.id, at - DAY, ...questions, ...questions)
     )
       return;
     const post: Submission = {
@@ -422,7 +430,7 @@ export function needsStore(
           automatic: !!r.automatic,
           assessed: r.assessed === 1,
           priority: r.priority,
-          lead: r.lead,
+          lead: rest[r.lead] ? r.lead : "summary",
           answer: r.answerVersion === r.version ? prev : null,
           previous: r.answerVersion !== r.version ? prev : null,
         });

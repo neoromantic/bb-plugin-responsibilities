@@ -67,6 +67,17 @@ test("a heading and a plain recommendation keep the number, reason and condition
     summary: "1. Добавить смену?",
     context: "Предлагаю не добавлять. Нет водителя.",
   });
+  expect(candidate("2. Добавить смену? Предлагаю **нет**.")).toEqual({
+    summary: "2. Добавить смену?",
+    context: "Предлагаю нет.",
+    wholeReply: true,
+  });
+  expect(
+    candidate("2. Добавить смену? Предлагаю нет.\n\nОбоснование:\nНет водителя.\nРасписание:"),
+  ).toEqual({
+    summary: "2. Добавить смену?",
+    context: "Предлагаю нет. Нет водителя.",
+  });
   expect(
     candidate(
       "1. Купить билеты?\nМест почти не осталось.\nТолько если подтвердят поездку.\n2. Выбрать поезд?",

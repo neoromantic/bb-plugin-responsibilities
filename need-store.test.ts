@@ -651,6 +651,20 @@ test("an unavailable or changed source cannot replace an old question or turn ad
   expect(card.summary).toBe(old.summary);
   expect(card.context).toBe("Предлагаю нет.");
   expect(card.remaining).toBeUndefined();
+  expect(card.wholeReply).toBeUndefined();
   store.configure("");
   expect((await needs()).cards).toEqual([]);
+});
+
+test("retaining a number does not duplicate the author's unnumbered question", async () => {
+  const { actor, db, put, store } = example();
+  await put(1, {
+    kind: "question",
+    title: "Добавить смену?",
+    summary: "Свободен один оператор.",
+    private: true,
+  });
+  store.configure("env");
+  store.consider({ ...actor, status: "idle" }, Date.now(), "1. Добавить смену? Предлагаю да.");
+  expect(db.query("SELECT automatic FROM need_cards").all()).toEqual([{ automatic: 0 }]);
 });

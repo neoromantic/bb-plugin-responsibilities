@@ -26,7 +26,7 @@ const clean = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const numbered = /^\d{1,2}[.)] /;
+export const numbered = /^\d{1,2}[.)] /;
 const heading =
   /^(?:нужно от тебя|вопросы?|нужен (?:ответ|выбор)|your (?:decision|input))\s*[:：]\s*/i;
 
@@ -82,7 +82,9 @@ export function candidate(text: string, target?: string) {
       blocks.length &&
       !numbered.test(part) &&
       (advice.test(part) ||
-        /^(?:если |только |иначе |условие|причина|потому что |но |unless |only if )/i.test(part))
+        /^(?:если |только |иначе |условие|причина|обоснование|потому что |но |unless |only if )/i.test(
+          part,
+        ))
     )
       blocks[blocks.length - 1] += "\n" + part;
     else blocks.push(part);
@@ -107,8 +109,8 @@ export function candidate(text: string, target?: string) {
     const end = rest.findIndex((line) => line.includes("?"));
     const reason = rest
       .slice(0, end < 0 ? undefined : end)
+      .filter((line) => !line.endsWith(":"))
       .join(" ")
-      .replace(/(?:^|[.!?] )[^.!?]*:$/, "")
       .trim();
     const context = before && before.length <= 400 && !before.includes("?") ? before : undefined;
     const facts = questionFacts({
@@ -116,6 +118,13 @@ export function candidate(text: string, target?: string) {
       context,
       remaining: reason,
     });
+    if (
+      advice.test(reason) &&
+      / (?:да|нет)[.!]?$/i.test(reason) &&
+      !/[.!?] /.test(reason) &&
+      clean(text).replace(heading, "") === summary + " " + reason
+    )
+      return { ...facts, wholeReply: true as const };
     if (target || explicitChoice(facts)) return facts;
     last ??= facts;
   }

@@ -136,6 +136,7 @@ const front = body.omit({ details: true, files: true }).extend({
   priority: z.number(),
   lead: z.enum(["summary", "context", "tried", "applied", "remaining"]),
   automatic: z.boolean(),
+  wholeReply: z.literal(true).optional(),
   assessed: z.boolean(),
   answer: attempt.nullable(),
   previous: attempt.nullable(),
