@@ -30,6 +30,8 @@ import type { Threads } from "./duties";
 import { DutyList, DutyTimes } from "./duty-list";
 import { Monitoring, ThreadSubscriptions } from "./monitoring";
 import { RhythmsPage } from "./rhythms";
+import { RolesPage } from "./roles";
+import type { RoleActions, RolesQuery } from "./role-labels";
 import { SCREEN_CSS } from "./screen-css";
 import { FocusSection, LifeCard, LifePage, ValueCard, ValuePage } from "./values";
 
@@ -74,7 +76,7 @@ export type Actions = {
   reviewUndo(): Promise<unknown>;
   guide(scope: GuideScope): Promise<unknown>;
   place(key: string, x: number, y: number): Promise<unknown>;
-};
+} & Omit<RoleActions, "go" | "openThread">;
 
 export type GuideScope =
   { key: string; split?: boolean } | { review: z.infer<typeof reviewSchema> };
@@ -87,6 +89,12 @@ export type Route =
   | { page: "journal" }
   | { page: "rhythms" }
   | { page: "monitoring"; view: "sources" | "subscriptions"; selected: string | null }
+  | {
+      page: "roles";
+      view: "catalog" | "new" | "review" | "history";
+      selected: string | null;
+      edit: boolean;
+    }
   | { page: "life"; view: "scheme" | "links" | "disputes"; selected: string | null }
   | { page: "value"; key: string; talk: boolean }
   | { page: "node"; key: string }
@@ -94,13 +102,24 @@ export type Route =
 
 /** The page a subPath names; an empty one opens «Нужен ты». */
 export function route(subPath: string) {
-  const [head, a = "", b = ""] = subPath.split("/").map(decodeURIComponent);
+  const [head, a = "", b = "", c = ""] = subPath.split("/").map(decodeURIComponent);
   if (head === "monitoring")
     return {
       page: "monitoring",
       view: a === "sources" ? a : "subscriptions",
       selected: subPath.split("/").slice(2).map(decodeURIComponent).join("/") || null,
     } satisfies Route;
+  if (head === "roles") {
+    const view = a === "new" || a === "review" || a === "history" ? a : "catalog";
+    const selected =
+      view === "new" ? null : view === "catalog" ? (a === "catalog" && b ? b : null) : b || null;
+    return {
+      page: "roles",
+      view,
+      selected,
+      edit: view === "catalog" && a === "catalog" && Boolean(b) && c === "edit",
+    } satisfies Route;
+  }
   if (head === "journal") return { page: "journal" } satisfies Route;
   if (head === "rhythms") return { page: "rhythms" } satisfies Route;
   if (head === "life")
@@ -166,6 +185,13 @@ export const I = {
     </svg>
   ),
   activity: svg(<path d="M1 7h3l2-5 2 10 2-5h3" />),
+  roles: svg(
+    <>
+      <rect x="1.8" y="2.6" width="10.4" height="8.8" rx="1.7" />
+      <circle cx="5.2" cy="6.1" r="1.25" />
+      <path d="M3.4 9.3c.3-.9 1-1.4 1.8-1.4s1.5.5 1.8 1.4M8.7 5.7h1.7M8.7 8h1.7" />
+    </>,
+  ),
   rhythm: svg(
     <>
       <path d="M2 9.5h10M3.5 9.5v2M7 9.5v2M10.5 9.5v2" />
@@ -378,6 +404,7 @@ export type SideProps = {
   setUi(next: Ui): void;
   subPath: string;
   actions: Actions;
+  roles?: { pending: number; appliedToday: number };
 };
 
 export const flip = (keys: ReadonlySet<string>, key: string) => {
@@ -417,7 +444,18 @@ export function Twist({
   );
 }
 
-export function Sidebar({ board, queue, threads, now, ui, setUi, subPath, actions }: SideProps) {
+export function Sidebar({
+  board,
+  queue,
+  threads,
+  now,
+  ui,
+  setUi,
+  subPath,
+  actions,
+  roles,
+}: SideProps) {
+  const rolesInfo = roles ?? { pending: 0, appliedToday: 0 };
   const ix = new Index(board, now);
   const at = route(subPath);
   const selected = routeKey(at);
@@ -606,6 +644,27 @@ export function Sidebar({ board, queue, threads, now, ui, setUi, subPath, action
         {I.activity}
         <span>Мониторинг</span>
       </button>
+      <button
+        type="button"
+        className={`pin${at.page === "roles" ? " sel" : ""}`}
+        onClick={() => actions.go(rolesInfo.pending > 0 ? "roles/review" : "roles")}
+      >
+        {I.roles}
+        <span>Роли</span>
+        {rolesInfo.appliedToday > 0 && (
+          <span className="rl-today" title="Применено пересмотром сегодня">
+            {rolesInfo.appliedToday} сегодня
+          </span>
+        )}
+        {rolesInfo.pending > 0 && (
+          <span
+            className="cnt"
+            aria-label={`${counted(rolesInfo.pending, "предложение", "предложения", "предложений")} пересмотра`}
+          >
+            {rolesInfo.pending}
+          </span>
+        )}
+      </button>
       <div className="seg" role="tablist">
         <button
           type="button"
@@ -652,6 +711,7 @@ export type PageProps = {
   chat: Chat;
   ui: Ui;
   setUi(next: Ui): void;
+  roles?: RolesQuery;
 };
 
 /** The head of the centre: where it is, what it is, and its buttons. */
@@ -688,8 +748,25 @@ export function Head({
   );
 }
 
+const emptyRolesQuery: RolesQuery = {
+  data: undefined,
+  error: null,
+  refetch() {},
+};
+
 /** The centre and, beside it, the card of what it shows; on a narrow page the card slides over by its button. */
-export function Page({ board, queue, threads, now, subPath, actions, chat, ui, setUi }: PageProps) {
+export function Page({
+  board,
+  queue,
+  threads,
+  now,
+  subPath,
+  actions,
+  chat,
+  ui,
+  setUi,
+  roles = emptyRolesQuery,
+}: PageProps) {
   const ix = new Index(board, now);
   const at = route(subPath);
   const [card, setCard] = useState(false);
@@ -707,6 +784,8 @@ export function Page({ board, queue, threads, now, subPath, actions, chat, ui, s
     centre = (
       <Monitoring board={board} now={now} view={at.view} selected={at.selected} actions={actions} />
     );
+  else if (at.page === "roles")
+    centre = <RolesPage roles={roles} at={at} threads={threads} now={now} actions={actions} />;
   else if (at.page === "journal") centre = <JournalPage ix={ix} actions={actions} />;
   else if (at.page === "rhythms")
     centre = <RhythmsPage ix={ix} ui={ui} setUi={setUi} actions={actions} />;

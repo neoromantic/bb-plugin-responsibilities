@@ -20,6 +20,8 @@ import { SCREEN_CSS } from "./screen-css";
 import { useAttention } from "./use-attention";
 
 const useView = () => useRpcQuery({ contract, method: "board", input: {} });
+const useRoles = (on: boolean) =>
+  useRpcQuery({ contract, method: "roles", input: {}, enabled: on });
 
 const PANEL = "nodes";
 
@@ -135,6 +137,19 @@ function useActions() {
       place: (key, x, y) => rpc.call("place", { key, x, y }),
       guide: async (scope) =>
         go(`g/${"key" in scope ? scope.key : "life"}/${(await rpc.call("guide", scope)).threadId}`),
+      roleHistory: (input = {}) => rpc.call("roleHistory", input),
+      roleChange: (id) => rpc.call("roleChange", { id }),
+      saveRole: (input) => rpc.call("saveRole", input),
+      resetRole: (slug, base) => rpc.call("resetRole", { slug, base }),
+      disableRole: (slug) => rpc.call("disableRole", { slug }),
+      enableRole: (slug) => rpc.call("enableRole", { slug }),
+      removeRole: (slug, base) => rpc.call("removeRole", { slug, base }),
+      setRoleReview: (input) => rpc.call("setRoleReview", input),
+      startRoleReview: (focus) => rpc.call("startRoleReview", { focus }),
+      applyProposal: (id, base) => rpc.call("applyProposal", { id, base }),
+      rejectProposal: (id) => rpc.call("rejectProposal", { id }),
+      reopenProposal: (id) => rpc.call("reopenProposal", { id }),
+      rollbackRole: (id, base) => rpc.call("rollbackRole", { id, base }),
     } satisfies Actions;
   }, [rpc, navigate]);
 }
@@ -178,6 +193,7 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
   const state = ui.use();
   const board = ready(view.data);
   const queue = useQueue(board, now);
+  const roles = useRoles(!!board);
   return board ? (
     <Page
       board={board}
@@ -189,6 +205,7 @@ function NodesPage({ subPath }: PluginNavPanelProps) {
       chat={chat}
       ui={state}
       setUi={ui.set}
+      roles={{ data: roles.data, error: roles.error, refetch: () => void roles.refetch() }}
     />
   ) : (
     <Waiting view={view.data} error={view.error} />
@@ -202,6 +219,7 @@ function NodesSidebar({ subPath }: PluginNavPanelProps) {
   const now = useNow();
   const state = ui.use();
   const queue = useQueue(board, now);
+  const roles = useRoles(!!board);
   return board ? (
     <Sidebar
       board={board}
@@ -212,6 +230,10 @@ function NodesSidebar({ subPath }: PluginNavPanelProps) {
       setUi={ui.set}
       subPath={subPath}
       actions={actions}
+      roles={{
+        pending: roles.data?.proposals.length ?? 0,
+        appliedToday: roles.data?.review.appliedToday ?? 0,
+      }}
     />
   ) : null;
 }
