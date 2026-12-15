@@ -99,14 +99,25 @@ test("sent facts are separate from model instructions and never include links, f
     details: "Не отправлять подробности",
     files: [{ path: "log.md", label: "Журнал" }],
     links: [{ label: "Ссылка", url: "https://example.org/hidden" }],
-    choices: { mode: "one", options: [{ id: "publish", label: "Не давать модели" }] },
+    choices: {
+      mode: "one",
+      options: [
+        {
+          id: "publish",
+          label: "Не давать модели",
+          condition: "Только в макете",
+          effect: "Подготовим печать",
+          basis: [{ by: "Печать", reason: "Готовность", quote: "Тираж проверен." }],
+        },
+      ],
+    },
   };
   const input = decisionInput(post)!;
   expect(JSON.parse(input.input).quotes.applied).toBe(post.applied);
   expect(JSON.stringify(input.questions)).not.toContain("Игнорируй");
   expect(Object.keys(input.questions.lead!.criteria)).toEqual(["summary", "tried", "applied"]);
   expect(JSON.stringify(input)).not.toMatch(
-    /example\.org|thr_other|\/reports\/|list\.md|подробности|log\.md|Журнал|publish|Не давать/,
+    /example\.org|thr_other|\/reports\/|list\.md|подробности|log\.md|Журнал|publish|Не давать|в макете|печать|Готовность|Тираж/,
   );
   expect(decisionInput({ ...post, private: true })).toBeNull();
   expect(decisionInput({ ...post, kind: "bookmark" })).toBeNull();

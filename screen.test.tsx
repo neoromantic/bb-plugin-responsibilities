@@ -5,7 +5,7 @@ import { DAY, exportSchema, type Board, type Look } from "./board";
 import type { Threads } from "./duties";
 import { Index, UI, unfolded, type Ui } from "./nodes";
 import { needQueue, type Queue } from "./need-queue";
-import type { Prompt } from "./needs";
+import type { Card, Prompt } from "./needs";
 import { ThreadSubscriptions } from "./monitoring";
 import { SCREEN_CSS } from "./screen-css";
 import { NeedGlyph, NeedTab, Page, route, Sidebar, type Actions, type Chat } from "./screen";
@@ -189,22 +189,22 @@ const prompt: Prompt = {
     },
   ],
 };
-const queueFor = (data: Board, forms: Prompt[] = []) =>
+const queueFor = (data: Board, forms: Prompt[] = [], cards: Card[] = []) =>
   needQueue(
     data.reviews,
-    forms.map((p) => ({
+    [...forms, ...cards].map((p) => ({
       id: p.threadId,
       displayTitle: "Проверка сайта",
-      status: "active",
-      runtimeStatus: "active",
+      status: "kind" in p ? "idle" : "active",
+      runtimeStatus: "kind" in p ? "idle" : "active",
       isHidden: false,
       isArchived: false,
       queuedWork: "none",
-      hasPendingInteraction: true,
+      hasPendingInteraction: !("kind" in p),
       latestAttentionAt: p.at,
     })),
     forms,
-    { cards: [], marks: [], receipts: [], issue: null },
+    { cards, marks: [], receipts: [], issue: null },
     NOW,
   );
 function render(
@@ -427,6 +427,75 @@ test("«Нужен ты» starts with one live question above both reviews and n
   const first = render("need-first", "", { data: { ...board, nodes: [], reviews: null } }).page;
   expect(first).toContain("Узлов пока нет.");
   expect(first).toContain('aria-label="Название первой ответственности"');
+});
+
+test("an inferred question shows the default and condition once above a separate expandable reason", () => {
+  const question: Card = {
+    kind: "question",
+    title: "Проверка сайта",
+    summary: "2. Открыть запись?",
+    id: "auto:thr_site",
+    threadId: "thr_site",
+    at: NOW,
+    version: NOW,
+    source: "Проверка сайта",
+    automatic: true,
+    assessed: true,
+    lead: "summary",
+    priority: 2,
+    details: false,
+    files: [],
+    answer: null,
+    previous: null,
+  };
+  const view = (change: Partial<Card>) =>
+    render("need-excerpt", "", {
+      queue: queueFor(board, [], [{ ...question, ...change }]),
+    }).page;
+  const excerpt = view({ context: "Предлагаю нет. Зал занят. Только если перенесут встречу." });
+  expect(excerpt.split(question.summary)).toHaveLength(2);
+  expect(excerpt).toContain("<b>Предлагаю нет.</b>");
+  expect(excerpt).toContain('class="nd-condition">Только если перенесут встречу.');
+  expect(excerpt).toContain('class="nd-basis" aria-expanded="false"');
+  expect(excerpt).not.toMatch(/Осталось|Контекст|Подробности|role="radio"/);
+  expect(view({})).not.toContain('class="nd-pos');
+  expect(view({ context: "Предлагаю нет." })).toContain("Во фрагменте нет отдельного основания");
+  expect(view({ context: "Предлагаю нет.", wholeReply: true })).toContain("Основания в ответе нет");
+  const plain = {
+    automatic: false,
+    assessed: false,
+    title: question.summary,
+    summary: "Есть свободные места.",
+    choices: {
+      mode: "one" as const,
+      options: [
+        { id: "now", label: "Сейчас" },
+        { id: "later", label: "Позже" },
+      ],
+    },
+  };
+  expect(view(plain)).not.toContain('class="nd-pos');
+  const [first, second] = plain.choices.options;
+  const agreement = view({
+    ...plain,
+    details: true,
+    choices: {
+      mode: "one",
+      options: [
+        {
+          ...first!,
+          condition: "Только при дежурном",
+          effect: "Откроем сегодня",
+          basis: [{ by: "Зал", reason: "Есть места", quote: "Осталось два места." }],
+        },
+        { ...second!, effect: "День ожидания" },
+      ],
+    },
+  });
+  expect(agreement).toContain("Только при дежурном");
+  expect(agreement).not.toMatch(/расходятся|Ещё не отправлено|Выполнение/);
+  expect(agreement.match(/aria-checked="false"/g)).toHaveLength(2);
+  expect(agreement.match(/class="nd-basis"/g)).toHaveLength(1);
 });
 
 function renderTab(

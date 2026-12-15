@@ -12,7 +12,20 @@ export const secretInput =
 const line = (max: number) => z.string().trim().min(1).max(max);
 const code = (max: number) => line(max).regex(/^[a-z0-9][a-z0-9._-]*$/);
 export const cardKey = code(96);
-const option = z.strictObject({ id: code(48), label: line(100), detail: line(240).optional() });
+const basis = z.strictObject({
+  by: line(60).regex(/^[^\r\n:]+$/),
+  reason: line(140),
+  quote: line(480).regex(/^[^\r\n]+$/),
+});
+const option = z.strictObject({
+  id: code(48),
+  label: line(100),
+  detail: line(240).optional(),
+  condition: line(240).optional(),
+  effect: line(240).optional(),
+  basis: z.array(basis).min(1).max(6).optional(),
+});
+export type Option = z.infer<typeof option>;
 const link = z.strictObject({
   label: line(80),
   url: line(2048).refine((url) => {
@@ -50,7 +63,12 @@ const body = z.strictObject({
     .strictObject({
       mode: z.enum(["one", "many"]),
       options: z.array(option).min(1).max(6),
+      split: line(200).optional(),
+      condition: line(240).optional(),
     })
+    .optional(),
+  outcome: z
+    .strictObject({ version: z.number().int().positive(), option: code(48), proof: line(80) })
     .optional(),
   undo: z.strictObject({ action: line(160), condition: line(240), proof: line(240) }).optional(),
   expiresAt: z.number().int().positive().optional(),
@@ -74,12 +92,69 @@ export const submission = body.superRefine((post, ctx) => {
     ctx.addIssue({ code: "custom", message: "A bookmark is a title, summary and links only" });
   if (post.undo && (!post.applied || post.kind !== "result"))
     ctx.addIssue({ code: "custom", message: "An undo needs a result with its applied change" });
+  if (post.outcome) {
+    const proofs = [...(post.files ?? []), ...(post.links ?? [])].filter(
+      (p) => p.label === post.outcome!.proof,
+    );
+    if (post.kind !== "result" || !post.applied || proofs.length !== 1)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "An outcome needs a result with applied and one matching file or link label as proof",
+      });
+  }
   const options = post.choices?.options ?? [];
   if (
     new Set(options.map((item) => item.id)).size !== options.length ||
     new Set(options.map((item) => item.label)).size !== options.length
   )
     ctx.addIssue({ code: "custom", message: "Use distinct option IDs and labels" });
+  const choices = post.choices;
+  if (
+    !choices ||
+    !(choices.split || choices.condition || options.some((o) => o.basis || o.effect || o.condition))
+  )
+    return;
+  if (
+    post.kind !== "question" ||
+    choices.mode !== "one" ||
+    options.length < 2 ||
+    !options.some((o) => o.basis) ||
+    options.some((o) => !o.effect)
+  )
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "Compare real positions on a single-choice question with alternatives and an effect for each",
+    });
+  if (
+    (choices.condition && options.some((o) => o.condition === choices.condition)) ||
+    (options[0]?.condition && options.every((o) => o.condition === options[0]!.condition))
+  )
+    ctx.addIssue({ code: "custom", message: "Put a shared condition once on choices" });
+  const lines = new Set(post.details?.split(/\r?\n/));
+  const authors = new Map<string, string>();
+  for (const option of options) {
+    for (const { by, quote } of option.basis ?? []) {
+      if (!lines.delete(`${by}: ${quote}`))
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Use each source once, verbatim on its own line in this version’s details as by: quote",
+        });
+      if (authors.has(by) && authors.get(by) !== option.id)
+        ctx.addIssue({
+          code: "custom",
+          message: "Put common facts in the question, not on competing options",
+        });
+      authors.set(by, option.id);
+    }
+  }
+  if (choices.split && new Set(authors.values()).size < 2)
+    ctx.addIssue({
+      code: "custom",
+      message: "A disagreement needs positions on different options",
+    });
 });
 export type Submission = z.infer<typeof submission>;
 
@@ -107,6 +182,7 @@ const choice = z.discriminatedUnion("action", [
 export type Choice = z.infer<typeof choice>;
 const attempt = z.object({
   text: z.string(),
+  selected: code(48).nullish(),
   revision: z.number().int().nonnegative(),
   status: z.enum(["sending", "sent", "queued", "uncertain", "cancelled"]),
   at: z.number(),
@@ -222,6 +298,10 @@ export const needContract = {
   },
 };
 
+export function hasPositions(post: Pick<Submission, "choices">) {
+  return !!post.choices?.options.some((o) => o.basis);
+}
+
 export function replyText(post: Submission, response: Choice) {
   if (post.kind === "bookmark") throw new Error("У закладки нет действий");
   switch (response.action) {
@@ -245,7 +325,11 @@ export function replyText(post: Submission, response: Choice) {
         throw new Error("Проверь выбранные варианты");
       return (
         "Выбираю только следующие действия:\n" +
-        options.map((o) => `• [${o.id}] ${o.label}${o.detail ? " — " + o.detail : ""}`).join("\n")
+        options.map((o) => `• [${o.id}] ${o.label}${o.detail ? " — " + o.detail : ""}`).join("\n") +
+        [post.choices?.condition, ...options.map((o) => o.condition)]
+          .filter(Boolean)
+          .map((condition) => "\nУсловие: " + condition)
+          .join("")
       );
     }
   }

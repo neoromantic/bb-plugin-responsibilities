@@ -6,6 +6,7 @@ import { NEED_CSS } from "./need-css";
 import { InstructionBox, VoiceIntro } from "./need-instruction";
 import { readNotice, type NeedItem, type Queue } from "./need-queue";
 import { NeedSearch } from "./need-search";
+import { hasPositions } from "./needs";
 import { Voice, type VoiceState } from "./need-voice";
 import type { Index } from "./nodes";
 import { FirstRoot, I, message, type Actions } from "./screen";
@@ -292,7 +293,11 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
               stop={() => stop()}
               text={draft?.text ?? ""}
               edit={(text) => edit(current, text)}
-              sent={next}
+              sent={
+                current.kind === "post" && hasPositions(current.card)
+                  ? (text) => setNotice({ text })
+                  : next
+              }
               disabled={busy}
               obsolete={obsolete}
               setBusy={setBusy}

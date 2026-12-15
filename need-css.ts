@@ -57,6 +57,21 @@ export const NEED_CSS = String.raw`
 .nx .nd-said b { color: var(--fg); font-weight: 600; }
 
 .nx .nd-pos { border: 1px solid var(--line); border-radius: 13px; min-width: 0; overflow-wrap: anywhere; }
+.nx .nd-split { margin-top: 16px; }
+.nx .nd-split .nd-h { margin: 0 0 4px; }
+.nx .nd-split p { margin: 3px 0 0; }
+.nx .nd-split + .nd-opts { margin-top: 10px; }
+.nx .nd-pos > .nd-opt { border: none; box-shadow: none; background: none; min-height: 0; opacity: 1; }
+.nx .nd-pos > .nd-opt small { color: var(--fg); }
+.nx .nd-pos .nd-opt .nd-condition { margin-top: 3px; }
+.nx .nd-pos.on { border-color: var(--pri); box-shadow: inset 0 0 0 1px var(--pri); background: var(--tint); }
+.nx .nd-pos.off > .nd-opt { opacity: .55; }
+.nx .nd-pos:has(.nd-opt:enabled:hover) { border-color: var(--pri); }
+.nx .nd-effect:not(:empty) { margin: 0 14px 12px 56px; border-top: 1px dashed var(--line); padding-top: 9px; color: var(--mut); font-size: 13px; line-height: 1.4; }
+.nx .nd-effect b, .nx .nd-outcome b { display: block; color: var(--fg); font-size: 14px; font-weight: 600; }
+.nx .nd-effect.bad b { color: var(--bad); }
+.nx .nd-effect span, .nx .nd-outcome span { display: block; margin-top: 3px; }
+.nx .nd-outcome { margin-top: 16px; border-left: 2px solid var(--sprout); padding-left: 10px; font-size: 13px; line-height: 1.4; }
 .nx .nd-excerpt { margin-top: 16px; }
 .nx .nd-excerpt p { margin: 12px 14px; font-size: 15px; line-height: 1.4; }
 .nx .nd-excerpt p + p { margin-top: -6px; }
@@ -284,7 +299,6 @@ export const NEED_CSS = String.raw`
 .nx .nd-sheet { overflow-wrap: anywhere; --sab: env(safe-area-inset-bottom, 0px); }
 .nx .nd-ta { color: var(--fg); font-family: inherit; }
 .nx .nd-pane { display: flex; flex: 1; flex-direction: column; position: relative; min-height: 0; min-width: 0; }
-.nx .nd-scroll { scroll-padding-bottom: 125px; }
 .nx .nd-card > [role=alert] { margin: 10px 18px; overflow-wrap: anywhere; }
 .nx .nd-dock { --sab: env(safe-area-inset-bottom, 0px); }
 .nx .nd-toast { overflow-wrap: anywhere; pointer-events: none; }

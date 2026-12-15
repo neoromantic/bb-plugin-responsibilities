@@ -668,3 +668,119 @@ test("retaining a number does not duplicate the author's unnumbered question", a
   store.consider({ ...actor, status: "idle" }, Date.now(), "1. Добавить смену? Предлагаю да.");
   expect(db.query("SELECT automatic FROM need_cards").all()).toEqual([{ automatic: 0 }]);
 });
+
+test("the card help examples bind quoted roles to this version and report execution only against a delivered choice", async () => {
+  const { store, put, needs, needFile, answerNeed, delivered, load } = example();
+  const { decision: question, followUp } = (await store.cli(["help"], {})) as {
+    decision: Submission;
+    followUp: Submission;
+  };
+  const choices = question.choices!;
+  const [today, monday] = choices.options;
+  await expect(put(1, { ...question, details: "Release: Replaced the report." })).rejects.toThrow(
+    "verbatim",
+  );
+  await expect(put(1, { ...question, choices: { ...choices, mode: "many" } })).rejects.toThrow(
+    "single-choice",
+  );
+  await expect(
+    put(1, {
+      ...question,
+      choices: { ...choices, options: [{ ...today!, basis: undefined }, monday!] },
+    }),
+  ).rejects.toThrow("disagreement");
+  await put(1, question);
+  const shown = needContract.needs.output.parse(await needs()).cards[0]!;
+  expect(shown.choices).toEqual(choices);
+  expect(shown.answer).toBeNull();
+  expect(needFile({ ...target, index: -1 }).content).toContain(monday!.basis![0]!.quote);
+  const select = { ...target, choice: { action: "select" as const, ids: ["monday"] } };
+  const attempt = await answerNeed(select, client);
+  expect(attempt).toMatchObject({ status: "queued", selected: "monday" });
+  expect(delivered).toHaveLength(1);
+  const message = delivered[0]!.input[0]!.text;
+  expect(message).toContain(monday!.effect!);
+  expect(message).not.toContain(today!.condition!);
+  expect(message).not.toContain(monday!.basis![0]!.quote);
+  await expect(put(2, followUp)).rejects.toThrow("delivered");
+  store.settled("msg_1", "sent");
+  const sent = (await load().handlers.needs()).cards[0]!;
+  expect(sent.answer).toMatchObject({ status: "sent", selected: "monday" });
+  expect(sent.outcome).toBeUndefined();
+  for (const change of [{ proof: "Unknown" }, { version: 2 }, { option: "today" }]) {
+    await expect(
+      put(2, { ...followUp, outcome: { ...followUp.outcome!, ...change } }),
+    ).rejects.toThrow();
+  }
+  await put(2, followUp);
+  const result = (await needs()).cards[0]!;
+  expect(result.outcome).toEqual(followUp.outcome);
+  expect(result.previous?.selected).toBe("monday");
+  expect(() => needFile({ ...target, index: -1 })).toThrow("изменилась");
+  await expect(answerNeed(select, client)).rejects.toThrow("изменилась");
+});
+
+test("conditional agreement needs no opponent and sends every binding condition only with the confirmed option", async () => {
+  const { store, put, needs, delivered, answerNeed, remote } = example();
+  const { decision: post } = (await store.cli(["help"], {})) as { decision: Submission };
+  const choices = post.choices!;
+  const [today, monday] = choices.options;
+  const first = {
+    ...today!,
+    basis: [
+      ...today!.basis!,
+      {
+        by: "Release",
+        reason: "Standby support is required",
+        quote: "Only with support on standby.",
+      },
+    ],
+  };
+  const common = "Only in the test workspace.";
+  const question = {
+    ...post,
+    details: post.details + "\nRelease: Only with support on standby.",
+    choices: {
+      ...choices,
+      split: undefined,
+      condition: common,
+      options: [first, { ...monday!, basis: undefined }],
+    },
+  };
+  await expect(
+    put(1, { ...question, choices: { ...question.choices, condition: first.condition } }),
+  ).rejects.toThrow("shared condition");
+  await put(1, question);
+  expect((await needs()).cards[0]?.choices?.split).toBeUndefined();
+  remote.delivery = "sent";
+  await answerNeed({ ...target, choice: note }, client);
+  expect(delivered[0]!.input[0]!.text).not.toContain(common);
+  expect((await needs()).cards[0]?.answer).toBeNull();
+  const select = { ...target, choice: { action: "select" as const, ids: ["today"] } };
+  const reply = await answerNeed(select, client);
+  const sent = delivered[1]!.input[0]!.text;
+  for (const condition of [common, first.condition!]) {
+    expect(reply.text).toContain(condition);
+    expect(sent).toContain(condition);
+  }
+  expect(sent).not.toContain(monday!.effect!);
+  expect(sent).toContain("Условия выбора обязательны");
+  expect((await answerNeed(select, client)).selected).toBe("today");
+  expect(delivered).toHaveLength(2);
+  await answerNeed(
+    { ...target, choice: { action: "correct", revision: 1, text: "Please wait." } },
+    client,
+  );
+  expect((await needs()).cards[0]?.answer?.selected).toBeUndefined();
+  await expect(
+    put(2, {
+      kind: "result",
+      title: "Complete",
+      changed: "Sent",
+      applied: "Sent",
+      summary: "Sent",
+      outcome: { version: 1, option: "today", proof: "Proof" },
+      links: [{ label: "Proof", url: "https://example.org/proof" }],
+    }),
+  ).rejects.toThrow("delivered");
+});

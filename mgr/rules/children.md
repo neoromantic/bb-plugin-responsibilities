@@ -8,4 +8,4 @@ Send unfinished work back. Once you accept the whole result, run `{{mgr}} close 
 
 Only for unsupported starts like delays, use `bb thread spawn --project "$BB_PROJECT_ID" --parent-self --environment "$BB_ENVIRONMENT_ID" --provider PROVIDER --model MODEL --reasoning-level LEVEL --permission-mode full --title "…" --prompt-file -`. Same wake, no owner record. After acceptance use `bb thread archive THREAD`.
 
-For a result or decision the user should review in «Нужен ты», see `bb signals card help`. Post in the responsible thread, update the same key and withdraw obsolete proposals. Keep credentials and approvals in BB’s own forms.
+For «Нужен ты», use `bb signals card help` in the owning thread. Label source links with known authors and handles. For existing agent positions, use the decision example. Cite exact grounds, state binding conditions and effects, and mark only real disagreement. Verify execution before posting an outcome with proof. Update the same key or withdraw it. Keep secrets and approvals in BB forms.
