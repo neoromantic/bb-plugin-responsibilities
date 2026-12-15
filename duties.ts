@@ -30,15 +30,17 @@ export type Threads =
 /**
  * What a node's thread last did. `at` is the newest of BB's `latestAttentionAt` (a root's finished turn, any
  * thread's failure, the creation) and the plugin's `resultAt` (the last answer of a finished turn). Reading a
- * thread, the collector's ticks and the export change neither.
+ * thread, the collector's ticks and the export change neither. A working thread is `failed` when its last turn
+ * failed and only work that turn started is still alive. `last` is a subthread's mark newer than its answer or
+ * creation: an earlier failure, with nothing known about the turns after it.
  */
 export type Activity =
   | { state: "none" }
   | { state: "unknown" }
   | { state: "waiting" }
-  | { state: "working" }
+  | { state: "working"; failed: boolean }
   | {
-      state: "failed" | "answered" | "silent" | "created";
+      state: "failed" | "answered" | "silent" | "last" | "created";
       at: number;
       unread: boolean;
     };
@@ -46,7 +48,8 @@ export type Activity =
 const NONE: Activity = { state: "none" };
 const UNKNOWN: Activity = { state: "unknown" };
 const WAITING: Activity = { state: "waiting" };
-const WORKING: Activity = { state: "working" };
+const WORKING: Activity = { state: "working", failed: false };
+const BROKEN: Activity = { state: "working", failed: true };
 
 export function activity(node: Node, threads: Threads) {
   if (!node.threadId) return NONE;
@@ -54,7 +57,7 @@ export function activity(node: Node, threads: Threads) {
   const thread = threads.byId.get(node.threadId);
   if (!thread) return UNKNOWN;
   if (thread.hasPendingInteraction) return WAITING;
-  if (isWorking(thread)) return WORKING;
+  if (isWorking(thread)) return thread.status === "error" ? BROKEN : WORKING;
   const record = threads.attention.get(thread.id);
   const result = record?.resultAt ?? null;
   const at = Math.max(thread.latestAttentionAt, result ?? 0);
@@ -62,13 +65,15 @@ export function activity(node: Node, threads: Threads) {
     state:
       thread.status === "error"
         ? "failed"
-        : result === null
-          ? thread.latestAttentionAt > thread.createdAt
-            ? "silent"
-            : "created"
-          : record?.quietAttentionAt === thread.latestAttentionAt && result < at
-            ? "silent"
-            : "answered",
+        : thread.latestAttentionAt <= (result ?? thread.createdAt)
+          ? result === null
+            ? "created"
+            : "answered"
+          : thread.parentThreadId !== null
+            ? "last"
+            : result === null || record?.quietAttentionAt === thread.latestAttentionAt
+              ? "silent"
+              : "answered",
     at,
     unread: isUnread(thread, record),
   };
@@ -151,11 +156,15 @@ export function activityWords(act: Activity | null, now: number) {
   if (act.state === "none") return "Треда нет";
   if (act.state === "unknown") return "Тред не найден в списке BB: скрыт, в архиве или удалён";
   if (act.state === "waiting") return "Тред ждёт твоего ответа";
-  if (act.state === "working") return "Тред работает сейчас";
+  if (act.state === "working")
+    return act.failed
+      ? "Тред: последний ход завершился сбоем, фоновая работа ещё идёт"
+      : "Тред работает сейчас";
   const word = {
     failed: "сбой",
     answered: "последний ответ",
     silent: "ход без ответа",
+    last: "последняя активность",
     created: "создан, ответов ещё не было,",
   }[act.state];
   return `Тред: ${word} ${exact(act.at, now)}${act.unread ? ", не прочитано" : ""}`;

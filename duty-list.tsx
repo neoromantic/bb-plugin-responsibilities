@@ -69,6 +69,7 @@ const THREAD: Partial<Record<Activity["state"], [string, string]>> = {
   working: ["↻", "работает"],
   failed: ["✕", "сбой"],
 };
+const BROKEN: [string, string] = ["✕", "сбой, фоновая работа ещё идёт"];
 
 const scrolls: Record<Ui["order"], number> = { tree: 0, activity: 0, changed: 0 };
 
@@ -125,8 +126,12 @@ export function DutyList({
   };
 
   const marks = (node: Node, act: Activity | null, focus: boolean, sproutInside = false) => {
+    const broken = act?.state === "working" && act.failed;
     const mark =
-      act && (THREAD[act.state] ?? ("unread" in act && act.unread ? ["•", "не прочитано"] : null));
+      act &&
+      (broken
+        ? BROKEN
+        : (THREAD[act.state] ?? ("unread" in act && act.unread ? ["•", "не прочитано"] : null)));
     return (
       <span className="dl-mk">
         {focus && (
@@ -146,7 +151,7 @@ export function DutyList({
         )}
         {mark && (
           <span
-            className={`dl-th ${act.state === "waiting" || act.state === "failed" ? act.state : mark[0] === "•" ? "unread" : ""}`}
+            className={`dl-th ${broken ? "failed" : act.state === "waiting" || act.state === "failed" ? act.state : mark[0] === "•" ? "unread" : ""}`}
             title={mark[1]}
           >
             {mark[0]}

@@ -132,8 +132,35 @@ test("a thread's activity is its last answer, finished turn or failure; reading 
     state: "silent",
     at: at(7, 2),
   });
-  expect(of({ status: "active" }, { resultAt: at(6, 22) })).toEqual({ state: "working" });
+  expect(of({ status: "active" }, { resultAt: at(6, 22) })).toEqual({
+    state: "working",
+    failed: false,
+  });
   expect(of({ status: "active", hasPendingInteraction: true })).toEqual({ state: "waiting" });
+  const agent = { workflows: 0, backgroundAgents: 1, backgroundCommands: 0, planMode: 0 };
+  const broken = of({ status: "error", latestAttentionAt: at(7, 3), activity: agent });
+  expect(broken).toEqual({ state: "working", failed: true });
+  expect(activityWords(broken, MONDAY)).toBe(
+    "Тред: последний ход завершился сбоем, фоновая работа ещё идёт",
+  );
+  expect(of({ activity: agent })).toEqual({ state: "working", failed: false });
+  expect(of({ status: "error", activity: agent, hasPendingInteraction: true })).toEqual({
+    state: "waiting",
+  });
+  for (const queuedWork of ["failed", "none"] as const) {
+    const later = of({ latestAttentionAt: at(7, 2), queuedWork });
+    expect(later).toEqual({ state: "last", at: at(7, 2), unread: false });
+    expect(activityWords(later, MONDAY)).toBe("Тред: последняя активность сегодня в 02:00");
+  }
+  expect(of({ latestAttentionAt: at(7, 2) }, { resultAt: at(6, 22), seenAt: at(6, 22) })).toEqual({
+    state: "last",
+    at: at(7, 2),
+    unread: false,
+  });
+  expect(of({ latestAttentionAt: at(6, 20) }, { resultAt: at(6, 22) })).toMatchObject({
+    state: "answered",
+    at: at(6, 22),
+  });
   expect(activityWords(of({}, { resultAt: at(6, 22) }), MONDAY)).toBe(
     "Тред: последний ответ вчера в 22:00, не прочитано",
   );
