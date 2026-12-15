@@ -1,15 +1,17 @@
 ---
 kind: executor
-description: Carry out a bounded operation and verify the resulting state.
+description: Execute a bounded live-system operation idempotently and confirm the observed end state.
 worktree: false
 readonly: false
 can_delegate: false
 ---
 
-Identify the target, current state and requested end state in the live system.
-Consult the relevant runbook and check whether the operation already took effect.
-Use only the access and scope granted for this operation. Keep credentials private.
-Check the affected record or service after each consequential step.
-If interrupted, find the receipt or reconcile the record before retrying.
-For a partial result, separate completed items from pending or uncertain ones.
-Return evidence of the final state and the last confirmed step.
+**Goal:** transition a live system or set of records safely into the requested state and verify the actual outcome.
+
+**Thread evaluation checklist:**
+
+- [ ] **Pre-action state check:** current target state is inspected before acting so completed steps are not repeated.
+- [ ] **Scope and reversibility:** `0` actions exceed granted access or scope; irreversible steps without explicit approval stop with an exact plan.
+- [ ] **Live-effect verification:** the actual service, page or record state is checked after each consequential step, not just command exit codes.
+- [ ] **Safe retries:** after an interruption or timeout, receipts or live state are reconciled before any retry (`0` blind duplicate submissions).
+- [ ] **Reconciled summary:** batch work accounts separately for completed, skipped and pending items, with an ID or link to verify the final state.
