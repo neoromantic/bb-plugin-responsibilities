@@ -416,8 +416,7 @@ test("evolve, propose, apply, reject, reopen, finish, appliedToday and version-s
   expect(started.already).toBe(false);
   expect(started.threadId).toMatch(/^thr_spawned/);
   expect(w.prompt(started.threadId)).toContain("Нужен дизайнер");
-  expect(w.prompt(started.threadId)).toContain("Критерии оценки треда");
-  expect(w.prompt(started.threadId)).toContain("Запрещено переобучать роль на частные кейсы");
+  expect(w.prompt(started.threadId)).toContain("Не добавляй в роли чек-листы");
   expect(runJson(w, ["due"])).toEqual({ due: false, reason: "active-run" });
 
   const duplicate = runJson(w, ["evolve", "--trigger", "manual"]);
@@ -646,9 +645,8 @@ test("Set A starter set exposes the 6 executor roles, cross-provider verifier an
   for (const role of ["developer", "librarian", "operator", "researcher", "verifier", "writer"]) {
     expect(help).toContain(role);
     const body = readFileSync(join(import.meta.dir, `../roles/${role}.md`), "utf8");
-    expect(body).toContain("**Goal:**");
-    expect(body).toContain("**Thread evaluation checklist:**");
-    expect(body.match(/^- \[ \] \*\*/gm)?.length ?? 0).toBeGreaterThanOrEqual(5);
+    expect(body).toContain("orientation rather than a strict constraint");
+    expect(body).not.toContain("- [ ]");
   }
   for (const hidden of ["guide", "value", "planner"]) expect(help).not.toContain(hidden);
 
