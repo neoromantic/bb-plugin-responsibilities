@@ -118,9 +118,13 @@ To start:
 
 **«Узлы» → Нужен ты** shows one card. The **Needs you** sidebar filter still filters the thread list independently. Open the counter to jump to another item, return to a snoozed one or check **Разобрано**. The badge counts items waiting on you and the open daily review. Other cards have a separate muted count.
 
-Use **Поиск** in the header, even when the queue is empty. Type the start of a name, handle or title, or paste a source link. Search uses the visible card text, thread titles, link captions and URLs already on your device across **Очередь**, **Отложено** and **Разобрано**. Links to an X post match by post ID, including Twitter links. Other URLs keep their query and fragment. One match opens directly. For several, choose a source. Expanding **Подробности** can load the current report from BB. Search does not send the query anywhere, open the source, mark a card read or change an unsent choice or instruction.
+Use **Поиск** in the header, even when the queue is empty. Type the start of a name, handle or title, or paste a source link. Search uses card titles and facts, thread titles, link captions and URLs already on your device across **Очередь**, **Отложено** and **Разобрано**. Links to an X post match by post ID, including Twitter links. Other URLs keep their query and fragment. One match opens directly. For several, choose a source. Open **Подробности** for the current report, files and other links. Search does not send the query anywhere, open the source, mark a card read or change an unsent choice or instruction.
 
-![An instruction to the editor below two unanswered BB questions](assets/needs-you.png)
+![An inferred question with a condition, two reasons opened without choosing, and a read result found by author](assets/needs-you-choices.png)
+
+On a question with supporting reports, tap a source below an option to read its exact words without selecting the option. Conditions stay visible when you collapse the quotes. Select an option to see its effect before sending. For example, a release today may require someone on call. Selecting today does not assign that person. **Отправить ответ** sends the choice and its conditions. Stay on the card to see whether the answer is queued or delivered. Choose **Дальше** to continue. A separate result from the author can confirm execution and show its evidence.
+
+![The release team received an instruction. The conditional choice is still unsent and the other option’s sources are open.](assets/needs-you.png)
 
 Use **Напиши поручение…** to send your own message without making a choice. For example, ask the editor to check a time zone while the date and delivery channel stay undecided. Check **Кому** and press **Отправить** or ⌘/Ctrl+Enter. The receipt shows whether BB delivered the message or queued it. The card keeps its read state, any snooze and any open form. A receipt says nothing about whether the work is complete.
 
@@ -166,6 +170,14 @@ Keep the same lowercase key within a thread. Repeating a version with the same f
 A card requires `kind` (question, initiative, result, notice or bookmark), `title` and `summary`. Add concise facts in `context`, `tried`, `applied` and `remaining`. Use `details` for a longer account. Include up to five `links` with a label and HTTP(S) or Telegram message URL, and up to three `files` with a label and relative path in the owner's BB thread storage. Text, PNG, JPEG or WebP files up to 1 MiB each are copied into the card. A personal bookmark has a title, summary and links, with no suggested actions.
 
 Use `choices.mode` of `one` for alternatives or `many` for compatible steps only, with up to six options. Offer `undo` only for a verified reversible result with `applied`. Include its `action`, `condition` and `proof`. Keep credentials, system confirmations and raw logs out of cards. The [submission schema](needs.ts) lists field limits.
+
+Include the source author's known name and handle in the link label. A search can find them even when the card title omits the author. Missing names are never inferred.
+
+For a single-choice question with existing reports, start with the `decision` example in `bb signals card help`.
+
+- Give each option an `effect`. Put shared facts in the summary, a common requirement in `choices.condition` and an option-specific requirement in that option's `condition`. Give a reason for a split in `choices.split` only when sources actually disagree.
+- Attach a `basis` entry to the supported option. Supply the role in `by`, a brief `reason` and the exact `quote`. Include the line `by: quote` in this version’s `details`. The plugin checks the attribution against that report. The author is responsible for the accuracy of the report. Omit unsupported positions. Simple questions need none of these fields.
+- Check `bb signals card show KEY` for `lastAnswer`. Verify the conditions before acting. After checking execution, use the `followUp` example to post a result on the same key. Its `outcome` must name the previous version, the delivered option ID and a unique file or link label in `proof`. A queued answer or correction cannot serve as a delivered selection.
 
 #### Optional model processing
 

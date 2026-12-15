@@ -105,12 +105,13 @@ Behind the **Nodes** setting it also ships a node runtime (`mgr/`, Bun), a signa
   collector, delivery and Files in `signals/README.md` and `signals/files/README.md`.
 - The default Nodes view is «Нужен ты». `needs.ts` defines the card and RPC schemas,
   `need-store.ts` handles submissions and receipts, `need-forms.ts` answers supported BB questions
-  and `need-model.ts` runs optional decision scoring. `need-queue.ts` orders the live view in
-  `need-page.tsx`, `need-card.tsx`, `need-controls.tsx` and `need-css.ts`.
+  and `need-model.ts` runs optional decision scoring. `need-queue.ts` orders the live view and
+  matches local queries from `need-search.tsx`. The card UI lives in `need-page.tsx`,
+  `need-card.tsx`, `need-controls.tsx` and `need-css.ts`.
 - The migration list in `server.ts` is append-only: v0.4.0's three statements, then `layout`,
-  `signal_sender`, Files folders, the four tables of looks, `looks.retry_at` and the four tables in
-  `NEED_TABLES`. Never change or reorder an applied
-  statement.
+  `signal_sender`, Files folders, the four tables of looks, `looks.retry_at` and `NEED_TABLES`
+  (four tables and the recipient and selected option on answers). Never change or reorder an
+  applied statement.
 - Tests sit beside the code as `*.test.ts`. React comes from BB at runtime, so only
   `@types/react` is listed; tests load the React that the SDK's dependencies install.
 - The plugin relies on experimental BB APIs and internal sidebar attributes; check them against

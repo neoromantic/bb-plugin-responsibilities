@@ -7,6 +7,9 @@ runs it with Python 3.9 or later; it needs no packages beyond the standard libra
 To put a question or result into **«Нужен ты»**, use [`bb signals card`](../README.md#post-from-a-thread)
 in the thread that owns it. The plugin handles cards directly when Nodes is on, even with the
 collector off. They do not create a subscription or acknowledge a signal.
+Use known author names and handles in source labels. For a decision backed by existing reports,
+`bb signals card help` includes a question with attributed quotes and conditions and a follow-up
+result linked to the delivered selection. Verify execution before posting that result.
 
 ## Processes and environment
 
