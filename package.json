@@ -30,6 +30,7 @@
     "need-forms.ts",
     "need-instruction.tsx",
     "need-model.ts",
+    "need-options.ts",
     "need-page.tsx",
     "need-css.ts",
     "need-queue.ts",

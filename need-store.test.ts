@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { candidate } from "./need-model";
 import { needContract, type Instruction, type Submission } from "./needs";
 import { startOfDay } from "./nodes";
 import { NEED_TABLES, needsStore } from "./need-store";
@@ -482,6 +483,7 @@ test("the originating BB form receives selected values once, including Codex and
     { ...common, id: "native", payload: { kind: "user_question", questions: [topic] } },
     plugin("async", "provider-codex", "async-question", [
       { title: topic.prompt, options: ["Книги", "Подкасты"] },
+      { title: "Что добавить?", options: null },
     ]),
     plugin("combined", "ask-user-question", "ask-user-question", [
       topic,
@@ -489,6 +491,14 @@ test("the originating BB form receives selected values once, including Codex and
     ]),
     plugin("protected", "provider-codex", "async-question", [
       { title: "Введи пароль для продолжения" },
+    ]),
+    {
+      ...common,
+      id: "sensitive-label",
+      payload: { kind: "user_question", questions: [{ ...topic, shortLabel: "Код доступа" }] },
+    },
+    plugin("grant", "ask-user-question", "ask-user-question", [
+      { ...topic, prompt: "Разрешить доступ к записям?" },
     ]),
     plugin("unknown", "other", "async-question", [{ title: topic.prompt }]),
     { ...common, id: "command", payload: { kind: "approval", kindOfApproval: "command" } },
@@ -513,7 +523,16 @@ test("the originating BB form receives selected values once, including Codex and
   ]);
   expect(JSON.stringify(prompts)).not.toContain("Введи пароль");
   const input = { id: "native", threadId: actor.id, version: 1, answers: [{ selected: [1] }] };
-  for (const id of ["command", "protected", "unknown", "expired", "closed", "combined"])
+  for (const id of [
+    "command",
+    "protected",
+    "grant",
+    "sensitive-label",
+    "unknown",
+    "expired",
+    "closed",
+    "combined",
+  ])
     await expect(answerPrompt({ ...input, id }, client)).rejects.toThrow();
   for (const invalid of [
     { selected: [1, 0] },
@@ -527,7 +546,10 @@ test("the originating BB form receives selected values once, including Codex and
   expect(answered).toHaveLength(0);
   const race = await Promise.allSettled([answerPrompt(input, client), answerPrompt(input, client)]);
   expect(race.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
-  await answerPrompt({ ...input, id: "async" }, client);
+  await answerPrompt(
+    { ...input, id: "async", answers: [{ selected: [1] }, { selected: [], freeText: "Рецензии" }] },
+    client,
+  );
   await answerPrompt(
     {
       ...input,
@@ -548,7 +570,12 @@ test("the originating BB form receives selected values once, including Codex and
     {
       threadId: actor.id,
       interactionId: "async",
-      value: { answers: { "question-1": { selected: ["option-2"] } } },
+      value: {
+        answers: {
+          "question-1": { selected: ["option-2"] },
+          "question-2": { selected: [], freeText: "Рецензии" },
+        },
+      },
     },
     {
       threadId: actor.id,
@@ -619,6 +646,7 @@ test("reading an assessed question restores just its original answer without wri
     context: "Предлагаю нет. Касса закрыта.",
   });
   expect(Object.keys(result.cards[0]!)).not.toContain("remaining");
+  expect(result.cards[0]!.choices?.options.map((o) => o.label)).toEqual(["Да", "Нет"]);
   expect(result.marks).toEqual([{ id, version: at, read: true, until: null }]);
   expect((await needs()).cards).toEqual(result.cards);
   expect(remote.requests).toBe(1);
@@ -651,9 +679,83 @@ test("an unavailable or changed source cannot replace an old question or turn ad
   expect(card.summary).toBe(old.summary);
   expect(card.context).toBe("Предлагаю нет.");
   expect(card.remaining).toBeUndefined();
-  expect(card.wholeReply).toBeUndefined();
+  expect(card.choices).toBeUndefined();
   store.configure("");
   expect((await needs()).cards).toEqual([]);
+});
+
+test("an inferred selection is bound to the original question, its terms, thread and version", async () => {
+  const { db, actor, store, remote, needs, answerNeed, delivered } = example();
+  const at = Date.now() - 3000;
+  const id = `auto:${actor.id}`;
+  const summary = "Открыть вечернюю смену?";
+  const condition = "Только если найдётся второй оператор.";
+  const body = {
+    kind: "question",
+    title: actor.title,
+    summary,
+    remaining: "Предлагаю да.",
+    expiresAt: at + 120000,
+  };
+  remote.output = `1. ${summary} Предлагаю **да**. Заказов стало больше. ${condition}\n2. Купить билеты? Предлагаю да. Только с возвратом.`;
+  db.run("INSERT INTO attention VALUES (?,?,?)", [actor.id, at, at]);
+  db.run(
+    "INSERT INTO need_cards (id,version,thread,source,at,body,automatic,assessed) VALUES (?,?,?,?,?,?,1,1)",
+    [id, at, actor.id, actor.title, at, JSON.stringify(body)],
+  );
+  store.configure("env");
+  const card = needContract.needs.output.parse(await needs()).cards[0]!;
+  expect(card.choices?.options.map((o) => o.label)).toEqual(["Да", "Нет"]);
+  const pick = (option: string) =>
+    needContract.answerNeed.input.parse({
+      id,
+      version: at,
+      choice: { action: "select", ids: [option] },
+    });
+  const yes = pick(card.choices!.options[0]!.id);
+  const other = (question: string, recipient = id, version = at) =>
+    pick(candidate(remote.output, question, { id: recipient, version })!.choices!.options[0]!.id);
+  for (const mismatch of [
+    other("2. Купить билеты?"),
+    other(summary, "auto:thr_other"),
+    other(summary, id, at - 1),
+  ])
+    await expect(answerNeed(mismatch, client)).rejects.toThrow();
+  await expect(answerNeed({ ...yes, version: at - 1 }, client)).rejects.toThrow();
+  await expect(answerNeed({ ...yes, id: "auto:thr_other" }, client)).rejects.toThrow();
+  actor.hasPendingInteraction = true;
+  await expect(answerNeed(yes, client)).rejects.toThrow();
+  actor.hasPendingInteraction = false;
+  db.run("UPDATE attention SET result_at=result_at+1");
+  await expect(answerNeed(yes, client)).rejects.toThrow();
+  db.run("UPDATE attention SET result_at=result_at-1");
+  expect(delivered).toHaveLength(0);
+  remote.delivery = "sent";
+  const answers = await Promise.all([answerNeed(yes, client), answerNeed(yes, client)]);
+  expect(answers[0].text).toBe("Да");
+  expect(delivered).toHaveLength(1);
+  expect(delivered[0]!.threadId).toBe(actor.id);
+  const text = delivered[0]!.input[0]!.text;
+  expect(text).toContain(`версия ${at}`);
+  expect(text).toContain(`1. ${summary}`);
+  expect(text).toContain(condition);
+  expect(text).toContain('"label":"Да"');
+  expect(text).not.toMatch(/билеты|возвратом|Отклоняю|Выбираю только следующие действия/);
+  expect((await needs()).cards[0]!.answer?.status).toBe("sent");
+  store.retire(actor.id);
+  remote.output = "Готово.";
+  const receipt = needContract.needs.output.parse(await needs()).cards[0]!;
+  expect(receipt).toMatchObject({
+    id,
+    version: at,
+    summary: `1. ${summary}`,
+    context: expect.stringContaining(condition),
+    retired: true,
+    answer: { status: "sent", text: "Да" },
+  });
+  expect(receipt.choices).toBeUndefined();
+  await expect(answerNeed(yes, client)).rejects.toThrow();
+  expect(delivered).toHaveLength(1);
 });
 
 test("retaining a number does not duplicate the author's unnumbered question", async () => {

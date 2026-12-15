@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 export const advice =
-  /(?:^|[.!?] )(?:предлагаю|рекомендую|по умолчанию|мой вариант|default|recommended)(?:\s*[:—–-]\s*|\s+)\S/i;
+  /(?:^|[.!?] )(?:предлагаю|рекомендую|по умолчанию|мой вариант|default|recommended)(?:\s*[:—–-]\s*|\s+)(?=\S)/i;
+
+export const privateRequest =
+  /one[- ]time|permission|grant access|разрешени[ея]|(?:дать|предоставить|открыть|разрешить) доступ/i;
 
 export const sensitive =
   /password|passcode|secret|credential|1password|api[ _-]?key|token|bearer |authorization|private key|verification code|access code|pin[ -]?code|(?:sms|смс|\botp\b|2fa|touch[ -]?id)|парол|секрет|одноразов|ключ (?:доступа|api)|токен|отправь код|код(?:а|ом)? (?:из|подтвержд|входа|доступа)|(?:gh[pousr]_|github_pat_|sk-|AIza|xox[bpa]-)[\w-]{8,}/i;
@@ -212,7 +215,8 @@ const front = body.omit({ details: true, files: true }).extend({
   priority: z.number(),
   lead: z.enum(["summary", "context", "tried", "applied", "remaining"]),
   automatic: z.boolean(),
-  wholeReply: z.literal(true).optional(),
+  listed: z.string().optional(),
+  retired: z.literal(true).optional(),
   assessed: z.boolean(),
   answer: attempt.nullable(),
   previous: attempt.nullable(),
@@ -302,14 +306,21 @@ export function hasPositions(post: Pick<Submission, "choices">) {
   return !!post.choices?.options.some((o) => o.basis);
 }
 
-export function replyText(post: Submission, response: Choice) {
+const selectionIntro = "Выбираю только следующие действия:\n";
+
+export function receiptText({ text, selected }: Attempt) {
+  const prefix = `${selectionIntro}• [${selected}] `;
+  return selected && text.startsWith(prefix) ? text.slice(prefix.length) : text;
+}
+
+export function replyText(post: Submission, response: Choice, automatic: boolean) {
   if (post.kind === "bookmark") throw new Error("У закладки нет действий");
   switch (response.action) {
     case "reply":
     case "correct":
       return response.text;
     case "decline":
-      if (!post.choices && post.kind !== "initiative" && post.kind !== "question")
+      if (automatic || (!post.choices && post.kind !== "initiative" && post.kind !== "question"))
         throw new Error("У карточки нет предложения");
       return "Отклоняю предложение. Не выполняй его.";
     case "undo":
@@ -323,8 +334,9 @@ export function replyText(post: Submission, response: Choice) {
         (post.choices?.mode === "one" && options.length !== 1)
       )
         throw new Error("Проверь выбранные варианты");
+      if (automatic) return options[0]!.label;
       return (
-        "Выбираю только следующие действия:\n" +
+        selectionIntro +
         options.map((o) => `• [${o.id}] ${o.label}${o.detail ? " — " + o.detail : ""}`).join("\n") +
         [post.choices?.condition, ...options.map((o) => o.condition)]
           .filter(Boolean)

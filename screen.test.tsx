@@ -6,6 +6,7 @@ import type { RolesView } from "./contract";
 import type { Threads } from "./duties";
 import { Index, UI, unfolded, type Ui } from "./nodes";
 import { needQueue, type Queue } from "./need-queue";
+import { candidate } from "./need-model";
 import type { Card, Prompt } from "./needs";
 import { ThreadSubscriptions } from "./monitoring";
 import { RolesPage } from "./roles";
@@ -430,7 +431,7 @@ test("«Нужен ты» starts with one live question above both reviews and n
   expect(page).toContain("Какую обложку поставить?");
   expect(page).toContain("Проверка сайта");
   expect(page.match(/aria-checked="false"/g)).toHaveLength(3);
-  expect(page).toContain("Выбери вариант");
+  expect(page).toContain("Выбери ответ");
   expect(page).toContain("Свой ответ…");
   expect(page).toContain('aria-label="Поручение"');
   expect(page).toContain('aria-label="Голосовой режим"');
@@ -453,7 +454,7 @@ test("«Нужен ты» starts with one live question above both reviews and n
   expect(first).toContain('aria-label="Название первой ответственности"');
 });
 
-test("an inferred question shows the default and condition once above a separate expandable reason", () => {
+test("an inferred answer starts empty, with the reason and condition visible before the choices", () => {
   const question: Card = {
     kind: "question",
     title: "Проверка сайта",
@@ -474,17 +475,38 @@ test("an inferred question shows the default and condition once above a separate
   };
   const view = (change: Partial<Card>) =>
     render("need-excerpt", "", {
-      queue: queueFor(board, [], [{ ...question, ...change }]),
+      queue: queueFor({ ...board, reviews: null }, [], [{ ...question, ...change }]),
     }).page;
-  const excerpt = view({ context: "Предлагаю нет. Зал занят. Только если перенесут встречу." });
+  const excerpt = view(
+    candidate(`${question.summary} Предлагаю нет. Зал занят. Только если перенесут встречу.`)!,
+  );
   expect(excerpt.split(question.summary)).toHaveLength(2);
   expect(excerpt).toContain("<b>Предлагаю нет.</b>");
+  expect(excerpt.split("Зал занят.")).toHaveLength(2);
   expect(excerpt).toContain('class="nd-condition">Только если перенесут встречу.');
-  expect(excerpt).toContain('class="nd-basis" aria-expanded="false"');
-  expect(excerpt).not.toMatch(/Осталось|Контекст|Подробности|role="radio"/);
-  expect(view({})).not.toContain('class="nd-pos');
-  expect(view({ context: "Предлагаю нет." })).toContain("Во фрагменте нет отдельного основания");
-  expect(view({ context: "Предлагаю нет.", wholeReply: true })).toContain("Основания в ответе нет");
+  expect(excerpt.indexOf("Только если")).toBeLessThan(excerpt.indexOf('role="radio"'));
+  expect(excerpt.match(/role="radio" aria-checked="false"/g)).toHaveLength(2);
+  expect(excerpt).toContain("<b>Да</b>");
+  expect(excerpt).toContain("<b>Нет</b>");
+  expect(excerpt).toContain('disabled="" class="nd-b hold">Выбери ответ');
+  expect(excerpt).toContain("Свой ответ…");
+  expect(excerpt).toContain("Уже решено");
+  expect(excerpt.indexOf("Выбери ответ")).toBeLessThan(excerpt.indexOf('aria-label="Поручение"'));
+  expect(excerpt).not.toMatch(
+    /Осталось|Контекст|Подробности|Подробнее|Отказать|Отобран моделью|nd-basis|Весь разговор/,
+  );
+  const open = view({ context: "Предлагаю не открывать." });
+  expect(open).not.toMatch(/role="radio"|основания|Как предложено/);
+  expect(open).toContain("Написать ответ");
+  const listed = view(
+    candidate(
+      "1. Какую схему выбрать?\nА) Две смены\nБ) Только утро\nРекомендую вариант А. Только с подменой.",
+    )!,
+  );
+  expect(listed.split("А) Две смены")).toHaveLength(2);
+  expect(listed.split("Б) Только утро")).toHaveLength(2);
+  expect(listed).toContain("<b>Рекомендую вариант А.</b>");
+  expect(listed).toContain('class="nd-condition">Только с подменой.');
   const plain = {
     automatic: false,
     assessed: false,
@@ -520,6 +542,38 @@ test("an inferred question shows the default and condition once above a separate
   expect(agreement).not.toMatch(/расходятся|Ещё не отправлено|Выполнение/);
   expect(agreement.match(/aria-checked="false"/g)).toHaveLength(2);
   expect(agreement.match(/class="nd-basis"/g)).toHaveLength(1);
+  expect(agreement).toContain('aria-haspopup="dialog"');
+  expect(agreement).toContain("Подробный разбор");
+  const result = view({
+    ...plain,
+    kind: "result",
+    title: "Расписание готово",
+    choices: undefined,
+    tried: "Проверили на телефоне.",
+    applied: "Уместили все смены.",
+    remaining: "Уточнить выходные.",
+    changed: "Расписание проверено.",
+    previous: {
+      status: "sent",
+      revision: 0,
+      at: NOW,
+      selected: "now",
+      text: "Выбираю только следующие действия:\n• [now] Сейчас\nУсловие: Только после проверки",
+    },
+    links: [{ label: "Проверка экрана", url: "https://example.org/calendar" }],
+  });
+  for (const fact of [
+    "Проверили на телефоне.",
+    "Уместили все смены.",
+    "Уточнить выходные.",
+    "Проверка экрана",
+    "Прочитано",
+    "Ответ доставлен в тред",
+    "Сейчас",
+    "Только после проверки",
+  ])
+    expect(result).toContain(fact);
+  expect(result).not.toMatch(/Подробности|Подробнее|Весь разговор|Выбираю только|\[now\]/);
 });
 
 function renderTab(

@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { questions as questionCount } from "./board";
-import { sensitive, formQuestions, type FormAnswer, type Prompt } from "./needs";
+import { sensitive, privateRequest, formQuestions, type FormAnswer, type Prompt } from "./needs";
 
 type Interactions = BbPluginApi["sdk"]["threads"]["interactions"];
 type Interaction = Awaited<ReturnType<Interactions["get"]>>;
@@ -9,14 +9,12 @@ const codexQuestions = z.object({
   questions: z
     .array(
       z.strictObject({
-        title: z.string().min(1),
-        options: z.array(z.string().min(1)).optional(),
+        title: z.string().trim().min(1),
+        options: z.array(z.string().trim().min(1)).min(1).nullish(),
       }),
     )
     .min(1),
 });
-const privateRequest =
-  /one[- ]time|permission|grant access|разрешени[ея]|(?:дать|предоставить|открыть) доступ/i;
 
 export function describePrompt({
   threadId,
@@ -59,7 +57,7 @@ export function describePrompt({
     }
   }
   if (questions) {
-    const content = JSON.stringify(questions);
+    const content = JSON.stringify(payload.kind === "plugin" ? payload.data : payload);
     if (sensitive.test(content) || privateRequest.test(content)) {
       questions = null;
       title = "Ответь в защищённой форме BB";

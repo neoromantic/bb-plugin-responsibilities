@@ -49,10 +49,10 @@ Dark theme, 1440×900 CSS pixels at 2× scale; PNG 2880×1800. No crop, resize o
 
 These screenshots show **«Узлы» → Нужен ты** in an isolated BB 0.52.0 runtime. Responsibilities was installed from the local source folder. All threads, messages and forms are synthetic.
 
-Screens captured on 15 December 2026
+Screens captured on 16 December 2026
 
-- `needs-you.png` shows a delivered instruction and an unsent choice on a 1270×960 desktop. The source for the other option is expanded.
-- `needs-you-choices.png` places three 320×780 screenshots side by side with 8 px gutters. A saved question uses a seeded assessment and the original synthetic reply. The second screen shows two quotes opened without choosing an option. The last shows a read result found by link caption while the queue is empty.
+- `needs-you.png` shows a delivered instruction and an unsent choice on a 1270×960 desktop. The condition and effect of the choice are visible together.
+- `needs-you-choices.png` places three 320×780 screenshots side by side with 8 px gutters. A local test provider wrote the synthetic reply. The assessment flag was seeded on a question saved by 0.15.2. The first screen shows **Да** selected before sending. The second shows a quote opened with both options still unselected. The last shows a read result found by link caption while the queue is empty.
 
 Screens captured on 14 December 2026
 
