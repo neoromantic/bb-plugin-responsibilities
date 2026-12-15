@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { thread, world } from "./world.test-utils";
 
@@ -60,16 +60,14 @@ test("roles list, save, reset, delete and system role protection", () => {
   expect(reset.roles.find((r: { slug: string }) => r.slug === "developer").origin).toBe("starter");
   expect(existsSync(join(w.home, "roles/developer.md"))).toBe(false);
 
-  const disabled = runJson(w, ["delete", "planner"]);
-  expect(disabled.roles.find((r: { slug: string }) => r.slug === "planner").origin).toBe(
-    "disabled",
+  const disabled = runJson(w, ["delete", "writer"]);
+  expect(disabled.roles.find((r: { slug: string }) => r.slug === "writer").origin).toBe("disabled");
+  expect(w.mgr(["dispatch", "--as", "writer", "--prompt", "x"], { thread: "thr_owner" }).code).toBe(
+    1,
   );
-  expect(
-    w.mgr(["dispatch", "--as", "planner", "--prompt", "x"], { thread: "thr_owner" }).code,
-  ).toBe(1);
 
-  const restored = runJson(w, ["reset", "planner"]);
-  expect(restored.roles.find((r: { slug: string }) => r.slug === "planner").origin).toBe("starter");
+  const restored = runJson(w, ["reset", "writer"]);
+  expect(restored.roles.find((r: { slug: string }) => r.slug === "writer").origin).toBe("starter");
 
   const deleted = runJson(w, ["delete", "designer"]);
   expect(deleted.roles.some((r: { slug: string }) => r.slug === "designer")).toBe(false);
@@ -222,13 +220,38 @@ test("evolve, propose, apply, dismiss, finish and version-safe revert", () => {
     "--action",
     "disable",
     "--role",
-    "planner",
+    "writer",
     "--reason",
     "Редко нужен",
   ]);
   const dismissed = runJson(w, ["dismiss", dismisser.proposal.id]);
   expect(dismissed.proposals[0].status).toBe("dismissed");
-  expect(dismissed.roles.find((r: { slug: string }) => r.slug === "planner").origin).toBe(
-    "starter",
+  expect(dismissed.roles.find((r: { slug: string }) => r.slug === "writer").origin).toBe("starter");
+});
+
+test("Set A starter set exposes the 6 executor roles, cross-provider verifier and 5 guide sections", () => {
+  const w = world([thread("thr_owner", null)]);
+  const help = w.mgr(["help", "dispatch"]).out;
+  for (const role of ["developer", "librarian", "operator", "researcher", "verifier", "writer"])
+    expect(help).toContain(role);
+  for (const hidden of ["guide", "value", "planner"]) expect(help).not.toContain(hidden);
+
+  const againstCodex = JSON.parse(
+    w.mgr(["dispatch", "--as", "verifier", "--of", "codex", "--dry-run", "--prompt", "Check"], {
+      thread: "thr_owner",
+    }).out,
   );
+  expect(againstCodex.model).toBe("claude-code/claude-opus-5-5/high");
+
+  const againstClaude = JSON.parse(
+    w.mgr(
+      ["dispatch", "--as", "verifier", "--of", "claude-code", "--dry-run", "--prompt", "Check"],
+      { thread: "thr_owner" },
+    ).out,
+  );
+  expect(againstClaude.model).toBe("codex/gpt-6.2-sol/high");
+
+  const guideText = readFileSync(join(import.meta.dir, "../roles/guide.md"), "utf8");
+  for (const section of ["Ценность", "Жизнь целиком", "Обзор недели", "Обзор месяца", "Раздробить"])
+    expect(guideText).toContain(`## ${section}`);
 });
