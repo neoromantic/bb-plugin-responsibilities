@@ -19,6 +19,12 @@ const draw = (body: ReactNode) => (
   </svg>
 );
 export const icons = {
+  search: draw(
+    <>
+      <circle cx="6" cy="6" r="4.5" />
+      <path d="m9.3 9.3 3.4 3.4" />
+    </>,
+  ),
   mic: draw(
     <>
       <rect x="5" y="1" width="4" height="8" rx="2" />
@@ -135,7 +141,7 @@ export const icons = {
   ),
 };
 export const groups = { waits: "Ждут тебя", today: "По ритму", anytime: "Когда удобно" };
-const sections = { open: "Очередь", later: "Отложено", done: "Разобрано" };
+export const sections = { open: "Очередь", later: "Отложено", done: "Разобрано" };
 export const token = (item: NeedItem) => `${item.id}/${item.version}`;
 
 export function icon(item: NeedItem) {

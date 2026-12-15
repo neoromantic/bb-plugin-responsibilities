@@ -118,6 +118,8 @@ To start:
 
 **«Узлы» → Нужен ты** shows one card. The **Needs you** sidebar filter still filters the thread list independently. Open the counter to jump to another item, return to a snoozed one or check **Разобрано**. The badge counts items waiting on you and the open daily review. Other cards have a separate muted count.
 
+Use **Поиск** in the header, even when the queue is empty. Type the start of a name, handle or title, or paste a source link. Search uses the visible card text, thread titles, link captions and URLs already on your device across **Очередь**, **Отложено** and **Разобрано**. Links to an X post match by post ID, including Twitter links. Other URLs keep their query and fragment. One match opens directly. For several, choose a source. Expanding **Подробности** can load the current report from BB. Search does not send the query anywhere, open the source, mark a card read or change an unsent choice or instruction.
+
 ![An instruction to the editor below two unanswered BB questions](assets/needs-you.png)
 
 Use **Напиши поручение…** to send your own message without making a choice. For example, ask the editor to check a time zone while the date and delivery channel stay undecided. Check **Кому** and press **Отправить** or ⌘/Ctrl+Enter. The receipt shows whether BB delivered the message or queued it. The card keeps its read state, any snooze and any open form. A receipt says nothing about whether the work is complete.

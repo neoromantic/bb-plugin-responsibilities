@@ -33,6 +33,7 @@
     "need-page.tsx",
     "need-css.ts",
     "need-queue.ts",
+    "need-search.tsx",
     "need-store.ts",
     "need-voice-host.ts",
     "need-voice.ts",

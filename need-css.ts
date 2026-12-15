@@ -239,6 +239,33 @@ export const NEED_CSS = String.raw`
   .nx .nd-empty { padding-bottom: 120px; }
   @media (pointer: fine) { .nx .nd-dock kbd { display: inline-block; } }
 }
+.nx .nd-nav .nd-finder { width: 34px; }
+.nx .nd-finder span { display: none; }
+.nx .nd-find { display: flex; gap: 9px; padding: 0 12px; align-items: center; min-height: 46px; border-radius: 12px; border: 1px solid var(--line); color: var(--sub); }
+.nx .nd-find:focus-within { border-color: var(--pri); }
+.nx .nd-find input { color: var(--fg); font: inherit; font-size: 16px; background: none; border: none; outline: none; flex: 1; min-width: 0; padding: 8px 0; }
+.nx .nd-find + .nd-said { margin: 10px 2px 12px; font-size: 13px; line-height: 1.45; }
+.nx .nd-hit { padding: 14px; font-size: 14.5px; line-height: 1.45; border: 1px solid var(--line); border-radius: 13px; }
+.nx .nd-hit .nd-meta { justify-content: space-between; flex-wrap: wrap; }
+.nx .nd-hit h4, .nx .nd-match b { font-size: 16px; font-weight: 600; line-height: 1.35; display: block; margin: 5px 0; }
+.nx .nd-hit small, .nx .nd-match small { color: var(--mut); font-size: 13px; line-height: 1.35; display: block; }
+.nx .nd-hit mark { color: var(--fg); background: var(--tint); font-weight: 600; }
+.nx .nd-hit p { margin: 10px 0 0; white-space: pre-wrap; }
+.nx .nd-hit-actions { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.nx .nd-hit-actions:not(:empty) { margin: 6px 0 -8px; }
+.nx .nd-hit-actions button, .nx .nd-all { display: inline-flex; gap: 4px; align-items: center; min-height: 44px; color: var(--pri); font-weight: 550; font-size: 14px; }
+.nx .nd-hit-actions [aria-expanded=false] svg { transform: rotate(90deg); }
+.nx .nd-hit-actions [aria-expanded=true] svg { transform: rotate(-90deg); }
+.nx .nd-match { display: block; width: 100%; padding: 12px 8px; border-top: 1px solid var(--line2); min-height: 56px; overflow-wrap: anywhere; }
+.nx .nd-match:hover { background: var(--hover); }
+@container c (min-width: 640px) {
+  .nx .nd-nav .nd-finder { width: auto; height: 30px; padding: 0 10px; gap: 6px; display: inline-flex; align-items: center; font-size: 13px; color: var(--fg); border: 1px solid var(--line); margin-right: 4px; }
+  .nx .nd-finder span { display: inline; }
+}
+@container c (max-width: 374px) {
+  .nx .nd-head .tt svg, .nx .nd-count svg { display: none; }
+  .nx .nd-nav { gap: 0; }
+}
 @keyframes nd-sd { from { transform: translateX(28px); opacity: .4; } }
 @container c (max-width: 350px) {
   .nx .nd-body { padding-left: 16px; padding-right: 16px; }
@@ -247,7 +274,6 @@ export const NEED_CSS = String.raw`
   .nx .nd-b { font-size: 15px; padding: 0 8px; } .nx .nd-s { font-size: 14px; }
   .nx .nd-try button { font-size: 12.5px; }
   .nx .nd-head { padding-left: 10px; }
-  .nx .nd-head .tt svg, .nx .nd-count svg { display: none; }
   .nx .nd-say.open .nd-box:has(.nd-send) { padding-left: 12px; }
   .nx .nd-say.open .nd-box:has(.nd-send) > svg { display: none; }
 }

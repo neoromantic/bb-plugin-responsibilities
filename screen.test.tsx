@@ -410,6 +410,7 @@ test("«Нужен ты» starts with one live question above both reviews and n
   expect(page).toContain("Свой ответ…");
   expect(page).toContain('aria-label="Поручение"');
   expect(page).toContain('aria-label="Голосовой режим"');
+  expect(page).toContain('aria-label="Поиск по всем разделам"');
   expect(page).not.toContain("Включаю микрофон");
   expect(page).not.toContain("Как сейчас?");
   expect(page).not.toContain("Узлов пока нет.");
@@ -422,6 +423,7 @@ test("«Нужен ты» starts with one live question above both reviews and n
   expect(permission).not.toContain("Отправить ответ");
   const empty = render("need-empty", "", { data: { ...board, reviews: null } }).page;
   expect(empty).toContain("Никто не ждёт");
+  expect(empty).toContain('aria-label="Поиск по всем разделам"');
   const first = render("need-first", "", { data: { ...board, nodes: [], reviews: null } }).page;
   expect(first).toContain("Узлов пока нет.");
   expect(first).toContain('aria-label="Название первой ответственности"');

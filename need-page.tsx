@@ -5,6 +5,7 @@ import { icons, QueueSheet, token } from "./need-controls";
 import { NEED_CSS } from "./need-css";
 import { InstructionBox, VoiceIntro } from "./need-instruction";
 import { readNotice, type NeedItem, type Queue } from "./need-queue";
+import { NeedSearch } from "./need-search";
 import { Voice, type VoiceState } from "./need-voice";
 import type { Index } from "./nodes";
 import { FirstRoot, I, message, type Actions } from "./screen";
@@ -18,6 +19,8 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
   const [notice, setNotice] = useState<{ text: string; restore?: NeedItem } | null>(null);
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState(unsent);
+  const [searching, setSearching] = useState(false);
+  const finder = useRef<HTMLButtonElement>(null);
   const [intro, setIntro] = useState(false);
   const [voice, setVoice] = useState<VoiceState | null>(null);
   const [session, setSession] = useState<Voice | null>(null);
@@ -185,6 +188,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           e.metaKey ||
           e.shiftKey ||
           locked ||
+          searching ||
           tab ||
           (e.target as HTMLElement).closest("dialog,textarea,input,[contenteditable=true]")
         )
@@ -199,6 +203,18 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           <h2>{I.user}Нужен ты</h2>
         </div>
         <div className="nd-nav">
+          <button
+            type="button"
+            ref={finder}
+            className="ibtn nd-finder"
+            disabled={locked}
+            aria-label="Поиск по всем разделам"
+            title="Поиск по всем разделам"
+            onClick={() => setSearching(true)}
+          >
+            {icons.search}
+            <span>Поиск</span>
+          </button>
           {current && (
             <button
               className="ibtn"
@@ -333,6 +349,17 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
           </div>
         </div>
       )}
+      <NeedSearch
+        key={"find-" + key}
+        open={searching}
+        queue={queue}
+        current={current}
+        actions={actions}
+        close={() => {
+          setSearching(false);
+          requestAnimationFrame(() => finder.current?.focus());
+        }}
+      />
       {intro && !obsolete && (
         <VoiceIntro actions={actions} start={start} close={() => setIntro(false)} />
       )}
