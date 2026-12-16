@@ -143,6 +143,14 @@ no commits that exist on no other branch or remote. `mgr ctx` and `mgr dispatch`
 `state/dispatched.json`. Each refusal says why. It never closes a thread by idleness or
 title, and it closes one thread per call.
 
+The last-output check skips code, quoted Markdown lines and question marks in link captions, URLs and
+quotations embedded in a report. It also checks capitalization and the surrounding words for an
+unquoted title, as in **Проверил игру Где маяк? и карту.** A separate question still blocks closure
+in **Оставить название «Где маяк?»? Оба названия проверены.** So does **Нужно от тебя**.
+
+BB 0.52.0 exposes a Codex form reply in thread history as text. The manager cannot tell a selected
+option from the same words typed by the user, so that entry still blocks closure after the form is answered.
+
 `rules/children.md` is the short rule the plugin adds to agents' instructions when delegation applies (omitted for
 dispatched executors whose role lacks `can_delegate`); `{{mgr}}` stands for the launcher path.
 

@@ -34,8 +34,42 @@ export function pruneDispatched(ids: Iterable<string>) {
   return removed;
 }
 
-const asks = (text: string) =>
-  /\?|Нужно от тебя/.test(text.replace(/```[\s\S]*?```|`[^`\n]*`|\]\([^)]*\)|https?:\/\/\S+/g, ""));
+function asks(text: string) {
+  const omit = () => "…";
+  const line = (value: string) => value + "\n";
+  const label = (value: string) => `[${value.replaceAll("?", "")}]`;
+  const prose = Bun.markdown
+    .render(
+      text.replace(/^ {0,3}>.*$/gm, ""),
+      {
+        code: omit,
+        codespan: omit,
+        link: label,
+        image: label,
+        paragraph: line,
+        listItem: line,
+        heading: line,
+      },
+      { noIndentedCodeBlocks: true },
+    )
+    .replace(/https?:\/\/\S+(?<!\?)/gi, "…");
+  if (prose.includes("Нужно от тебя")) return true;
+  const quotes =
+    /«[^«»\n]*»|„[^„“\n]*“|“[^“”\n]*”|‘[^‘’\n]*’|"[^"\n]*"|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu;
+  const report = prose.replace(quotes, (quote, at) => {
+    const embedded =
+      /(?:[\p{L}\p{N}—–]|(?:цитата|заголовок|название|пример):) $/iu.test(prose.slice(0, at)) ||
+      /^(?: [\p{Ll}—–]|[,;])/u.test(prose.slice(at + quote.length));
+    return embedded ? quote.replaceAll("?", "") : quote;
+  });
+  const title = /(?<=\p{L} )\p{Lu}\p{Ll}[\p{L}\p{N}’'-]*(?: [\p{L}\p{N}’'-]+)*\?(?= \p{Ll}|[,;])/gu;
+  const questions = report.replace(title, (name, at) => {
+    const continued = /^(?: и | and |[,;])/.test(report.slice(at + name.length));
+    const introduced = /(?:^|\n|[.!?] )(?:Для|For) $/.test(report.slice(0, at));
+    return continued || introduced || name.includes(" ") ? "" : name;
+  });
+  return questions.includes("?");
+}
 
 type Prompt = { createdAt: number; input?: { type: string; text?: string }[] };
 const promptText = (entry: Prompt) =>

@@ -220,6 +220,8 @@ Before the moment a row carries the marks of the thread list: an amber `?` for a
 
 While Nodes is on, the plugin writes two launchers into the data folder, `bin/mgr` and `bin/vault-note`, and tells every agent thread where `mgr` is and how to start and close the child threads it owns. A responsibility's thread is also told that it manages and executors do its work: it states the task, gives it to an executor in its own child thread, ends its turn and accepts the result when BB wakes it. `mgr help` lists the commands; [mgr/README.md](mgr/README.md) documents the data folder, the notes format and the export the screen reads. A file in the data folder overrides a bundled rule of the same name: `MANAGERS.md` for node threads and `roles/<role>.md` for roles.
 
+After accepting the work, the manager can run `mgr close THREAD --dry-run` to check whether the child can be archived. A report can mention a title such as **«Где маяк?»** or include a question mark in a link caption or URL. A question from the child still keeps the thread open, even if an explanation follows it. See the [child thread checks](mgr/README.md#child-threads).
+
 A role file in the data folder overrides or adds to a bundled role: see [mgr/README.md](mgr/README.md) for frontmatter flags and `mgr dispatch` options.
 
 ### Roles
