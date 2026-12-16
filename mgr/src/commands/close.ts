@@ -24,7 +24,10 @@ export async function run(argv: string[]) {
   }
   const why = await keepsOpen(thread, environment, process.env.BB_THREAD_ID, loadCards());
   if (why) throw new Error(`«${thread.title ?? threadId}» остаётся открытым: ${why}`);
-  if (values["dry-run"]) return console.log(`${threadId} may be closed`);
+  if (values["dry-run"])
+    return console.log(
+      `${threadId} may be closed\nDry run only. The thread is still open. After accepting all the work, run\nmgr close ${threadId}`,
+    );
   await bb(["thread", "archive", threadId]);
   forgetDispatched(threadId);
   console.log(`${threadId} archived`);
