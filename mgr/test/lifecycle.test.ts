@@ -451,13 +451,14 @@ const refusals: [string, (w: World, id: string) => string | void, string, string
     "написал человек",
   ],
   [
-    "E7: its last answer asks",
+    "E7: the history only has the text of a form reply",
     (w, id) =>
-      w.setState(
-        (state) =>
-          (state.threads.find((one: Thread) => one.id === id).output = "Какой вариант берём?"),
-      ),
-    "последний ответ спрашивает",
+      w.setState((state) => {
+        state.history[id] = [
+          { id: "h1", createdAt: 1, input: [{ type: "text", text: "> Куда?\n\nК маяку" }] },
+        ];
+      }),
+    "написал человек",
   ],
   [
     "E8: an unfinished thread below it",
@@ -502,6 +503,33 @@ test.each(refusals)("refuses to close %s", (_name, arrange, reason, caller = "th
   expect(done.code).toBe(1);
   expect(done.err).toContain(reason);
   expect(w.calls().some((call) => call[1] === "archive")).toBe(false);
+});
+
+test.each([
+  ["close", 'В отчёт вошли фраза «Где маяк?» и ответ "Какой путь выбрать? Оба открыты."'],
+  ["close", "Пример «Проверил игру „Где маяк?“ и карту» оставил в инструкции."],
+  ["close", "Проверил первую версию Is it dawn? и карту.\nДля Is it dawn? подготовил отчёт."],
+  ["close", "Для Рассвет? обновил карточку. Сверил Рассвет? и карту."],
+  ["close", "Сверил [GET /paths?view=all](https://example.org/paths(v2)?view=all) и карту."],
+  ["close", "> Где маяк?\n\nОтвет записан. Проверил `a ? b : c` и http://localhost/map?rev=2."],
+  ["keep", "Какой вариант выбрать? Оба уже проверены."],
+  ["keep", "Какой API выбрать? оба подходят."],
+  ["keep", "Вопрос к тебе: «Какой путь выбрать?»"],
+  ["keep", "Оставить название «Где маяк?»? Оба названия проверены."],
+  ["keep", "Открыть [Где маяк?](https://example.org/map?rev=2)?"],
+  ["keep", "Открыть [Северный порт](https://example.org/map)? да / нет"],
+  ["keep", "Выбираем «маяк» или «башню»?\n\n[Отчёт](https://example.org/)"],
+  ["keep", "Открыть https://example.org/map?rev=2?"],
+  ["keep", "> В какой порт?\nПодтвердить маршрут?"],
+  ["keep", "Нужно от тебя решение по карте."],
+])("E7: %s the child after this report: %s", (action, output) => {
+  const { w, id } = dispatchedChild();
+  w.setState((state) => (state.threads.find((one: Thread) => one.id === id).output = output));
+  const done = w.mgr(["close", id], { thread: "thr_owner" });
+  expect(done.code).toBe(action === "close" ? 0 : 1);
+  expect(archived(w, id)).toBe(action === "close");
+  if (action === "keep") expect(done.err).toContain("последний ответ спрашивает");
+  else expect(done.out).toBe(`${id} archived`);
 });
 
 test("E5: a topic stays open for the owner of the conversation", () => {
