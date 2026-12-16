@@ -361,26 +361,43 @@ test("ctx prunes archived dispatched children and dispatch appends dispatch-log.
   expect(log[0]).toMatchObject({ threadId: first, by: node, key: "root", role: null });
 });
 
-test("E2: the owner closes a finished child after accepting it, and only that child; automation prompts are not a person", () => {
+test("E2: a dry run leaves the child open and the owner's close rechecks it before archiving", () => {
   const { w, id } = dispatchedChild([], [thread("thr_sibling", "thr_owner")]);
+  const close = (...args: string[]) => w.mgr(["close", id, ...args], { thread: "thr_owner" });
+  const ledger = join(w.home, "state/dispatched.json");
+  const before = w.json(ledger);
   w.setState(
     (state) =>
       (state.history[id] = [
         { id: "h1", createdAt: 1, input: [{ type: "text", text: "[bb automation due] проверь" }] },
       ]),
   );
-  expect(w.mgr(["close", id, "--dry-run"], { thread: "thr_owner" }).out).toBe(
-    `${id} may be closed`,
-  );
+  expect(close("--dry-run")).toEqual({
+    code: 0,
+    out: `${id} may be closed\nDry run only. The thread is still open. After accepting all the work, run\nmgr close ${id}`,
+    err: "",
+  });
   expect(archived(w, id)).toBe(false);
-  const done = w.mgr(["close", id], { thread: "thr_owner" });
-  expect(done.out).toBe(`${id} archived`);
+  expect(w.json(ledger)).toEqual(before);
+
+  w.setState((state) => {
+    state.interactions[id] = [{ status: "pending", payload: { title: "Какой формат?" } }];
+  });
+  const blocked = close();
+  expect(blocked).toEqual({ code: 1, out: "", err: expect.stringContaining("Какой формат?") });
+  expect(blocked.err).not.toContain("mgr close");
+  expect(close("--dry-run")).toEqual(blocked);
+  expect(archived(w, id)).toBe(false);
+  expect(w.json(ledger)).toEqual(before);
+
+  w.setState((state) => (state.interactions[id] = []));
+  expect(close()).toEqual({ code: 0, out: `${id} archived`, err: "" });
   expect(archived(w, id)).toBe(true);
   expect(archived(w, "thr_sibling")).toBe(false);
   expect(w.calls().filter((call) => call[1] === "archive")).toEqual([
     ["thread", "archive", id, "--json"],
   ]);
-  expect(w.json(join(w.home, "state/dispatched.json"))).toEqual({});
+  expect(w.json(ledger)).toEqual({});
 });
 
 test("E3: a child that finished while its owner was busy is closed later; one archived meanwhile only leaves the ledger", () => {
