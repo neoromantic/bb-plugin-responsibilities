@@ -2,6 +2,7 @@
 
 from contextlib import closing, redirect_stderr
 import fcntl
+import hashlib
 from io import StringIO
 import json
 import os
@@ -19,6 +20,7 @@ os.environ["MGR_HOME"] = "/nonexistent/signals-test"
 import watch  # noqa: E402
 import files as folders  # noqa: E402
 
+DROPPED, HISTORY_DONE = 0x03, 0x10
 CREATED, REMOVED, RENAMED, MODIFIED = 0x100, 0x200, 0x800, 0x1000
 FILE, DIR = 0x10000, 0x20000
 FAKE_JEV = """import json, os, sys
@@ -328,7 +330,7 @@ class Pages(Home):
         with closing(folders.database(folder)) as db:
             folders.prepare(db)
             with db:
-                db.execute("insert or ignore into checkpoint values('fixture',1,null)")
+                db.execute("insert or ignore into checkpoint(identity,native) values('fixture',1)")
         if not hasattr(self, "ready"):
             self.ready = (folder.state / "ready.lock").open("a")
             self.addCleanup(self.ready.close)
@@ -500,6 +502,197 @@ class Pages(Home):
             db.execute("update checkpoint set gap='lost'")
         self.assertEqual(folders.status()["folders"][0]["state"], "stopped")
         self.assertEqual(folders.status()["watcher"], "not-built")
+        with self.assertRaisesRegex(watch.Failure, "upstream"):
+            self.page()
+
+
+class Replay(Home):
+    """Drive whole callbacks, including drops that would be unsafe to provoke on a Mac."""
+
+    def setUp(self):
+        super().setUp()
+        self.configure(self.folder("vault", types=["md"]))
+        self.notes = folders.load()[0]
+        self.notes.state.mkdir(parents=True)
+        self.journal = b"j" * 16
+        self.identity = f"{self.notes.root}:{self.notes.root.stat().st_ino}:{self.journal.hex()}"
+        self.spool = self.enterContext(closing(folders.database(self.notes)))
+        self.spool.execute("create table checkpoint(identity text primary key, native integer, gap text)")
+        self.spool.executescript(folders.SCHEMA)
+        with self.spool as db:
+            db.execute("alter table outbox add column items text")
+            db.execute("alter table outbox add column detail text")
+            db.execute("insert into checkpoint(identity,native,gap) values(?,30,?)",
+                       (self.identity, "FSEvents reported incomplete history"))
+            db.execute("insert into changes values('before.md',1,?,7)", (FILE | CREATED,))
+            db.execute("insert into versions values('queued.md',?,null)", (hashlib.sha256(b"revision").hexdigest(),))
+            db.execute("insert into outbox(ts,path,brief,items,detail) values(1,'queued.md','queued','[]','{}')")
+        self.req = {"cursor": 0, "limit": 64, "paths": ["before.md", "tail.md", "queued.md", "saved.md"]}
+        self.batch = json.dumps([[str(self.notes.root / p), FILE | MODIFIED, None]
+                                 for p in ("before.md", "tail.md", "queued.md", "outside.md")]).encode()
+
+    def files_current_id(self):
+        return 100
+
+    def files_journal(self, root, journal):
+        if self.journal is None:
+            return False
+        journal[:] = self.journal
+        return True
+
+    def checkpoint(self):
+        return self.spool.execute("select * from checkpoint").fetchone()
+
+    def start(self, since=30):
+        stream = self.enterContext(closing(folders.Stream(self.notes, self)))
+        self.assertEqual(stream.position(), since)
+        return stream
+
+    def blocked(self):
+        self.assertFalse(folders.recording(self.notes))
+        with self.assertRaisesRegex(watch.Failure, "upstream"):
+            folders.page("vault", {**self.req, "cursor": 1})
+        self.assertEqual(self.spool.execute("select id from outbox").fetchone()[0], 1)
+        self.assertEqual([r[0] for r in self.spool.execute("select path from changes")], ["before.md"])
+
+    def test_saved_gap_commits_all_batches_before_ready_and_preserves_queued_work(self):
+        self.assertEqual(folders.status()["folders"][0]["state"], "stopped")
+        stream = self.start()
+        with self.assertRaisesRegex(SystemExit, "another recorder"):
+            folders.Stream(self.notes, self)
+        self.assertEqual(self.checkpoint()["replay_from"], 30)
+        for name in self.req["paths"]:
+            (self.notes.root / name).write_text("revision")
+        with self.spool as db:
+            db.execute("insert into staged values('saved.md','file',?,8,1,1,0,null)", (FILE | CREATED,))
+        stream.receive(36, self.batch, 0)
+        stream.receive(37, self.batch, 0)
+        self.blocked()
+        self.assertEqual(self.checkpoint()["native"], 30)
+        self.assertIn("in progress", self.checkpoint()["gap"])
+        commits = []
+        stream.db.set_trace_callback(lambda sql: commits.append(folders.recording(self.notes))
+                                     if sql == "COMMIT" else None)
+        stream.receive(0, b"[]", HISTORY_DONE)
+        self.assertEqual(commits, [False])
+        self.assertEqual(self.checkpoint()["native"], 37)
+        self.assertIsNone(self.checkpoint()["gap"])
+        info = folders.status()["folders"][0]
+        self.assertEqual(info["state"], "watching")
+        self.assertEqual(info["historyGap"], {"native": 30, "reason": folders.INCOMPLETE, "verified": False})
+        self.assertEqual(tuple(self.spool.execute("select flags,inode from changes where path='before.md'").fetchone()),
+                         (FILE | CREATED | MODIFIED, 7))
+        self.enterContext(patch.object(folders, "QUIET", 0))
+        first = folders.page("vault", self.req)
+        self.assertEqual([(e["id"], e["ref"]) for e in first["events"]],
+                         [("1", "queued.md"), ("2", "saved.md"), ("3", "before.md"), ("4", "tail.md")])
+        self.assertEqual(folders.page("vault", self.req), first)
+        self.req["cursor"] = first["cursor"]
+        stream.close()
+        other = self.start(37)
+        self.assertFalse(other.replaying)
+        other.receive(38, self.batch, HISTORY_DONE)
+        self.assertEqual(folders.page("vault", self.req), {"cursor": 4, "events": [], "more": False})
+        self.assertEqual(self.spool.execute("select seq from sqlite_sequence where name='outbox'").fetchone()[0], 4)
+        self.assertEqual(self.checkpoint()["replay_from"], 30)
+
+    def test_loss_in_final_callback_or_interruption_does_not_publish_a_prefix_or_retry(self):
+        for loss in (True, False):
+            with self.subTest(loss=loss):
+                stream = self.start()
+                stream.receive(47, self.batch, 0)
+                if loss:
+                    with self.assertRaisesRegex(RuntimeError, "again during replay"):
+                        stream.receive(0, None, HISTORY_DONE | DROPPED)
+                stream.close()
+                for _ in range(2):
+                    self.start(None).close()
+                    self.blocked()
+                    self.assertEqual(self.checkpoint()["native"], 30)
+                    self.assertIn("again" if loss else "interrupted", self.checkpoint()["gap"])
+                with self.spool as db:
+                    db.execute("update checkpoint set gap=?,replay_from=null", (folders.INCOMPLETE,))
+
+    def test_deferred_commit_failure_blocks_ready_and_rolls_back_the_entire_tail(self):
+        stream = self.start()
+        stream.db.executescript("""
+            pragma foreign_keys=on;
+            create table absent(id integer primary key);
+            create table faults(id integer references absent(id) deferrable initially deferred);
+            create trigger fail_commit after update of gap on checkpoint when new.gap is null
+            begin insert into faults values(1); end;
+        """)
+        stream.receive(52, self.batch, 0)
+        with self.assertRaisesRegex(RuntimeError, "could not commit replay"):
+            stream.receive(53, self.batch, HISTORY_DONE)
+        self.blocked()
+        self.assertEqual(self.checkpoint()["native"], 30)
+        stream.close()
+        self.start(None)
+        self.assertIn("could not commit", self.checkpoint()["gap"])
+
+    def test_only_the_same_folder_journal_and_usable_position_can_replay(self):
+        for identity, since, gap, reason in [
+            (self.identity.replace(str(self.notes.root), "elsewhere"), 30, folders.INCOMPLETE, "identity"),
+            (f"{self.notes.root}:0:{self.journal.hex()}", 30, folders.INCOMPLETE, "identity"),
+            (self.identity[:-2] + "ff", 30, folders.INCOMPLETE, "journal"),
+            (self.identity, 30, "other gap", "other gap"),
+            *((self.identity, n, folders.INCOMPLETE, "checkpoint") for n in (0, -1, 101, None, "invalid")),
+        ]:
+            with self.subTest(since=since, reason=reason):
+                with self.spool as db:
+                    db.execute("update checkpoint set identity=?,native=?,gap=?", (identity, since, gap))
+                self.start(None).close()
+                self.blocked()
+                self.assertIsNone(self.checkpoint()["replay_from"])
+                self.assertEqual(self.checkpoint()["native"], since)
+                self.assertIn(reason, folders.status()["folders"][0]["reason"])
+        self.journal = None
+        with self.spool as db:
+            db.execute("update checkpoint set gap=?,native=30", (folders.INCOMPLETE,))
+        self.start(None)
+        self.assertIn("cannot identify", self.checkpoint()["gap"])
+
+    def test_journal_change_during_replay_discards_the_tail(self):
+        stream = self.start()
+        stream.receive(55, self.batch, 0)
+        self.journal = b"k" * 16
+        with self.assertRaisesRegex(RuntimeError, "journal changed"):
+            stream.receive(57, self.batch, HISTORY_DONE)
+        self.assertEqual(self.checkpoint()["native"], 30)
+        self.blocked()
+
+    def test_wrap_or_root_change_is_terminal_even_with_history_done(self):
+        for flag, reason in ((0x08, "wrapped"), (0x20, "changed root")):
+            with self.spool as db:
+                db.execute("update checkpoint set gap=null")
+            stream = self.start()
+            with self.assertRaisesRegex(RuntimeError, reason):
+                stream.receive(0, None, HISTORY_DONE | DROPPED | flag)
+            stream.close()
+            self.start(None).close()
+            self.blocked()
+            self.assertIn(reason, self.checkpoint()["gap"])
+
+    def test_another_loss_after_empty_history_done_stays_stopped_across_restarts(self):
+        with self.spool as db:
+            db.execute("update checkpoint set gap=null")
+        original = self.start()
+        original.receive(34, b"[]", HISTORY_DONE)
+        self.assertTrue(folders.recording(self.notes))
+        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
+            original.receive(0, None, DROPPED)
+        original.close()
+        replay = self.start(34)
+        replay.receive(0, b"[]", HISTORY_DONE)
+        self.assertEqual(self.checkpoint()["native"], 34)
+        self.assertTrue(folders.recording(self.notes))
+        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
+            replay.receive(0, None, DROPPED)
+        replay.close()
+        self.start(None)
+        self.blocked()
+        self.assertIn("again", self.checkpoint()["gap"])
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS FSEvents")
@@ -550,7 +743,7 @@ class Native(Home):
         time.sleep(folders.QUIET + 0.3)
         return folders.page(source, req)
 
-    def test_agent_series_idle_restart(self):
+    def test_agent_series_and_offline_edit_across_a_saved_gap(self):
         proc = self.start()
         root = Path(self.notes["root"])
         note = root / "Сорок семь.md"
@@ -571,12 +764,21 @@ for i in range(5):
         self.assertFalse(folders.page("vault", req)["events"])
         proc.stdin.close()
         self.assertEqual(proc.wait(5), 0, "the recorder exits with the process that started it")
-        with self.assertRaises(RuntimeError):
-            folders.page("vault", req)
+        folder = folders.load()[0]
+        with closing(folders.database(folder)) as db, db:
+            since = db.execute("select native from checkpoint").fetchone()[0]
+            db.execute("update checkpoint set gap=?", (folders.INCOMPLETE,))
+        with self.assertRaisesRegex(watch.Failure, "upstream"):
+            watch.call(watch.adapter(self.source("vault")), req)
         offline = root / "Другая.md"
         offline.write_text("запись, пока процесс остановлен")
         self.start()
         self.until(lambda: offline.name in self.recorded("vault"))
+        self.assertEqual(folders.status()["folders"][0]["historyGap"]["native"], since)
+        with closing(folders.database(folder)) as db:
+            checkpoint = db.execute("select native,gap from checkpoint").fetchone()
+            self.assertIsNone(checkpoint["gap"])
+            self.assertGreater(checkpoint["native"], since)
         result = self.settled("vault", req)
         self.assertEqual({e["ref"] for e in result["events"]}, {offline.name, note.name})
         item = next(e for e in result["events"] if e["ref"] == note.name)

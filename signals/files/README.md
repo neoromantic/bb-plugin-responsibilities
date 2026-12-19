@@ -35,8 +35,8 @@ The plugin is the only writer of `MGR_HOME/state/signals/files.json`:
 On every tick the collector registers each configured folder as an explicit-only source with the
 built-in adapter and keeps an existing row's cursor, due time and history. A disabled folder is not
 polled and not watched; its checkpoint and spool stay, so turning it on resumes from where it
-stopped. A changed `root` starts that folder from now. `watch.py files-remove files:NAME` archives
-the source; its name can never be registered again.
+stopped. A changed `root` starts that folder from now unless it has an unresolved gap.
+`watch.py files-remove files:NAME` archives the source and retires its name permanently.
 
 Optional local filters live in `MGR_HOME/rules/files/<name>.json` (`vault.json` for the notes
 folder): `skipNames` (any path part), `skipFiles` (file names) and `skipPrefixes` (paths from the
@@ -85,17 +85,33 @@ changed passages, 400 characters in total; for a new note, an excerpt from its s
 
 Each folder keeps its checkpoint, change queue, file revisions and outbox in `spool.sqlite`, under
 `MGR_HOME/state/signals/vault/` for the notes folder and `MGR_HOME/state/signals/files/NAME/` for
-others. Each callback stores its paths and the FSEvents position in one transaction. After a restart
-the recorder replays the history since that position and opens the folder for reading only after the
-replay (`ready.lock`). A page that the collector did not commit is repeated with the same event IDs,
-so nothing is delivered twice.
+others. During normal recording each callback stores its paths and the FSEvents position in one
+transaction. After a restart the recorder replays the history since that position and opens the
+folder for reading only after the replay (`ready.lock`). A page that the collector did not commit
+is repeated with the same event IDs, so nothing is delivered twice.
 
 Locks keep one recorder: `files/owner.lock` for the process and `owner.lock` in each folder's state.
 The recorder refuses to start while another process holds either. It skips a folder whose root
 contains the data folder. It runs until its standard input closes: the plugin keeps that pipe open,
 so the recorder exits with the BB server, even when the server is killed.
 
-If macOS reports lost history, or the folder or its event journal changes identity, that folder stops
-(`status` → `stopped`) and keeps its data. To resume, save a copy of its `spool.sqlite`, review the
-documents changed in the gap, then delete the `checkpoint` row while the recorder is stopped: the next
-start records from now and keeps the outbox and its ID sequence.
+### Incomplete history
+
+On startup the recorder can retry `FSEvents reported incomplete history` once, including a gap
+saved by 0.16.3. That version did not record which flag caused the loss. The path, directory inode
+and journal UUID must still match, and the saved native ID must be positive and no later than the
+current ID. Neither a collector tick nor a restart grants another attempt.
+
+The recorder saves the starting ID in `checkpoint.replay_from` before opening the stream. It commits
+all replay batches together, including the last callback, only after `HistoryDone` without a new
+loss. Until then the old checkpoint and queues stay visible and the page stays closed. A repeated
+loss, a failed commit, an interruption or a five-minute timeout stops recovery. A changed root,
+wrapped IDs, an invalid position or a different gap also keep the page closed.
+
+Check `watch.py status` under `files.folders[]`. A replay in progress is `waiting`. A stopped folder
+has a specific `reason`. The collector reports `upstream` while the recorder is unavailable.
+After a successful commit the folder can be `watching` with `historyGap.verified` still false.
+`historyGap.native` preserves the starting ID. Even an empty replay can finish, and macOS can
+coalesce changes. [FSEvents history is advisory](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html).
+Keep the spool and check the affected files against independent, authorized records before
+deciding how to handle the gap. The recorder never scans the folder to fill it.

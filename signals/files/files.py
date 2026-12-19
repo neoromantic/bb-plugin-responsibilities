@@ -30,6 +30,7 @@ CHANGES = ("created", "modified", "deleted", "moved")
 CONTEXTS = ("none", "path", "excerpt")
 SOURCE = re.compile(r"vault|files:(?!vault$)[a-z][a-z0-9-]{0,31}")
 QUIET = 90
+REPLAY_TIMEOUT = 300
 SPAN = 600
 CHUNK = 200
 BUDGET = 20
@@ -40,12 +41,16 @@ MAX_FRAGMENTS = 4096
 FRAGMENT_CHARS = 96
 BRIEF_CHARS = 400
 TEMP = (".sync-conflict", ".tmp.", ".bak.", ".swp.", ".temp.", "~.")
+IDS_WRAPPED, HISTORY_DONE, ROOT_CHANGED = 0x08, 0x10, 0x20
 CREATED, REMOVED, RENAMED, IS_DIR = 0x100, 0x200, 0x800, 0x20000
+INCOMPLETE = "FSEvents reported incomplete history"
+REPLAYING = INCOMPLETE + " (replay in progress)"
+CHANGED = "folder identity or FSEvents journal changed"
 DONE = {"created": "создан", "modified": "изменён", "deleted": "удалён", "moved": "перемещён"}
 COUNTED = {"created": "создано", "modified": "изменено", "deleted": "удалено", "moved": "перемещено"}
 SCHEMA = """
     pragma journal_mode=wal;
-    create table if not exists checkpoint(identity text primary key, native integer, gap text);
+    create table if not exists checkpoint(identity text primary key, native integer, gap text, replay_from integer);
     create table if not exists pending(path text primary key, seen real);
     create table if not exists changes(path text primary key, seen real not null, flags integer not null,
         inode integer);
@@ -107,6 +112,8 @@ def database(folder):
 def prepare(db):
     db.executescript(SCHEMA)
     with db:
+        if "replay_from" not in {r["name"] for r in db.execute("pragma table_info(checkpoint)")}:
+            db.execute("alter table checkpoint add column replay_from integer")
         if "items" not in {r["name"] for r in db.execute("pragma table_info(outbox)")}:
             db.execute("alter table outbox add column items text")
             db.execute("alter table outbox add column detail text")
@@ -122,6 +129,145 @@ def orphaned():
     os._exit(0)
 
 
+class Stream:
+    def __init__(self, folder, native):
+        self.folder = folder
+        self.native = native
+        self.owner = (folder.state / "owner.lock").open("a")
+        try:
+            fcntl.flock(self.owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.owner.close()
+            sys.exit(f"{folder.source}: another recorder holds this folder")
+        self.db = database(folder)
+        prepare(self.db)
+        self.ready = (folder.state / "ready.lock").open("a")
+        self.replaying = False
+
+    def close(self):
+        self.ready.close()
+        self.db.close()
+        self.owner.close()
+
+    def identity(self):
+        root = self.folder.root
+        journal = (ctypes.c_ubyte * 16)()
+        if self.native.files_journal(os.fsencode(root), journal):
+            return f"{root}:{root.stat().st_ino}:{bytes(journal).hex()}"
+
+    def position(self):
+        identity = self.identity()
+        current = self.native.files_current_id()
+        with self.db as db:
+            db.execute("begin immediate")
+            row = db.execute("select * from checkpoint").fetchone()
+            if (row and row["gap"] is None and row["replay_from"] is None
+                    and row["identity"].rsplit(":", 2)[0] != str(self.folder.root)):
+                # A folder pointed elsewhere starts from now; the outbox keeps its ID sequence.
+                for table in ("checkpoint", "changes", "versions", "staged"):
+                    db.execute(f"delete from {table}")
+                row = None
+            if row is None:
+                if not identity or not current:
+                    raise RuntimeError("cannot identify FSEvents journal or current position")
+                db.execute("insert into checkpoint(identity,native) values(?,?)", (identity, current))
+                return current
+
+            since, gap = row["native"], row["gap"]
+            if gap == REPLAYING:
+                reason = INCOMPLETE + " (replay interrupted before commit)"
+            elif gap is not None and gap != INCOMPLETE:
+                return None
+            elif not identity:
+                reason = "cannot identify FSEvents journal"
+            elif row["identity"] != identity:
+                reason = CHANGED
+            elif not isinstance(since, int) or not 0 < since <= current:
+                reason = "invalid or out-of-range FSEvents checkpoint"
+            elif gap is None:
+                return since
+            elif row["replay_from"] is not None:
+                reason = "automatic replay already used"
+            else:
+                # Spend the single attempt durably, before starting the stream.
+                db.execute("update checkpoint set gap=?,replay_from=native", (REPLAYING,))
+                self.replaying = True
+                return since
+            if gap == INCOMPLETE:
+                reason = f"{INCOMPLETE} (replay refused, {reason})"
+            db.execute("update checkpoint set gap=?", (reason,))
+            return None
+
+    def stop(self, reason):
+        self.ready.close()
+        self.db.rollback()
+        with self.db as db:
+            db.execute("update checkpoint set gap=?", (reason,))
+        raise RuntimeError(reason)
+
+    def expire(self):
+        if self.replaying:
+            # Leave rollback to SQLite. The next start sees the spent attempt.
+            print(f"{self.folder.source}: FSEvents replay timed out before commit", file=sys.stderr)
+            os._exit(1)
+
+    def receive(self, cursor, raw, signals):
+        db = self.db
+        lost = signals & ~HISTORY_DONE
+        if lost:
+            if lost & IDS_WRAPPED:
+                self.stop("FSEvents event IDs wrapped")
+            if lost & ROOT_CHANGED:
+                self.stop("FSEvents reported a changed root")
+            if self.replaying or db.execute("select replay_from from checkpoint").fetchone()[0] is not None:
+                when = "during" if self.replaying else "after"
+                self.stop(f"{INCOMPLETE} again {when} replay (flags {lost:#x})")
+            self.stop(INCOMPLETE)
+        if raw is None:
+            self.stop("FSEvents callback could not be encoded")
+        caught_up = signals & HISTORY_DONE
+        root = unicodedata.normalize("NFC", str(self.folder.root))
+        stamp = time.time()
+        rows = []
+        events = json.loads(raw)
+        if events and not cursor:
+            self.stop("FSEvents callback has no usable position")
+        for path, flags, inode in events:
+            path = unicodedata.normalize("NFC", path)
+            if not path.startswith(root + "/"):
+                continue
+            parts = PurePosixPath(path[len(root) + 1 :]).parts
+            if self.folder.wanted(parts, flags & IS_DIR):
+                rows.append(("/".join(parts), stamp, flags, inode))
+        try:
+            db.executemany(
+                """insert into changes values(?,?,?,?) on conflict(path) do update set seen=excluded.seen,
+                   flags=changes.flags|excluded.flags,inode=coalesce(excluded.inode,changes.inode)""",
+                rows,
+            )
+            if cursor:
+                db.execute("update checkpoint set native=max(native,?)", (cursor,))
+            if self.replaying:
+                # HistoryDone can arrive alone. Keep every earlier batch in this transaction.
+                if not caught_up:
+                    return
+                identity = self.identity()
+                if not identity:
+                    self.stop("cannot identify FSEvents journal")
+                finished = db.execute("update checkpoint set gap=null where identity=? and gap=?",
+                                      (identity, REPLAYING))
+                if finished.rowcount != 1:
+                    self.stop(CHANGED)
+            db.commit()
+        except sqlite3.Error:
+            if self.replaying:
+                self.stop(INCOMPLETE + " (could not commit replay)")
+            raise
+        self.replaying = False
+        if caught_up:
+            fcntl.flock(self.ready, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def watch():
     if sys.platform != "darwin":
         sys.exit("Files need macOS")
@@ -135,77 +281,37 @@ def watch():
         sys.exit("another Files recorder is running")
     native = ctypes.CDLL(str(build.ensure(shared)))
     native.files_current_id.restype = ctypes.c_uint64
-    callback = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_uint64, ctypes.c_char_p, ctypes.c_bool)
+    callback = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_uint64, ctypes.c_char_p, ctypes.c_uint32)
     native.files_watch.argtypes = [ctypes.c_char_p, ctypes.c_uint64, callback, ctypes.c_int]
     watched = []
+
+    @callback
+    def receive(index, cursor, raw, signals):
+        # Exceptions must never unwind into the native callback or advance its cursor.
+        try:
+            watched[index].receive(cursor, raw, signals)
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+
     for folder in load():
         state = STATE.resolve()
         if not folder.enabled or not folder.root.is_dir() or state.is_relative_to(folder.root):
             continue
         folder.state.mkdir(parents=True, mode=0o700, exist_ok=True)
-        lock = (folder.state / "owner.lock").open("a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            sys.exit(f"{folder.source}: another recorder holds this folder")
-        journal = (ctypes.c_ubyte * 16)()
-        if not native.files_journal(os.fsencode(folder.root), journal):
-            raise RuntimeError("cannot identify FSEvents journal")
-        identity = f"{folder.root}:{folder.root.stat().st_ino}:{bytes(journal).hex()}"
-        db = database(folder)
-        prepare(db)
-        current = native.files_current_id()
-        with db:
-            db.execute("begin immediate")
-            row = db.execute("select * from checkpoint").fetchone()
-            if row and row["identity"].rsplit(":", 2)[0] != str(folder.root):
-                # A folder pointed elsewhere starts from now; the outbox keeps its ID sequence.
-                for table in ("checkpoint", "changes", "versions", "staged"):
-                    db.execute(f"delete from {table}")
-                row = None
-            if row is None:
-                db.execute("insert into checkpoint values(?,?,null)", (identity, current))
-            elif (row["identity"] != identity or row["native"] > current) and not row["gap"]:
-                db.execute("update checkpoint set gap='folder identity or FSEvents journal changed'")
-        since, gap = db.execute("select native,gap from checkpoint").fetchone()
-        if not gap:
-            watched.append((folder, db, lock, (folder.state / "ready.lock").open("a"), since))
-
-    @callback
-    def receive(index, cursor, raw, caught_up):
-        # Exceptions must never unwind into the native callback or advance its cursor.
-        folder, db, _, ready, _ = watched[index]
-        try:
-            if raw is None:
-                with db:
-                    db.execute("update checkpoint set gap='FSEvents reported incomplete history'")
-                os._exit(1)
-            root = unicodedata.normalize("NFC", str(folder.root))
-            stamp = time.time()
-            rows = []
-            for path, flags, inode in json.loads(raw):
-                path = unicodedata.normalize("NFC", path)
-                if not path.startswith(root + "/"):
-                    continue
-                parts = PurePosixPath(path[len(root) + 1 :]).parts
-                if folder.wanted(parts, flags & IS_DIR):
-                    rows.append(("/".join(parts), stamp, flags, inode))
-            with db:
-                db.executemany(
-                    """insert into changes values(?,?,?,?) on conflict(path) do update set seen=excluded.seen,
-                       flags=changes.flags|excluded.flags,inode=coalesce(excluded.inode,changes.inode)""",
-                    rows,
-                )
-                if cursor:
-                    db.execute("update checkpoint set native=max(native,?)", (cursor,))
-            if caught_up:
-                fcntl.flock(ready, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BaseException:
-            traceback.print_exc()
-            os._exit(1)
-
-    for index, (folder, _, _, _, since) in enumerate(watched):
-        if not native.files_watch(os.fsencode(folder.root), since, receive, index):
+        stream = Stream(folder, native)
+        since = stream.position()
+        if since is None:
+            stream.close()
+            continue
+        watched.append(stream)
+        if stream.replaying:
+            timer = threading.Timer(REPLAY_TIMEOUT, stream.expire)
+            timer.daemon = True
+            timer.start()
+        if not native.files_watch(os.fsencode(folder.root), since, receive, len(watched) - 1):
+            if stream.replaying:
+                stream.stop(INCOMPLETE + " (replay stream did not start)")
             raise RuntimeError(f"{folder.source}: FSEvents stream did not start")
     native.files_run()
 
@@ -503,14 +609,18 @@ def page(source, req):
     if folder is None or not folder.enabled:
         raise Failure("config")
     if not recording(folder):
-        raise RuntimeError("recorder absent or replaying")
+        raise Failure("upstream")
     cursor = req["cursor"] or 0
     with closing(database(folder)) as db:
         with db:
             db.execute("begin immediate")
+            if not db.execute("select 1 from checkpoint where gap is null").fetchone() or not recording(folder):
+                raise Failure("upstream")
             db.execute("delete from outbox where id<=?", (cursor,))
         more = stage(folder, db, req["paths"])
         rows = db.execute("select * from outbox order by id limit ?", (req["limit"],)).fetchall()
+        if not recording(folder):
+            raise Failure("upstream")
     return {
         "cursor": rows[-1]["id"] if rows else cursor,
         "more": more or len(rows) == req["limit"],
@@ -527,22 +637,30 @@ def status():
     for folder in load():
         spool = folder.state / "spool.sqlite"
         gap = None
+        replay_from = None
         if spool.exists():
             with closing(sqlite3.connect(spool.as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute("select gap from checkpoint").fetchone()
-                gap = row and row[0]
+                db.row_factory = sqlite3.Row
+                row = db.execute("select * from checkpoint").fetchone()
+                gap = row and row["gap"]
+                if row and "replay_from" in row.keys():
+                    replay_from = row["replay_from"]
         if not folder.enabled:
             state = "off"
         elif not folder.root.is_dir():
             state = "folder-not-found"
         elif STATE.resolve().is_relative_to(folder.root):
             state = "contains-data-folder"
+        elif gap == REPLAYING:
+            state = "waiting"
         elif gap:
             state = "stopped"
         else:
             state = "watching" if recording(folder) else "waiting"
         folders.append({"source": folder.source, "name": folder.name, "root": str(folder.root),
                         "enabled": folder.enabled, "state": state, "reason": gap})
+        if replay_from is not None:
+            folders[-1]["historyGap"] = {"native": replay_from, "reason": INCOMPLETE, "verified": False}
     return {"watcher": "built" if build.target(STATE / "files").exists() else "not-built", "folders": folders}
 
 

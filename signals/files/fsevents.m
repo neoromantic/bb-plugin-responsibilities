@@ -4,7 +4,7 @@
 #import <CoreServices/CoreServices.h>
 #include <sys/stat.h>
 
-typedef void (*Receive)(int folder, uint64_t cursor, const char *json, bool historyDone);
+typedef void (*Receive)(int folder, uint64_t cursor, const char *json, FSEventStreamEventFlags signals);
 typedef struct {
     Receive receive;
     int folder;
@@ -39,18 +39,12 @@ static void record(ConstFSEventStreamRef stream, void *info, size_t count, void 
         Target *target = info;
         NSArray *items = (__bridge NSArray *)paths;
         NSMutableArray *changes = [NSMutableArray array];
-        bool done = false;
+        FSEventStreamEventFlags signals = 0;
         uint64_t cursor = 0;
         for (size_t i = 0; i < count; ++i) {
             FSEventStreamEventFlags f = flags[i];
-            if (f & Lost) {
-                target->receive(target->folder, 0, NULL, false);
-                return;
-            }
-            if (f & kFSEventStreamEventFlagHistoryDone) {
-                done = true;
-                continue;
-            }
+            signals |= f & (Lost | kFSEventStreamEventFlagHistoryDone);
+            if ((signals & Lost) || (f & kFSEventStreamEventFlagHistoryDone)) continue;
             cursor = MAX(cursor, ids[i]);
             if ((f & Kinds) && (f & Changes)) {
                 NSDictionary *item = items[i];
@@ -61,9 +55,13 @@ static void record(ConstFSEventStreamRef stream, void *info, size_t count, void 
                 ]];
             }
         }
+        if (signals & Lost) {
+            target->receive(target->folder, 0, NULL, signals);
+            return;
+        }
         NSData *data = [NSJSONSerialization dataWithJSONObject:changes options:0 error:NULL];
         NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        target->receive(target->folder, cursor, json.UTF8String, done);
+        target->receive(target->folder, cursor, json.UTF8String, signals);
     }
 }
 
