@@ -19,7 +19,7 @@ Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb p
 For the published 0.16.3 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.16.3 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.16.4 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.16.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
@@ -286,6 +286,8 @@ Files watches folders you choose, with their subfolders, on macOS. The notes fol
 ![Plugin settings with the Status section and three watched folders](assets/nodes-settings.png)
 
 A folder reaches only the interests that name it, `--source files:NAME` (or `--source vault` for Notes), or every added folder with `--source files:*`; Notes is never included in `files:*`. File changes are always pull: they never wake a thread. A folder's changes are published after 90 quiet seconds. Copying, moving or deleting a folder tree is one event for the whole operation, and each interest reads the paths that match its own words. Turning a folder off pauses it; turning it on resumes from where it stopped. A removed folder's name cannot be used again.
+
+If macOS reports incomplete change history, Files can [retry once from its saved position](signals/files/README.md#incomplete-history). The status keeps the gap visible after recording resumes because intermediate edits may be missing.
 
 ## Use with Subthread Columns
 
