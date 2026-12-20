@@ -19,7 +19,7 @@ Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb p
 For the published 0.16.3 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.16.4 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.17.0 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.16.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
