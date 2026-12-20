@@ -1,6 +1,7 @@
 """Built-in adapters. stdin {cursor,now,limit}; stdout {cursor,events,more?}.
 
-An event with "context": true is the owner's own message: shown to the judge, never judged or delivered."""
+An event with "context": true is the owner's own message. Only a private Telegram message
+marked "privateOutgoing" can also be judged for an interest that explicitly asks for it."""
 
 import json
 import re
@@ -49,6 +50,15 @@ def telegram(account, cursor, at, limit, *chats):
     def rows_for(query):
         return cli("tg", "sql", "--account", account, "--query", query)["data"]["rows"]
 
+    def private_outgoing(row):
+        raw = f"{row}.raw_json"
+        return f"""case when {row}.is_outgoing and c.type='private' then
+            json_extract({raw},'$._')='message'
+            and json_extract({raw},'$.viaBotId') is null
+            and json_extract({raw},'$.viaBusinessBotId') is null
+            and not coalesce(json_extract({raw},'$.fromScheduled'),0)
+            and not coalesce(json_extract({raw},'$.offline'),0) end"""
+
     head = rows_for("select coalesce(max(rowid),0) as head from messages_cache")[0][
         "head"
     ]
@@ -59,7 +69,7 @@ def telegram(account, cursor, at, limit, *chats):
         raise ValueError("Telegram cache position reset")
     # groupedId exceeds what a JSON number keeps exactly: compare it inside SQLite, return it as text.
     select = f"""select m.rowid as pos,m.chat_id,m.message_id,m.date,m.is_outgoing,m.is_deleted,
-          m.text,m.message_type,c.title,c.type,p.text as parent,
+          m.text,m.message_type,c.title,c.type,p.text as parent,{private_outgoing('m')} as eligible,
           coalesce(json_extract(c.raw_json,'$.notifySettings.muteUntil'),0) as mute_until,
           coalesce(json_extract(m.raw_json,'$.mentioned'),0) as mentioned,
           g.last_own_date as own_at,
@@ -67,7 +77,7 @@ def telegram(account, cursor, at, limit, *chats):
           case when json_extract(m.raw_json,'$.groupedId') is not null then (
             select json_group_array(json_object('pos',a.rowid,'message_id',a.message_id,
               'is_deleted',a.is_deleted,'text',a.text,'message_type',a.message_type,'cached',a.created_at/1000,
-              'mentioned',coalesce(json_extract(a.raw_json,'$.mentioned'),0)))
+              'mentioned',coalesce(json_extract(a.raw_json,'$.mentioned'),0),'eligible',{private_outgoing('a')}))
             from messages_cache a where a.chat_id=m.chat_id and a.date between m.date-{SPAN} and m.date+{SPAN}
               and json_extract(a.raw_json,'$.groupedId')=json_extract(m.raw_json,'$.groupedId')) end as parts
           from messages_cache m left join chats_cache c on c.chat_id=m.chat_id
@@ -104,6 +114,7 @@ def telegram(account, cursor, at, limit, *chats):
             "time": r["date"],
             "text": (r["title"] or "") + "\n" + body,
             **({"context": True} if r["is_outgoing"] else {}),
+            **({"privateOutgoing": True} if r["is_outgoing"] and all(p["eligible"] for p in parts) else {}),
             **({"replace": True} if r["album"] else {}),
         }
 

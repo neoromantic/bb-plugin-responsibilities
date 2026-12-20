@@ -51,8 +51,8 @@ class Telegram(unittest.TestCase):
         self.db.commit()
 
     def message(self, chat, message, date=120, text="hello", kind="text", out=0, deleted=0, reply=None,
-                mentioned=False, album=None, cached=0):
-        raw = {"mentioned": mentioned, **({"groupedId": album} if album else {})}
+                mentioned=False, album=None, cached=0, **flags):
+        raw = {"_": "message", "mentioned": mentioned, **({"groupedId": album} if album else {}), **flags}
         self.db.execute(
             """insert into messages_cache(chat_id,message_id,date,is_outgoing,is_deleted,text,message_type,
                reply_to_id,raw_json,created_at) values(?,?,?,?,?,?,?,?,?,?)""",
@@ -198,11 +198,32 @@ class Telegram(unittest.TestCase):
         self.assertEqual([(e["id"], e.get("context")) for e in events], [("10/1", None), ("10/2", True)])
         self.assertEqual(
             events[1],
-            {"id": "10/2", "ref": "10/2", "object": "10", "time": 120, "context": True,
+            {"id": "10/2", "ref": "10/2", "object": "10", "time": 120, "context": True, "privateOutgoing": True,
              "text": "Ann\nYes\nВ ответ на: Are you home?"},
         )
         listed = adapter.telegram("1", cursor, 200, 64, "-1002")["events"]
         self.assertEqual([(e["id"], e.get("context")) for e in listed], [("-1002/1", True)])
+        self.assertNotIn("privateOutgoing", listed[0])
+
+    def test_only_ordinary_private_sends_can_be_judged_even_in_an_album(self):
+        cursor = self.start()
+        self.chat(10, "DM", "private", FOREVER)
+        for n, flags in enumerate([{"_": "updateShortSentMessage"}, {"_": "messageService"}, {"_": None},
+                                   {"viaBotId": 5}, {"viaBusinessBotId": 6}, {"fromScheduled": True},
+                                   {"offline": True}], 1):
+            self.message(10, n, out=1, **flags)
+        self.message(11, 8, out=1)  # Unknown chat type.
+        self.message(10, 9, out=1, album=77, viaBotId=5)
+        self.message(10, 10, out=1, album=77)
+        self.message(10, 11, out=1, album=78)
+        self.message(10, 12, out=1, album=78)
+        page = adapter.telegram("1", cursor, 200, 64)
+        self.assertEqual(len(page["events"]), 10)
+        self.assertTrue(all(e["context"] for e in page["events"]))
+        self.assertEqual([e["id"] for e in page["events"] if e.get("privateOutgoing")], ["10/album/78"])
+        self.edit(10, 12, "new caption", 210)
+        edited, = adapter.telegram("1", page["cursor"], 220, 64)["events"]
+        self.assertEqual((edited["id"], edited["privateOutgoing"], edited["replace"]), ("10/album/78", True, True))
 
     def test_single_photo_and_short_reply_stay_one_item_each(self):
         cursor = self.start()

@@ -19,7 +19,7 @@ Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb p
 For the published 0.16.3 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.16.4 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.17.0 --yes
 ```
 
 For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.16.3 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
@@ -272,6 +272,8 @@ bb signals ack 12
 ```
 
 The subscriber is always the thread that runs the command. **Immediate** wakes the thread with the matches. **Digest** waits 30 minutes. Both include the quotes, sources, times, references, interests and IDs in one message. Use `bb signals ack ID…` for handled items or `bb signals noise ID…` for irrelevant ones. **Pull** never wakes the thread. Use `bb signals read` when resuming the task. `bb signals list`, `update`, `history` and `remove` act on the calling thread's interests. `bb signals sources` lists the sources. See [signals/README.md](signals/README.md).
+
+Your sent messages normally provide context for judging replies. For one private Telegram chat, a thread can [opt in to outgoing messages](signals/README.md#outgoing-telegram-messages) with `--include-outgoing`. A new message you send can then match the same interest before anyone replies. The usual threshold and delivery schedule apply.
 
 `bb signals report` shows the last seven days of activity for this thread. `waiting` counts all unread matches now, including older ones. `expired` counts matches the collector closed unread in those seven days. For example, an eight-day-old pull match still appears in `waiting` without adding a match to this week.
 

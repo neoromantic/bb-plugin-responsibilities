@@ -86,7 +86,7 @@ def retire(db, *, sources=(), subscriptions=()):
         db.execute("insert into archived_sources values(?,?,?)", (name, at, source_config(row)))
 
     db.execute("""insert or ignore into archived_sub_versions
-        select v.sub,v.revision,v.at,v.scope,v.sources,v.tier,v.exact from sub_versions v
+        select v.sub,v.revision,v.at,v.scope,v.sources,v.tier,v.exact,v.outgoing_since from sub_versions v
         where v.sub in (select value from json_each(:ids)) or exists (
           select 1 from json_each(v.sources) j where j.value in (select value from json_each(:names)))""", params)
     db.execute("""insert or ignore into archived_routes

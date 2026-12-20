@@ -1,4 +1,4 @@
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -252,6 +252,7 @@ class Routing(unittest.TestCase):
             all_sources=False,
             tier="pull",
             exact=None,
+            include_outgoing=None,
             if_revision=None,
             object=None,
             all_objects=False,
@@ -342,6 +343,10 @@ class Routing(unittest.TestCase):
         self.assertEqual([tuple(r) for r in self.db.execute("select event,state from jobs order by event")],
                          [(1, "miss"), (2, "miss"), (3, "ready"), (4, "miss")])
 
+    def drop_outgoing_columns(self):
+        for table in ("subs", "sub_versions", "archived_sub_versions"):
+            self.db.execute(f"alter table {table} drop column outgoing_since")
+
     def test_the_uncertain_queue_is_judged_again_for_a_day_and_closed_beyond(self):
         self.subscribe("thr_a", "pull")
         day = watch.now()
@@ -350,6 +355,7 @@ class Routing(unittest.TestCase):
                                 [(1, "tg", "42/7", day - 3600, "new", "42/7"),
                                  (2, "linear", "c9/t", day - 90000, "old", "https://issue/1")])
             self.db.executemany("insert into jobs(event,sub,state,changed) values(?,1,'review',1)", [(1,), (2,)])
+            self.drop_outgoing_columns()
             for undo in ("drop index event_object", "alter table events drop column object",
                          "alter table events drop column own", "alter table subs drop column objects",
                          "alter table sub_versions drop column objects", "drop table reviews",
@@ -392,7 +398,7 @@ class Routing(unittest.TestCase):
                                {"id": "43/1", "object": "43", "text": "b", "time": 100}]
         self.ingest()
         cfg = SimpleNamespace(action="update", thread="thr_a", name="topic", scope=None, source=None, all_sources=False,
-                              tier=None, exact=None, if_revision=None, object=["42"], all_objects=False)
+                              tier=None, exact=None, include_outgoing=None, if_revision=None, object=["42"], all_objects=False)
         with self.db:
             watch.save_subscription(self.db, cfg)
         self.assertEqual([tuple(r) for r in self.db.execute(
@@ -400,7 +406,7 @@ class Routing(unittest.TestCase):
             [("42", "ready"), ("43", "retired")])
         self.assertEqual(self.db.execute("select objects from sub_versions order by revision desc").fetchone()[0], '["42"]')
 
-    def test_the_owners_own_message_is_context_and_never_a_signal(self):
+    def test_the_owners_own_message_is_context_by_default(self):
         self.subscribe("thr_a", "pull")
         self.page["events"] = [
             {"id": "c/1", "object": "c", "text": "Анна\nКогда приедешь?", "time": 100, "context": True},
@@ -413,6 +419,109 @@ class Routing(unittest.TestCase):
         self.assertEqual(jev.call_args.args[1]["conversations"]["c0"], {
             "source": "site", "earlier": ["The owner's own message: Анна\nКогда приедешь?"],
             "messages": {"2": "Анна\nВ пятницу"}})
+
+    def command(self, *args, thread="thr_reader", at=80):
+        with (patch.dict(os.environ, {"BB_THREAD_ID": thread}), patch.object(sys, "argv", ["watch.py", *args]),
+              patch.object(watch, "now", return_value=at), redirect_stdout(StringIO()) as out):
+            watch.main()
+        if out.getvalue():
+            return json.loads(out.getvalue())
+
+    def test_one_interest_can_judge_a_private_send_and_wake_once_without_a_reply(self):
+        self.command("source", "direct", "adapter.py", "tg", "1")
+        self.src = self.db.execute("select * from sources where name='direct'").fetchone()
+        for thread in ("thr_reader", "thr_other"):
+            self.command("add", "plans", "--scope", "Plans", "--source", "direct", "--object", "42", thread=thread, at=50)
+        own = {"id": "42/1", "object": "42", "text": "Chat\nOld", "time": 70, "context": True, "privateOutgoing": True}
+        self.page["events"] = [own]
+        self.ingest()
+        self.command("update", "plans", "--include-outgoing", "--if-revision", "1")
+        self.command("update", "plans", "--include-outgoing", at=90)
+        self.assertEqual([(v["revision"], v["outgoing_since"]) for v in self.command("history", "plans")],
+                         [(2, 80), (1, None)])
+        self.page["events"] = [
+            own, {**own, "id": "42/2", "time": 80},  # Late arrival at the activation boundary.
+            {**own, "id": "420/1", "object": "420", "time": 85},
+            {**own, "id": "42/3", "text": "Chat\nMeeting", "time": 86},
+        ]
+        self.ingest()
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.6}}) as jev:
+            self.assertTrue(watch.classify(self.db, 100))
+            self.assertFalse(watch.classify(self.db, 101))
+        questions, state = jev.call_args.args
+        self.assertEqual(list(questions), ["q0"])
+        chat = state["conversations"]["c0"]
+        self.assertEqual(list(chat["messages"].values()), ["The owner's own message: Chat\nMeeting"])
+        self.assertEqual(chat["earlier"], ["The owner's own message: Chat\nOld"] * 2)
+        self.assertEqual(self.command("read", thread="thr_other"), [])
+        row, = self.command("read")
+        self.assertEqual((row["native"], row["tier"], row["outgoing"]), ("42/3", "digest", True))
+
+        def dispatch(args, **kw):
+            with closing(watch.connect()) as peer:
+                claim = watch.redeem(peer, args[3])
+            self.assertEqual(claim["thread"], "thr_reader")
+            signal, = claim["signals"]
+            self.assertEqual((signal["ids"], signal["outgoing"], signal["quote"]),
+                             ([row["id"]], [row["id"]], "Chat\n[Исходящее] Meeting"))
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                "ok": True, "senderThreadId": "thr_signals", "originPluginId": "responsibilities",
+                "delivery": "queued", "queuedMessage": {"id": "q1"}}))
+
+        with (patch.object(watch, "call", return_value=[{"id": "thr_reader"}]),
+              patch.object(watch.subprocess, "run", side_effect=dispatch) as send):
+            watch.deliver(self.db, 1899)
+            send.assert_not_called()
+            watch.deliver(self.db, 1900)
+            with closing(watch.connect()) as reopened:
+                watch.deliver(reopened, 3800)
+            send.assert_called_once()
+
+    def test_outgoing_requires_a_single_direct_telegram_target_and_a_semantic_interest(self):
+        self.command("source", "direct", "adapter.py", "tg", "1")
+        self.command("source", "tg:other", "adapter.py", "wa", "store")
+        self.command("source", "quiet", "adapter.py", "tg", "1", "42")
+        self.command("add", "plans", "--scope", "Plans", "--source", "direct", "--object", "42")
+        for args in (["--all-sources"], ["--source", "unknown"], ["--source", "tg:other"], ["--source", "quiet"],
+                     ["--source", "direct", "--source", "site"], ["--exact"], ["--object", "42*"],
+                     ["--object", "42", "--object", "43"], ["--object", "-42"], ["--all-objects"]):
+            with self.subTest(args=args), redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit):
+                self.command("update", "plans", "--include-outgoing", *args)
+            self.assertIn("--include-outgoing requires", error.getvalue())
+        self.command("update", "plans", "--include-outgoing", "--if-revision", "1")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            self.command("update", "plans", "--object", "43")
+        self.command("update", "plans", "--object", "43", "--include-outgoing", at=120)
+        self.assertEqual(self.command("list")[0]["outgoing_since"], 120)
+
+    def test_disabling_outgoing_stops_pending_sends_and_album_revisions_but_keeps_incoming(self):
+        self.command("source", "direct", "adapter.py", "tg", "1")
+        self.src = self.db.execute("select * from sources where name='direct'").fetchone()
+        self.command("add", "plans", "--scope", "Plans", "--source", "direct", "--object", "42", "--include-outgoing")
+        album = {"id": "42/album/1", "object": "42", "text": "Chat\nPhotos", "time": 90,
+                 "replace": True, "context": True, "privateOutgoing": True}
+        self.page["events"] = [album, {**album, "id": "42/2", "replace": False},
+                               {"id": "42/3", "object": "42", "text": "Chat\nIncoming", "time": 94}]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 0.59}, "q1": {"noul": 0.9},
+                                                         "q2": {"noul": 0.9}}):
+            watch.classify(self.db, 100)
+        self.assertEqual([r["native"] for r in self.command("read")], ["42/2", "42/3"])
+        self.page["events"] = [{**album, "id": "42/album/4"}]
+        self.ingest()
+        self.page["events"][0].pop("privateOutgoing")  # A late part identifies an automated send.
+        self.ingest()
+        self.assertFalse(watch.classify(self.db, 110))
+        self.command("update", "plans", "--no-include-outgoing", at=120)
+        self.assertEqual([r["native"] for r in self.command("read")], ["42/3"])
+        self.page["events"] = [{**album, "text": "Chat\nCaption"}]
+        self.ingest()
+        self.command("update", "plans", "--include-outgoing", at=150)
+        self.page["events"][0]["text"] = "Chat\nLater"
+        self.ingest()
+        self.assertFalse(watch.classify(self.db, 160))
+        self.assertEqual(self.db.execute("select brief from events where id=1").fetchone()[0], "Chat\nLater")
 
     def test_a_thread_says_what_was_noise_and_reads_it_in_its_report(self):
         self.subscribe("thr_a", "pull", 1)
@@ -506,9 +615,11 @@ class Routing(unittest.TestCase):
             self.db.execute("""insert into subs(thread,name,scope,sources,tier,exact,since)
                                values('thr_a','older','topic','[]','pull',1,50)""")
             self.db.execute("insert into jobs(event,sub,state,changed) values(1,2,'expired',100)")
+            self.drop_outgoing_columns()
             self.db.execute("drop table expirations")
             self.db.execute("pragma user_version=8")
         with closing(watch.connect()) as db:
+            self.assertIsNone(db.execute("select outgoing_since from subs").fetchone()[0])
             self.assertEqual(len(watch.read_signals(db, "thr_a", [])), 60)
             self.assertEqual([(row["name"], row["waiting"], row["expired"]) for row in watch.report(db, "thr_a")],
                              [("older", 0, 0), ("topic", 61, 0)])

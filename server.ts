@@ -901,9 +901,9 @@ export default function plugin(bb: BbPluginApi) {
     (thread) => looks.join(thread, Date.now()),
   );
   const addUsage =
-    "bb signals add NAME --scope TEXT [--source ID …] [--object ID|PREFIX* …] [--tier immediate|digest|pull]";
+    "bb signals add NAME --scope TEXT [--source ID …] [--object ID|PREFIX* …] [--include-outgoing] [--tier immediate|digest|pull]";
   const updateUsage =
-    "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--object ID|PREFIX* … | --all-objects] [--tier immediate|digest|pull] [--if-revision N]";
+    "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--object ID|PREFIX* … | --all-objects] [--include-outgoing | --no-include-outgoing] [--tier immediate|digest|pull] [--if-revision N]";
   const historyUsage = "bb signals history NAME";
   const reportSummary =
     "This thread’s activity and automatic closures over 7 days, plus all unread matches now";

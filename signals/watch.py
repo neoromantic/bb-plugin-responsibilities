@@ -36,6 +36,7 @@ MATCH = 0.6
 PAIRS = 24
 EARLIER = 6
 RECENT = 6 * 3600
+OWN_MESSAGE = "The owner's own message: "
 WAKE_ITEMS = 30
 WAKE_TEXT = 12000
 THREAD_BATCH = 200
@@ -194,7 +195,7 @@ def connect():
                 # An interest may name its objects; they are checked in code before any model call.
                 db.execute("alter table subs add column objects text not null default '[]'")
                 db.execute("alter table sub_versions add column objects text not null default '[]'")
-                # The owner's own messages are kept as context for judging, never judged or delivered.
+                # Keep the direction even when the message is used only as context.
                 db.execute("alter table events add column own integer not null default 0")
                 db.execute("create table reviews(thread text primary key, last integer not null)")
                 db.execute("pragma user_version=7")
@@ -215,6 +216,13 @@ def connect():
                               at integer not null)""")
                 db.execute("create index expirations_by_sub on expirations(sub,at)")
                 db.execute("pragma user_version=9")
+    if db.execute("pragma user_version").fetchone()[0] < 10:
+        with db:
+            db.execute("begin immediate")
+            if db.execute("pragma user_version").fetchone()[0] < 10:
+                for table in ("subs", "sub_versions", "archived_sub_versions"):
+                    db.execute(f"alter table {table} add column outgoing_since integer")
+                db.execute("pragma user_version=10")
     return db
 
 
@@ -359,10 +367,12 @@ def snapshot(db, src, at):
                 "insert into event_items values(?,?,?,?,?)",
                 [(inserted.lastrowid, n, i["path"], i["change"], i.get("text")) for n, i in enumerate(items)],
             )
-            if own:
+            if own and e.get("privateOutgoing") is not True:
                 continue
             touched = {e.get("ref")} | {i["path"] for i in items}
             for sub in subs:
+                if own and (sub["outgoing_since"] is None or e["time"] <= sub["outgoing_since"]):
+                    continue
                 if not accepts(sub, src) or e["time"] < sub["since"]:
                     continue
                 if not files and not within(sub, obj):
@@ -388,16 +398,22 @@ def snapshot(db, src, at):
 def revise(db, source, e, ref, at):
     """A later version of an item the adapter marks with "replace", such as an album that got its caption:
     the new text is asked again only where it had not matched and the thread was never woken about it."""
-    old = db.execute("select id,brief from events where source=? and native=?", (source, e["id"])).fetchone()
+    old = db.execute("select id,brief,own,ts from events where source=? and native=?", (source, e["id"])).fetchone()
+    context_only = old["own"] and e.get("privateOutgoing") is not True
+    if context_only:
+        db.execute("update jobs set state='retired' where event=? and state in ('new','ready')", (old["id"],))
     text = e["text"][:1800]
     if old["brief"] == text:
         return
     db.execute("update events set brief=?,ref=? where id=?", (text, ref, old["id"]))
+    if context_only:
+        return
     db.execute(
-        """update jobs set state='new',changed=? where event=? and state='miss' and not exists(
+        """update jobs set state='new',changed=? where event=? and state='miss'
+             and (not ? or sub in (select id from subs where outgoing_since<?)) and not exists(
                select 1 from wake_receipts r join subs s on s.id=jobs.sub
                where r.thread=s.thread and r.event=jobs.event)""",
-        (at, old["id"]),
+        (at, old["id"], old["own"], old["ts"]),
     )
 
 
@@ -510,7 +526,7 @@ def classify(db, at):
     # One folder per request: file content never shares a model call with another source.
     clause, params = ("e.source=?", (first[0],)) if file_source(first[0]) else (f"not {file_sql('e.source')}", ())
     rows = list(
-        db.execute(f"""select j.event,j.sub,s.scope,s.revision,e.source,e.object,e.ts,e.brief,e.detail from jobs j
+        db.execute(f"""select j.event,j.sub,s.scope,s.revision,e.source,e.object,e.ts,e.brief,e.detail,e.own from jobs j
         join subs s on s.id=j.sub join events e on e.id=j.event where j.state='new' and {clause}
         order by j.event,j.sub limit {PAIRS}""", params)
     )
@@ -531,9 +547,9 @@ def classify(db, at):
                     (r["source"], r["object"], r["event"], r["ts"] - RECENT, EARLIER)).fetchall()
                 conversations[name] = {
                     "source": r["source"],
-                    "earlier": [("The owner's own message: " if e[1] else "") + e[0][:300] for e in reversed(earlier)],
+                    "earlier": [(OWN_MESSAGE if e[1] else "") + e[0][:300] for e in reversed(earlier)],
                     "messages": {}}
-            conversations[name]["messages"][message] = r["brief"]
+            conversations[name]["messages"][message] = (OWN_MESSAGE if r["own"] else "") + r["brief"]
         questions[f"q{i}"] = question(name, message, r["scope"])
     answers = ask_jev(questions, {"conversations": conversations})
     bars = {}
@@ -556,13 +572,16 @@ def classify(db, at):
 def queue_rows(db, thread, clause="j.state in ('ready','sending')", params=(), limit=60):
     rows = []
     for r in db.execute(
-        f"""select e.id,e.source,e.native,e.ts,e.brief,e.ref,e.object,j.sub,j.state,j.changed,s.name,
+        f"""select e.id,e.source,e.native,e.ts,e.brief,e.ref,e.object,e.own,j.sub,j.state,j.changed,s.name,
         case when {file_sql('e.source')} then 'pull' else s.tier end tier,s.revision,s.scope,e.detail
       from {JOB_TABLES}
       where s.thread=? and ({clause}) order by e.id,s.id limit ?""",
         (thread, *params, limit),
     ):
         row = dict(r)
+        if row.pop("own"):
+            row["outgoing"] = True
+            row["brief"] = row["brief"].replace("\n", "\n[Исходящее] ", 1)
         scope, detail = row.pop("scope"), row.pop("detail")
         items = items_for(db, row["id"], scope) if detail else []
         # A folder batch names its files even when there is one; a single file's brief already names it.
@@ -619,6 +638,8 @@ def redeem(db, ticket):
                 "ids": [], "source": match["source"], "refs": [], "texts": [], "times": [], "interests": []})
             if match["id"] not in signal["ids"]:
                 signal["ids"].append(match["id"])
+                if match.get("outgoing"):
+                    signal.setdefault("outgoing", []).append(match["id"])
                 signal["texts"].append(match["brief"])
                 signal["times"].append(match["ts"])
                 if match["ref"] not in signal["refs"]:
@@ -630,7 +651,8 @@ def redeem(db, ticket):
         db.execute("delete from dispatch_tickets where digest=?", (digest,))
     return {"thread": row["thread"], "signals": [
         {"ids": s["ids"], "source": s["source"], "ref": " ".join(s["refs"]), "quote": quote(s["texts"]),
-         "time": span(s["times"]), "interests": s["interests"]} for s in signals.values()]}
+         "time": span(s["times"]), "interests": s["interests"],
+         **({"outgoing": s["outgoing"]} if "outgoing" in s else {})} for s in signals.values()]}
 
 
 def quote(texts):
@@ -1175,7 +1197,7 @@ def save_subscription(db, args):
     base = (
         dict(old)
         if old and args.action == "update"
-        else {"scope": "", "sources": "[]", "tier": "digest", "exact": 0, "objects": "[]"}
+        else {"scope": "", "sources": "[]", "tier": "digest", "exact": 0, "objects": "[]", "outgoing_since": None}
     )
     scope = (args.scope if args.scope is not None else base["scope"]).strip()
     sources = (
@@ -1196,22 +1218,41 @@ def save_subscription(db, args):
     )
     if args.all_objects:
         objects = "[]"
-    if not all(0 < len(limit) <= 300 for limit in json.loads(objects)):
+    limits = json.loads(objects)
+    if not all(0 < len(limit) <= 300 for limit in limits):
         raise ValueError("invalid object")
     named = json.loads(sources)
+    at = now()
+    outgoing = base["outgoing_since"]
+    same_target = old and old["sources"] == sources and old["objects"] == objects
+    if args.include_outgoing:
+        outgoing = old["outgoing_since"] if same_target and old["outgoing_since"] is not None else at
+    elif args.include_outgoing is False:
+        outgoing = None
+    elif outgoing is not None and not same_target:
+        raise ValueError("choose --include-outgoing or --no-include-outgoing for the new target")
+    if outgoing is not None:
+        if exact or len(named) != 1 or len(limits) != 1 or not re.fullmatch(r"[1-9][0-9]*", limits[0]):
+            raise ValueError("--include-outgoing requires one Telegram source, one private chat and no --exact")
+        source = db.execute("select argv from sources where name=?", (named[0],)).fetchone()
+        argv = json.loads(source[0]) if source else []
+        if len(argv) != 3 or argv[:2] != ["adapter.py", "tg"]:
+            raise ValueError("--include-outgoing requires a registered adapter.py tg ACCOUNT source")
     paths = paths_mask(scope) if "files:*" in named or any(map(file_source, named)) else None
-    fields = ("scope", "sources", "tier", "exact", "objects")
-    new = (scope, sources, tier, exact, objects)
+    fields = ("scope", "sources", "tier", "exact", "objects", "outgoing_since")
+    new = (scope, sources, tier, exact, objects, outgoing)
     if old and tuple(old[f] for f in fields) == new:
         return
-    at = now()
     if old:
         sub = old["id"]
         db.execute(
-            """update subs set scope=?,sources=?,tier=?,exact=?,objects=?,revision=revision+1,updated_at=?
+            """update subs set scope=?,sources=?,tier=?,exact=?,objects=?,outgoing_since=?,revision=revision+1,updated_at=?
                where id=?""",
             (*new, at, sub),
         )
+        if old["outgoing_since"] is not None and outgoing is None:
+            db.execute("""update jobs set state='retired' where sub=? and state in ('new','ready')
+                          and event in (select id from events where own=1)""", (sub,))
         if old["sources"] != sources:
             db.execute(
                 f"""update jobs set state='retired' where sub=? and state in ('new','ready')
@@ -1246,13 +1287,13 @@ def save_subscription(db, args):
             )
     else:
         sub = db.execute(
-            """insert into subs(thread,name,scope,sources,tier,exact,objects,since,updated_at)
-            values(?,?,?,?,?,?,?,?,?)""",
+            """insert into subs(thread,name,scope,sources,tier,exact,objects,outgoing_since,since,updated_at)
+            values(?,?,?,?,?,?,?,?,?,?)""",
             (args.thread, args.name, *new, at, at),
         ).lastrowid
     db.execute(
-        """insert into sub_versions(sub,revision,at,scope,sources,tier,exact,objects)
-           select id,revision,updated_at,scope,sources,tier,exact,objects from subs where id=?""",
+        """insert into sub_versions(sub,revision,at,scope,sources,tier,exact,objects,outgoing_since)
+           select id,revision,updated_at,scope,sources,tier,exact,objects,outgoing_since from subs where id=?""",
         (sub,),
     )
 
@@ -1275,6 +1316,8 @@ def main():
             p.add_argument(
                 "--exact", action=argparse.BooleanOptionalAction, default=None
             )
+            p.add_argument("--include-outgoing", action=argparse.BooleanOptionalAction,
+                           help="also judge new outgoing messages in one private Telegram chat")
             objects = p.add_mutually_exclusive_group()
             objects.add_argument("--object", action="append", help="exact object, or a prefix ending with *")
             objects.add_argument("--all-objects", action="store_true")
@@ -1372,7 +1415,7 @@ def main():
                 [
                     dict(r)
                     for r in db.execute(
-                        """select v.revision,v.at,v.scope,v.sources,v.tier,v.exact,v.objects
+                        """select v.revision,v.at,v.scope,v.sources,v.tier,v.exact,v.objects,v.outgoing_since
                 from sub_versions v join subs s on s.id=v.sub where s.thread=? and s.name=?
                 order by v.revision desc""",
                         (args.thread, args.name),
