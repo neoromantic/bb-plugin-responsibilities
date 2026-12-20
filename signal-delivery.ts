@@ -16,6 +16,7 @@ const signalsClaim = z.strictObject({
     .array(
       z.strictObject({
         ids: z.array(z.number().int().positive()).min(1),
+        outgoing: z.array(z.number().int().positive()).min(1).optional(),
         source: z.string(),
         ref: z.string(),
         quote: z.string(),
@@ -128,7 +129,7 @@ export function signalDelivery(
       const senderThreadId = await senderFor(thread);
       const numbers = (ids: number[]) => ids.map((id) => `#${id}`).join(" ");
       const signals = "signals" in claim ? claim.signals : [];
-      const excerpts = signals.map(({ ids, source, ref, interests, quote, time }) => {
+      const excerpts = signals.map(({ ids, outgoing, source, ref, interests, quote, time }) => {
         const data = [
           quote,
           "",
@@ -139,7 +140,10 @@ export function signalDelivery(
           .split(/\r\n|[\n\r\u2028\u2029]/u)
           .map((line) => "    " + line)
           .join("\n");
-        return `Сигнал ${numbers(ids)}\n\n${block}`;
+        const direction = outgoing
+          ? `\n${numbers(outgoing)} — исходящие владельца аккаунта. Не отвечай на них автоматически и не отправляй повторно.`
+          : "";
+        return `Сигнал ${numbers(ids)}${direction}\n\n${block}`;
       });
       const look =
         "review" in claim

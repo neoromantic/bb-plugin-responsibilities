@@ -36,7 +36,10 @@ The tick runs `$JEV_CLI --compact raw` in `MGR_HOME/logs` with `JEV_TIMEOUT=5` i
 stops it after 7 seconds. One call carries up to 24 questions, one per item and interest; file
 questions come from one folder and never share a call with other sources. Items of one object (a
 chat, an issue, a page) are judged together: the request shows them side by side with up to six
-items the same object brought in the six hours before. The request is one JSON object on stdin:
+earlier items from that source and object within six hours of the first candidate. The collector
+keeps up to 1,800 characters of each message and uses up to 300 characters per earlier item.
+It labels the owner's messages in both `earlier` and
+`messages`. The request is one JSON object on stdin:
 
 ```json
 {
@@ -72,13 +75,14 @@ error; event text is not logged.
 
 ## Interests
 
-`add NAME --scope TEXT [--tier immediate|digest|pull] [--source ID …|--all-sources] [--object ID …|--all-objects] [--exact]`
+`add NAME --scope TEXT [--tier immediate|digest|pull] [--source ID …|--all-sources] [--object ID …|--all-objects] [--exact | --include-outgoing]`
 registers an interest of the calling thread. The same call with the same values keeps the revision.
 `update NAME --if-revision N` edits it; omitted fields stay. `history NAME` lists earlier revisions.
 `list`, `read [ID …]`, `ack ID …`, `noise ID …`, `report` and `remove NAME` act on the calling thread only.
 
-- Immediate wakes the thread with the current matches. Digest waits 30 minutes. Pull never wakes;
-  the thread reads matches when it returns to the task.
+- Immediate can wake a thread 90 seconds after its last wake. Digest waits 30 minutes after both
+  the match became ready and the thread's last wake. Delivery runs on the next eligible tick.
+  Pull never wakes the thread. The thread reads matches when it returns to the task.
 - A subscription without `--source` gets every general source. A source registered with
   `--explicit-only` reaches only subscriptions that name it.
 - File sources (`vault`, `files:NAME`) are always explicit and always pull, whatever the tier and
@@ -103,6 +107,39 @@ registers an interest of the calling thread. The same call with the same values 
 `read` returns pending matches with `id`, `source`, `ref`, `object`, `brief`, `state`, `name`, `tier` and
 `revision`. For a batch of file changes, `brief` holds the batch summary and the paths chosen for this
 subscription's interest, never another interest's evidence.
+
+### Outgoing Telegram messages
+
+By default sent messages only help the judge interpret later items. To also judge what you send
+without waiting for a reply, run the command in the subscribing thread. Use one registered
+`adapter.py tg ACCOUNT` source and one exact positive chat ID. For example, with a fictional chat:
+
+```sh
+bb signals add plans --source direct --object 42 --tier digest --include-outgoing \
+  --scope "Meeting plans and changes from either person. Skip automatic replies."
+```
+
+For an existing interest, check `bb signals list` and use its revision. If the scope only asks for
+incoming messages, update the wording in the same command. Keep the same topics and exclusions
+within the 1,200-character limit. This example enables outgoing messages on a different interest
+at revision 1. The second command turns them back off.
+
+```sh
+bb signals update meetings --if-revision 1 --include-outgoing \
+  --scope "Meeting plans and changes from either person. Skip automatic replies."
+bb signals update meetings --if-revision 2 --no-include-outgoing
+```
+
+- Only this interest gains candidates. The chat must have type `private` in the cache. Wildcards,
+  multiple chats, source wrappers, chat-list adapters and `--exact` are unsupported. Changing the
+  source or chat requires choosing the option again or disabling it.
+- `list` and `history` show `outgoing_since` in Unix seconds, or `null` when off. Only messages sent
+  after that second qualify. Turning it on leaves the cursor and earlier events alone. Turning it
+  off retires pending outgoing jobs. Messages remain available as context.
+- The usual interest, Jev threshold and tier apply. `read` marks these items with `outgoing: true`.
+  The wake names the outgoing IDs and tells the thread to avoid automatic replies and resends.
+  Keep this option off for threads that automatically send into the same chat. Some clients,
+  including `tg send` when Telegram returns a full message, leave no distinct automation marker.
 
 ### Reports
 
@@ -147,7 +184,8 @@ cases that the current rule misses.
 For each due thread the tick claims up to 30 matched items (about 12,000 characters) in SQLite
 (`sending`), stores a one-use ticket (SHA-256, 60 seconds) and runs `bb signals dispatch TICKET`.
 The plugin redeems the ticket through `watch.py redeem`, which returns
-`{thread, signals: [{ids, source, ref, quote, time, interests}]}` from the claimed rows only: one
+`{thread, signals: [{ids, source, ref, quote, time, interests, outgoing?}]}` from the claimed rows only.
+`outgoing` lists the signal IDs for the owner's messages when present. Delivery groups the rows into one
 signal per object, with the matched items of that chat, issue or page in order and their shared
 title said once. The indented block holds untrusted data, including the quote, source, time, interests and
 references. No second read is needed. When the recipient is a node whose planned look is due and no other look is running (README,
@@ -196,12 +234,14 @@ The command reads one JSON object from stdin (`cursor`, initially `null`; `now` 
 `limit`) and prints `{cursor, events, more?, remoteRead?}`. Each event has a stable string `id`,
 `time` in seconds, `text`, an optional `ref` and an optional `object`: what the item belongs to, such
 as a chat or an issue (`ref` when absent). An event with `"context": true` is the owner's own
-message: it is kept only as context for judging what the same object brings next, and is never
-judged, matched or delivered. An event with `"replace": true` may come again under the same `id` with
+message. The collector keeps it for judging what the same object brings next. Only the
+[private Telegram opt-in](#outgoing-telegram-messages) can also create a job for it.
+An event with `"replace": true` may come again under the same `id` with
 more text, such as an album that got its caption: the stored text is replaced and the item is asked
 again only for interests that had not matched it, in threads that were never woken about it. Nobody
-is woken twice, and an event without the mark stays as it first came. A source reports only what others did, never the owner's
-or an agent's own actions; that is what keeps a wake from causing the next one. With `cursor: null` it records a starting position
+is woken twice, and an event without the mark stays as it first came. Custom adapters must omit the
+agent's own actions and mark the owner's messages as context to prevent feedback loops.
+With `cursor: null` a source records a starting position
 and returns no events. Re-registering the same command keeps the cursor; a different command needs a
 new name. Names of removed sources stay retired. File sources come from the Files settings only.
 
@@ -215,7 +255,11 @@ Built-in adapters:
     source never return the same message, unless the chat's mute state or the owner's activity changes
     between their reads of it. Register it under its own name with `--explicit-only` and name it in
     the subscription. A different list of chats needs a new source name.
-  - The owner's own messages pass the same filter with `"context": true`.
+  - The owner's own messages pass the same filter with `"context": true`. The adapter also sets
+    `"privateOutgoing": true` for an ordinary outgoing `message` in a private chat. Bot, business
+    bot, scheduled, offline and short local send responses stay context only. Every live part
+    of an album must qualify. An ordinary edit in place does not move the cache row or create
+    another event. The album revision rules below still apply.
   - An album is one item: the chat title, the captions of its messages and a marker such as
     `[album: 3 photos, 1 video]`. Its `ref` leads to the message with the caption. An album is finished
     when the `tg` cache has received no message of it for 30 seconds; until then the source waits
@@ -269,6 +313,8 @@ the uncertain state: such matches of the last day are judged again, older ones a
 adds the objects of an interest, the owner's own messages and the weekly review times. Version 8 keeps
 the judge's answer with each match and the threads' verdicts. Version 9 keeps only the interest ID
 and time of each automatic closure for seven days. Removing the interest deletes its closure records.
+Version 10 adds the nullable outgoing activation time to interests and their revisions. Existing
+interests start with the option off. The migration queues no work.
 Event cleanup runs on its original schedule. `archive_registry.py` retires named sources and
 subscriptions under `runner.lock` and keeps their configuration, routes and receipts.
 
