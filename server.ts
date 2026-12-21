@@ -1,4 +1,5 @@
 import { accessSync, constants, mkdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { experimental_PluginRpcRefusal as Refusal, type BbPluginApi } from "@get-bb/plugin-sdk";
@@ -760,6 +761,7 @@ export default function plugin(bb: BbPluginApi) {
     if (!collecting() || ticking) return;
     ticking = true;
     bb.rpc.experimental_invalidate(["status"]);
+    const started = performance.now();
     try {
       await execHostFile(tools.python3!, ["-B", join(root, "signals", "watch.py"), "tick"], {
         encoding: "utf8",
@@ -770,9 +772,26 @@ export default function plugin(bb: BbPluginApi) {
       });
       lastTick = { at: Date.now(), error: null };
     } catch (error) {
-      const stderr = (error as { stderr?: string }).stderr?.trim().split("\n").at(-1);
-      lastTick = { at: Date.now(), error: stderr || (error as Error).message.split("\n")[0]! };
-      bb.log.warn(`signals tick: ${lastTick.error}`);
+      const durationMs = Math.round(performance.now() - started);
+      const { code, signal, killed, stderr, message } = (error ?? {}) as Record<string, unknown>;
+      lastTick = {
+        at: Date.now(),
+        error:
+          (typeof stderr === "string" && stderr.trim().split("\n").at(-1)) ||
+          (typeof message === "string" && message.split("\n")[0]) ||
+          "Command failed",
+      };
+      const fields = [`durationMs=${durationMs}`, `limitMs=${TICK_TIMEOUT_MS}`];
+      if (
+        Number.isSafeInteger(code) ||
+        (typeof code === "string" &&
+          (Object.hasOwn(osConstants.errno, code) || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"))
+      )
+        fields.push(`code=${code}`);
+      if (typeof signal === "string" && Object.hasOwn(osConstants.signals, signal))
+        fields.push(`signal=${signal}`);
+      if (typeof killed === "boolean") fields.push(`killed=${killed}`);
+      bb.log.warn(`signals tick: failed ${fields.join(" ")}`);
     } finally {
       ticking = false;
       signals = null;

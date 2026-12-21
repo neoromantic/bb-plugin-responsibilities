@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DAY, type Board } from "./board";
+import type { StatusView } from "./contract";
 import { gridAfter, LOOK_TABLES } from "./looks";
 import { NEED_TABLES } from "./need-store";
 import plugin from "./server";
@@ -52,6 +53,8 @@ function load(
   const services: Record<string, (signal: AbortSignal) => Promise<void>> = {};
   const order: string[] = [];
   const invalidated: string[][] = [];
+  const server = { experimental_dataDir: dataDir, loopbackBaseUrl: "http://127.0.0.1:1" };
+  const warnings: string[] = [];
   const logged = Promise.withResolvers<void>();
   plugin({
     pluginId: "responsibilities",
@@ -66,7 +69,7 @@ function load(
     agents: {
       contributeInstructions: (provider: typeof instructions) => (instructions = provider),
     },
-    server: { experimental_dataDir: dataDir, loopbackBaseUrl: "http://127.0.0.1:1" },
+    server,
     realtime: { publish() {} },
     rpc: {
       register: (_: unknown, handlers: Rpc) => (order.push("rpc"), (rpc = handlers)),
@@ -83,7 +86,7 @@ function load(
         (services[name] = service.start),
       schedule: (name: string, _cron: string, run: () => Promise<void>) => (schedules[name] = run),
     },
-    log: { info: () => logged.resolve(), warn() {} },
+    log: { info: () => logged.resolve(), warn: (message: string) => warnings.push(message) },
     sdk: {
       threads: {
         experimental_listDescendants: async () => ({
@@ -125,6 +128,8 @@ function load(
     services,
     order,
     invalidated,
+    server,
+    warnings,
     logged: logged.promise,
     db,
     migrations,
@@ -366,6 +371,67 @@ test("with Nodes off nothing runs: no tick, no agent rules, «Узлы» says of
   });
   expect(plugin.setup).toEqual([]);
   await stop();
+});
+
+test("signals tick logs only process diagnostics and keeps the failure detail in Status", async () => {
+  const root = mkdtempSync(join(tmpdir(), "resp-tick-"));
+  const notesFolder = join(root, "notes");
+  mkdirSync(notesFolder);
+  const python = join(root, "python3");
+  const script = (body: string) => writeFileSync(python, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  script("echo private-output; echo first >&2; echo detail >&2; exit 23");
+  const plugin = load(async () => [], {
+    settings: { nodes: true, collector: true, dataFolder: join(root, "data"), notesFolder },
+  });
+  const collector = async () => {
+    const { rows } = (await plugin.rpc.status!({} as never)) as StatusView;
+    return rows.find((row) => row.id === "collector")!.text;
+  };
+  const tick = async () => {
+    const before = plugin.warnings.length;
+    await plugin.schedules["signals-tick"]!();
+    return plugin.warnings.slice(before);
+  };
+  const failure = (fields = "") => [
+    expect.stringMatching(
+      new RegExp(`^signals tick: failed durationMs=\\d+ limitMs=240000${fields}$`),
+    ),
+  ];
+  const original = process.env.PATH!;
+  process.env.PATH = `${root}:${original}`;
+  const stop = plugin.start();
+  try {
+    expect(await collector()).toBe("Running");
+    expect(await tick()).toEqual(failure(" code=23 killed=false"));
+    expect(await collector()).toBe("Last run failed: detail");
+    script("kill -TERM $$");
+    expect(await tick()).toEqual(failure(" signal=SIGTERM killed=false"));
+    expect(await collector()).toStartWith("Last run failed: Command failed:");
+    script("exit 0");
+    expect(await tick()).toEqual([]);
+    expect(await collector()).toStartWith("Running · last run");
+    rmSync(python);
+    expect(await tick()).toEqual(failure(" code=ENOENT"));
+    let error: unknown = Object.assign(new Error("private-message\nmore"), {
+      code: "EPRIVATE",
+      signal: "SIGPRIVATE",
+      killed: "private",
+    });
+    Object.defineProperty(plugin.server, "loopbackBaseUrl", {
+      get() {
+        throw error;
+      },
+    });
+    expect(await tick()).toEqual(failure());
+    expect(await collector()).toBe("Last run failed: private-message");
+    error = null;
+    expect(await tick()).toEqual(failure());
+    expect(await collector()).toBe("Last run failed: Command failed");
+  } finally {
+    process.env.PATH = original;
+    await stop();
+    rmSync(root, { recursive: true });
+  }
 });
 
 test("the signals report belongs to the invoking thread", async () => {
