@@ -168,6 +168,8 @@ and the current unread queue](../signals/README.md#reports) across threads, or `
 `source` registers a source ([signals/README.md](../signals/README.md#sources)). The runtime uses `tick` and `redeem`.
 File sources deliver only to interests that name them (`--source <instance>`, or `--source files:*` for
 every added folder; the notes folder only by `--source vault`) and always as pull.
+Use `--object` for non-file sources only. To filter files, put `Paths: [[folder/file.md]]` on a
+separate line in `--scope`. An [update with `--all-objects`](../signals/README.md#interests) clears saved object filters.
 
 ### Rhythm and looks
 

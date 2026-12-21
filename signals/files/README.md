@@ -50,6 +50,10 @@ Only subscriptions that name the folder (`--source files:NAME`, `--source vault`
 (`--source files:*`, which leaves out the notes folder) receive its changes, always as pull: file
 changes never wake a thread.
 
+To select individual files, put `Paths: [[folder/file.md]]` on a separate line in `--scope`.
+Only listed paths from a batch reach classification for that interest. The `--object` filter
+applies only to non-file sources. See [how to update an interest](../README.md#interests).
+
 The page waits until the folder has been quiet for 90 seconds and then publishes the settled burst:
 
 - A copy, delete or move of a folder is one event for the top folder of the operation. Many changes

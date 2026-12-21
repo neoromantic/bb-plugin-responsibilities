@@ -86,12 +86,13 @@ registers an interest of the calling thread. The same call with the same values 
 - A subscription without `--source` gets every general source. A source registered with
   `--explicit-only` reaches only subscriptions that name it.
 - File sources (`vault`, `files:NAME`) are always explicit and always pull, whatever the tier and
-  `--exact` say. `--source files:*` names every added folder; the notes folder needs `--source vault`. A line `Paths: [[folder/file.md]] …` in the
-  scope limits a file interest to those paths before any model call.
-- `--object` limits an interest to what it is about, in code and before any model call: one chat, one
-  issue, one repository. A value is an exact object, or a prefix when it ends with `*`
-  (`--object 'acme/tool/*'`). An interest in one chat is never asked about another chat. Each built-in
-  adapter says what its objects are; `read` and `report` show the object of every item.
+  `--exact` say. `--source 'files:*'` names every added folder. The notes folder needs `--source vault`.
+  To limit files before any model call, put `Paths: [[folder/file.md]]` on a separate line in
+  `--scope`. List exact paths relative to the watched folder on that line, as in `[[a.md]] [[b.md]]`.
+- `--object` filters non-file sources before any model call. Give an exact ID for a chat or issue,
+  or a prefix ending in `*` for a repository (`--object 'acme/tool/*'`). With mixed sources,
+  `--object` applies only to non-file items and `Paths:` only to files. Each built-in adapter
+  defines its objects. `read` and `report` show them.
 - `--exact` marks every item of the named non-file sources as a match without Jev.
 - `ack` says a signal was used; `noise` says it was not what the interest is for (it also corrects an
   earlier `ack`). Both close the signal for this thread, and both are kept for 30 days as the thread's
@@ -107,6 +108,15 @@ registers an interest of the calling thread. The same call with the same values 
 `read` returns pending matches with `id`, `source`, `ref`, `object`, `brief`, `state`, `name`, `tier` and
 `revision`. For a batch of file changes, `brief` holds the batch summary and the paths chosen for this
 subscription's interest, never another interest's evidence.
+
+`add` and `update` reject object filters when all named sources are files. An update keeps omitted
+fields, including saved object filters. To clear them and select a file in one update, use the
+current revision from `bb signals list` and include the full scope.
+
+```sh
+bb signals update invoices --if-revision 1 --all-objects --scope "Invoices from our suppliers
+Paths: [[accounts/invoices.md]]"
+```
 
 ### Outgoing Telegram messages
 

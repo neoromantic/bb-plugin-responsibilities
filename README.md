@@ -289,6 +289,8 @@ Files watches folders you choose, with their subfolders, on macOS. The notes fol
 
 A folder reaches only the interests that name it, `--source files:NAME` (or `--source vault` for Notes), or every added folder with `--source files:*`; Notes is never included in `files:*`. File changes are always pull: they never wake a thread. A folder's changes are published after 90 quiet seconds. Copying, moving or deleting a folder tree is one event for the whole operation, and each interest reads the paths that match its own words. Turning a folder off pauses it; turning it on resumes from where it stopped. A removed folder's name cannot be used again.
 
+To watch specific files, put `Paths: [[folder/file.md]]` on a separate line in `--scope`. The `--object` filter applies only to non-file sources. When switching to files only, [clear saved object filters with `--all-objects`](signals/README.md#interests) in the same update.
+
 If macOS reports incomplete change history, Files can [retry once from its saved position](signals/files/README.md#incomplete-history). The status keeps the gap visible after recording resumes because intermediate edits may be missing.
 
 ## Use with Subthread Columns
