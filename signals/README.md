@@ -20,6 +20,11 @@ result linked to the delivered selection. Verify execution before posting that r
 | `python3 -B signals/files/files.py watch`                                                                                        | the plugin, one process         | Records file changes for every enabled Files folder. See [Files sources](files/README.md).                                                               |
 | `python3 -B signals/files/build.py`                                                                                              | the plugin, before the recorder | Compiles the FSEvents module with `/usr/bin/clang` once per source revision.                                                                             |
 
+If the tick command fails, **Status** shows the last line of standard error or the first line of
+the error message. The local `signals tick` warning records elapsed time (`durationMs`), the command
+limit (`limitMs`) and, when available, `code`, `signal` and `killed`. It omits the command and its
+output. These fields alone cannot confirm a timeout.
+
 Environment:
 
 - `MGR_HOME` (required): the data folder. State lives in `MGR_HOME/state/signals/`, the Jev call log
