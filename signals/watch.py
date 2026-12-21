@@ -440,8 +440,9 @@ def evidence(items, scope, with_text):
     picked = [n for n in ranked[:EVIDENCE] if score(items[n])]
     rest = [n for n in range(len(items)) if n not in picked]
     # Spread the remaining places over the whole list instead of its head.
-    step = len(rest) / max(1, EVIDENCE - len(picked))
-    picked += [rest[int(k * step)] for k in range(min(len(rest), EVIDENCE - len(picked)))]
+    slots = min(len(rest), EVIDENCE - len(picked))
+    step = len(rest) / max(1, slots)
+    picked += [rest[int(k * step)] for k in range(slots)]
     return [items[n] for n in picked], len(items) - len(picked)
 
 

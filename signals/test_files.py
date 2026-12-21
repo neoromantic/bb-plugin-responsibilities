@@ -135,6 +135,19 @@ class Routing(Home):
             watch.save_subscription(self.db, args)
         self.assertNotIn("retired", {state for thread, _, state in self.jobs() if thread == "thr_all"})
 
+    def test_evidence_keeps_matches_first_and_samples_only_when_the_rest_will_not_fit(self):
+        items = [{"path": f"batch/{n:02}.md"} for n in range(12)]
+        items[3]["path"] = "batch/invoice.md"
+        for size, order, omitted in (
+            (2, [0, 1], 0),
+            (5, [3, 0, 1, 2, 4], 0),
+            (12, [3, 0, 1, 4, 5, 7, 8, 10], 4),
+        ):
+            with self.subTest(size=size):
+                picked, rest = watch.evidence(items[:size], "Invoice", False)
+                self.assertEqual(picked, [items[n] for n in order])
+                self.assertEqual(rest, omitted)
+
     def test_batch_evidence_is_chosen_per_interest_before_the_cap(self):
         src = self.source("files:reports")
         a = self.sub("thr_a", "invoices", ["files:reports"], "Счета от поставщика Квазар")
@@ -142,7 +155,8 @@ class Routing(Home):
         items = [{"path": f"tree/batch/{n:04}.txt", "change": "created"} for n in range(1000)]
         items.insert(900, {"path": "tree/z/квазар-счёт-917.pdf", "change": "created"})
         items.insert(950, {"path": "tree/z/договор-аренды.pdf", "change": "created"})
-        with patch.object(watch, "call", return_value={"cursor": 1, "events": [event("1", "tree", items)]}):
+        page = {"cursor": 1, "events": [event("1", "tree", items), event("2", "tree", items[:2])]}
+        with patch.object(watch, "call", return_value=page):
             watch.snapshot(self.db, src, 100)
         requests = []
 
@@ -161,7 +175,10 @@ class Routing(Home):
         self.assertNotIn("квазар", second)
         self.assertLessEqual(max(len(first), len(second)), watch.MODEL_TEXT)
         self.assertEqual(self.db.execute("select value from metrics where name='jev_calls'").fetchone()[0], 1)
-        [mine] = watch.read_signals(self.db, "thr_a", [])
+        mine, small = watch.read_signals(self.db, "thr_a", [])
+        for item in items[:2]:
+            self.assertEqual(texts[f"2.{a}"].count(item["path"]), 1)
+            self.assertEqual(small["brief"].count(item["path"]), 1)
         self.assertIn("квазар-счёт-917.pdf", mine["brief"])
         self.assertNotIn("договор", mine["brief"])
         self.assertIn("Ещё файлов: 994", mine["brief"])
