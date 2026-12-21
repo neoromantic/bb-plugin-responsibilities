@@ -367,16 +367,11 @@ class Routing(unittest.TestCase):
                 "select e.object,j.state from events e join jobs j on j.event=e.id order by e.id")],
                 [("42", "new"), ("https://issue/1", "miss")])
 
-    def limit(self, thread, *objects):
-        with self.db:
-            self.db.execute("update subs set objects=? where thread=?", (json.dumps(objects), thread))
-
     def test_an_interest_limited_to_objects_is_never_asked_about_others(self):
-        self.subscribe("thr_chat", "pull")
-        self.subscribe("thr_repo", "pull")
+        self.command("add", "chat", "--scope", "Chat", "--object", "42", thread="thr_chat")
+        self.command("add", "repo", "--scope", "Issues", "--source", "site", "--source", "files:reports",
+                     "--object", "acme/tool/*", thread="thr_repo")
         self.subscribe("thr_any", "pull")
-        self.limit("thr_chat", "42")
-        self.limit("thr_repo", "acme/tool/*")
         self.page["events"] = [
             {"id": "42/1", "object": "42", "text": "Чат дома\nвода", "time": 100},
             {"id": "420/1", "object": "420", "text": "Другой чат\nвода", "time": 100},
@@ -426,6 +421,58 @@ class Routing(unittest.TestCase):
             watch.main()
         if out.getvalue():
             return json.loads(out.getvalue())
+
+    def test_file_only_interests_reject_objects_without_changing_history_or_pending_jobs(self):
+        self.command("add", "news", "--scope", "News", "--source", "site", "--object", "a", "--exact")
+        self.command("add", "notes", "--scope", "Notes", "--source", "vault")
+        self.ingest()
+        self.assertEqual(len(self.command("read")), 1)
+        before = list(self.db.iterdump())
+        for args in (
+            ("add", "new", "--scope", "Notes", "--source", "vault", "--object", "a.md"),
+            ("add", "new", "--scope", "Notes", "--source", "files:reports", "--object", "drafts/*"),
+            ("add", "new", "--scope", "Notes\nPaths: [[a.md]]", "--source", "files:*", "--object", "a.md"),
+            ("add", "news", "--scope", "Notes", "--source", "vault", "--source", "files:*", "--object", "a"),
+            ("update", "news", "--source", "files:reports", "--if-revision", "1"),
+            ("update", "notes", "--object", "a.md", "--if-revision", "1"),
+        ):
+            with self.subTest(args=args):
+                with redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as refused:
+                    self.command(*args)
+                self.assertEqual(refused.exception.code, 2)
+                for hint in ("--object", "Paths: [[folder/file.md]]", "--scope", "--all-objects"):
+                    self.assertIn(hint, error.getvalue().splitlines()[-1])
+                self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_one_update_replaces_a_legacy_file_object_with_paths_before_classification(self):
+        self.command("add", "notes", "--scope", "Notes", "--source", "vault", "--tier", "immediate", "--exact")
+        with self.db:
+            for table in ("subs", "sub_versions"):
+                self.db.execute(f"""update {table} set objects='["folder/file.md"]'""")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            self.command("update", "notes", "--tier", "pull")
+        scope = "Notes\nPaths: [[folder/file.md]]"
+        self.command("update", "notes", "--if-revision", "1", "--all-objects", "--scope", scope)
+        self.assertEqual([(v["revision"], v["objects"], v["scope"]) for v in self.command("history", "notes")],
+                         [(2, "[]", scope), (1, '["folder/file.md"]', "Notes")])
+        with self.db:
+            self.db.execute("""insert into sources(name,argv,interval) values('vault','["files","vault"]',60)""")
+        self.src = self.db.execute("select * from sources where name='vault'").fetchone()
+        batch = {"time": 100, "text": "Notes", "detail": {"folder": "folder", "changes": {"created": 2},
+                                                          "gaps": [], "jev": "path"}}
+        wanted = {"path": "folder/file.md", "change": "created"}
+        other = {"path": "folder/other.md", "change": "created"}
+        self.page["events"] = [{**batch, "id": "other", "items": [other, {**other, "path": "folder/more.md"}]},
+                               {**batch, "id": "both", "items": [other, wanted]}]
+        self.ingest()
+        with patch.object(watch, "ask_jev", return_value={"q0": {"noul": 1}}) as judge:
+            self.assertTrue(watch.classify(self.db, 101))
+        conversation, = judge.call_args.args[1]["conversations"].values()
+        text, = conversation["messages"].values()
+        self.assertIn(wanted["path"], text)
+        self.assertNotIn(other["path"], text)
+        row, = self.command("read")
+        self.assertEqual((row["native"], row["tier"]), ("both", "pull"))
 
     def test_one_interest_can_judge_a_private_send_and_wake_once_without_a_reply(self):
         self.command("source", "direct", "adapter.py", "tg", "1")

@@ -904,6 +904,8 @@ export default function plugin(bb: BbPluginApi) {
     "bb signals add NAME --scope TEXT [--source ID …] [--object ID|PREFIX* …] [--include-outgoing] [--tier immediate|digest|pull]";
   const updateUsage =
     "bb signals update NAME [--scope TEXT] [--source ID … | --all-sources] [--object ID|PREFIX* … | --all-objects] [--include-outgoing | --no-include-outgoing] [--tier immediate|digest|pull] [--if-revision N]";
+  const filterHelp =
+    "--object filters non-file sources only. For files, put Paths: [[folder/file.md]] on a separate line in --scope. Use --all-objects on update to clear saved object filters.";
   const historyUsage = "bb signals history NAME";
   const reportSummary =
     "This thread’s activity and automatic closures over 7 days, plus all unread matches now";
@@ -916,8 +918,12 @@ export default function plugin(bb: BbPluginApi) {
         summary: "Post or update a result or a decision for «Нужен ты» in this thread",
         usage: CARD_USAGE,
       },
-      { name: "add", summary: "Register an interest", usage: addUsage },
-      { name: "update", summary: "Update an interest in this thread", usage: updateUsage },
+      { name: "add", summary: "Register an interest", usage: `${addUsage} — ${filterHelp}` },
+      {
+        name: "update",
+        summary: "Update an interest in this thread",
+        usage: `${updateUsage} — ${filterHelp}`,
+      },
       {
         name: "history",
         summary: "Read the revisions of an interest in this thread",
@@ -959,6 +965,7 @@ export default function plugin(bb: BbPluginApi) {
             CARD_USAGE,
             addUsage,
             updateUsage,
+            filterHelp,
             historyUsage,
             `bb signals report — ${reportSummary}`,
             "bb signals list | read [ID…] | ack ID… | noise ID… | remove NAME | sources",

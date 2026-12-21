@@ -28,6 +28,7 @@ STATE = HOME / "state" / "signals"
 BB = os.environ.get("BB_CLI") or "bb"
 TIERS = ("immediate", "digest", "pull")
 MASKS = ("Paths:", "Пути Vault:")
+FILE_PATH_HELP = "To filter files, put Paths: [[folder/file.md]] on a separate line in --scope."
 EVIDENCE = 8
 MODEL_TEXT = 1800
 JEV_TIMEOUT = 5
@@ -250,7 +251,7 @@ def paths_mask(scope):
             if not links or line.removeprefix(label).strip() != " ".join(
                 f"[[{p}]]" for p in links
             ):
-                raise ValueError("use Paths: [[folder/file.md]] on a separate line")
+                raise ValueError(FILE_PATH_HELP)
             return {unicodedata.normalize("NFC", p) for p in links}
     return None
 
@@ -439,8 +440,9 @@ def evidence(items, scope, with_text):
     picked = [n for n in ranked[:EVIDENCE] if score(items[n])]
     rest = [n for n in range(len(items)) if n not in picked]
     # Spread the remaining places over the whole list instead of its head.
-    step = len(rest) / max(1, EVIDENCE - len(picked))
-    picked += [rest[int(k * step)] for k in range(min(len(rest), EVIDENCE - len(picked)))]
+    slots = min(len(rest), EVIDENCE - len(picked))
+    step = len(rest) / max(1, slots)
+    picked += [rest[int(k * step)] for k in range(slots)]
     return [items[n] for n in picked], len(items) - len(picked)
 
 
@@ -1238,7 +1240,10 @@ def save_subscription(db, args):
         argv = json.loads(source[0]) if source else []
         if len(argv) != 3 or argv[:2] != ["adapter.py", "tg"]:
             raise ValueError("--include-outgoing requires a registered adapter.py tg ACCOUNT source")
-    paths = paths_mask(scope) if "files:*" in named or any(map(file_source, named)) else None
+    if limits and named and all(map(file_source, named)):
+        raise ValueError(f"File-only interests cannot use --object. {FILE_PATH_HELP} "
+                         "On update, use --all-objects to clear saved object filters.")
+    paths = paths_mask(scope) if any(map(file_source, named)) else None
     fields = ("scope", "sources", "tier", "exact", "objects", "outgoing_since")
     new = (scope, sources, tier, exact, objects, outgoing)
     if old and tuple(old[f] for f in fields) == new:
@@ -1307,7 +1312,7 @@ def main():
         if action in ("add", "update", "history", "remove"):
             p.add_argument("name")
         if action in ("add", "update"):
-            p.add_argument("--scope", required=action == "add")
+            p.add_argument("--scope", required=action == "add", help=FILE_PATH_HELP)
             p.add_argument("--if-revision", type=int)
             p.add_argument("--tier", choices=TIERS)
             sources = p.add_mutually_exclusive_group()
@@ -1319,8 +1324,8 @@ def main():
             p.add_argument("--include-outgoing", action=argparse.BooleanOptionalAction,
                            help="also judge new outgoing messages in one private Telegram chat")
             objects = p.add_mutually_exclusive_group()
-            objects.add_argument("--object", action="append", help="exact object, or a prefix ending with *")
-            objects.add_argument("--all-objects", action="store_true")
+            objects.add_argument("--object", action="append", help="exact ID or prefix ending in * for non-file sources only")
+            objects.add_argument("--all-objects", action="store_true", help="clear saved object filters")
         if action in ("ack", "noise", "read"):
             p.add_argument("ids", nargs="*" if action == "read" else "+", type=int)
         if action == "report":
