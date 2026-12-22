@@ -89,7 +89,7 @@ export const SCREEN_CSS = String.raw`
   &.nx-tab > .btn { margin: 12px 16px; }
 
   /* the left panel */
-  &.nx-side { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+  &.nx-side { display: flex; flex-direction: column; height: 100%; min-width: 0; container: nxs / inline-size; }
   & .t-top { padding: 10px 8px 6px; display: flex; gap: 6px; }
   & .search { flex: 1; min-width: 0; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); padding: 0 9px; outline: none; }
   & .search:focus { border-color: var(--pri); } & .search::placeholder { color: var(--sub); }
@@ -106,6 +106,7 @@ export const SCREEN_CSS = String.raw`
   & .seg { display: flex; margin: 8px 8px 6px; padding: 2px; background: color-mix(in oklab, var(--fg) 7%, var(--bg)); border-radius: 8px; }
   & .seg button { flex: 1; text-align: center; height: 24px; border-radius: 6px; color: var(--mut); font-size: 12.5px; display: flex; gap: 6px; align-items: center; justify-content: center; white-space: nowrap; }
   & .seg button.on { background: var(--bg); color: var(--fg); font-weight: 550; box-shadow: 0 0 0 1px var(--line); }
+  @container nxs (max-width: 210px) { &.nx-side > .seg { display: grid; } }
   & .list { flex: 1; overflow: auto; padding: 2px 6px 12px; }
   & .row { display: flex; align-items: center; gap: 5px; height: 26px; border-radius: 6px; padding-right: 6px; width: 100%; color: var(--fg); position: relative; }
   & .row:hover { background: var(--hover); } & .row.sel { background: var(--sel); box-shadow: inset 2px 0 var(--pri); }
