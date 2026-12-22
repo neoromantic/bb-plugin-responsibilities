@@ -38,8 +38,10 @@ Folders listed in $MGR_HOME/guarded-folders.txt (one per line, relative to the n
 commit changes no file of the notes folder, only its .git: it merges its commit with origin outside the folder
 and pushes the result. "pushed to origin/BRANCH" is printed only after the push went through. A commit that
 origin does not take is refused with the reason (exit 2) and taken back, "nothing committed": the notes stay
-changed and staged, and the same command tries again. If it cannot be taken back, the message says that it
-stays local. Nothing else is ever pushed: with nothing to commit origin is not contacted, and earlier local
+changed and not staged, and the same command tries again. If it cannot be taken back, the message says that it
+stays local. A note with a staged version that is neither its file nor its last commit is refused before
+anything is staged, because the commit would drop that version: stage the file or unstage the note first.
+Nothing else is ever pushed: with nothing to commit origin is not contacted, and earlier local
 commits (made by hand or with --no-push) stay local; the branch then stays apart from origin, as commit says.
 A note that origin changed too is merged there, and commit names it, because origin's copy then differs from
 the folder's. The local branch moves to origin's commit only when the folder already holds origin's files,
@@ -204,8 +206,18 @@ case "$cmd" in
       net() { git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 "$@"; }
       names() { git -c core.quotePath=false "$@"; }
       list() { paste -sd, - | sed "s/,/, /g"; }
-      # A note deleted here may have its deletion staged already; one that HEAD no longer has is done.
+      # A staged version of a note that is neither its file nor its last commit lives only in the index.
+      for f in "$@"; do
+        git diff --quiet -- "$f" || git diff --cached --quiet -- "$f" || {
+          echo "vault-note: $f has a staged version that differs from the file, and a commit would drop it; nothing committed" >&2
+          exit 2
+        }
+      done
+      # A run that fails leaves no note staged: the next run then meets no staged version of its own making.
       notes=()
+      back() { [ $? = 0 ] || [ ${#notes[@]} = 0 ] || git reset -q -- "${notes[@]}" || true; }
+      trap back EXIT
+      # A note deleted here may have its deletion staged already; one that HEAD no longer has is done.
       for f in "$@"; do
         if [ -e "$f" ] || [ -L "$f" ] || [ -n "$(git ls-files -- "$f")" ]; then git add -- "$f"; notes+=("$f")
         elif git cat-file -e "HEAD:$f" 2>/dev/null; then notes+=("$f")

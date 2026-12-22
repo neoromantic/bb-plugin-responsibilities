@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -14,6 +15,9 @@ import { world } from "./world.test-utils";
 const VAULT_NOTE = join(import.meta.dir, "../bin/vault-note");
 const LINES = "первая\nвторая\nтретья\nчетвёртая\nпятая\n";
 const NOISE = "M  Индекс.md\n M Соседняя.md\nMM Частично.md\n?? Черновик.md";
+const TITLE = "Дом О'Нила";
+const SPROUT = `Ответственности/${TITLE}.md`;
+const PARENT = "Ответственности/Ответственности.md";
 
 function tools(w: ReturnType<typeof world>) {
   if (Bun.which("lockf")) return process.env.PATH!;
@@ -22,16 +26,16 @@ function tools(w: ReturnType<typeof world>) {
   return `${join(w.root, "bin")}:${process.env.PATH}`;
 }
 
+const env = (w: ReturnType<typeof world>) => ({
+  PATH: tools(w),
+  HOME: w.root,
+  MGR_HOME: w.home,
+  VAULT_DIR: w.notes,
+  GIT_CONFIG_NOSYSTEM: "1",
+});
+
 function note(w: ReturnType<typeof world>, ...args: string[]) {
-  const done = Bun.spawnSync([VAULT_NOTE, ...args], {
-    env: {
-      PATH: tools(w),
-      HOME: w.root,
-      MGR_HOME: w.home,
-      VAULT_DIR: w.notes,
-      GIT_CONFIG_NOSYSTEM: "1",
-    },
-  });
+  const done = Bun.spawnSync([VAULT_NOTE, ...args], { env: env(w) });
   return {
     code: done.exitCode,
     out: done.stdout.toString().trim(),
@@ -253,13 +257,13 @@ test("vault-note commit refused by a conflict with origin commits nothing, and n
   expect(r.origin("rev-parse", "main")).toBe(tip);
   expect(r.here("rev-parse", "HEAD")).toBe(head);
   expect(existsSync(join(r.w.notes, ".git/MERGE_HEAD"))).toBe(false);
-  expect(r.here("status", "--porcelain")).toBe(`M  Заметка.md\n${NOISE}`);
+  expect(r.here("status", "--porcelain")).toBe(`M Заметка.md\n${NOISE}`);
 
   r.edit("Другая.md", "новая\n");
   expect(r.commit("Другая.md").out).toContain("pushed to origin/main");
   expect(r.origin("show", "--name-only", "--format=", "main^1")).toBe("Другая.md");
   expect(r.origin("show", "main:Заметка.md")).toBe(LINES.replace("вторая", "вторая там").trim());
-  expect(r.here("status", "--porcelain")).toBe(`M  Заметка.md\n${NOISE}`);
+  expect(r.here("status", "--porcelain")).toBe(`M Заметка.md\n${NOISE}`);
 
   r.edit("Заметка.md", `${LINES.replace("вторая", "вторая там")}своя правка\n`);
   expect(r.commit("Заметка.md").code).toBe(0);
@@ -273,13 +277,13 @@ test("vault-note commit refused while origin is out of reach commits nothing, an
   const r = replicas();
   const head = r.here("rev-parse", "HEAD");
   r.edit("Заметка.md", `${LINES}своя правка\n`);
-  rmSync(join(r.w.notes, "Индекс.md"));
+  r.here("rm", "-q", "Индекс.md");
   r.here("remote", "set-url", "origin", join(r.w.root, "missing.git"));
   const offline = r.commit("Заметка.md", "Индекс.md");
   expect(offline).toMatchObject({ code: 2, out: "" });
   expect(offline.err).toContain("vault-note: fetch of origin/main failed; nothing committed");
   expect(r.here("rev-parse", "HEAD")).toBe(head);
-  expect(r.here("status", "--porcelain")).toBe("M  Заметка.md\nD  Индекс.md");
+  expect(r.here("status", "--porcelain")).toBe("M Заметка.md\n D Индекс.md");
 
   r.here("remote", "set-url", "origin", join(r.w.root, "origin.git"));
   const online = r.commit("Заметка.md", "Индекс.md");
@@ -289,6 +293,156 @@ test("vault-note commit refused while origin is out of reach commits nothing, an
   expect(r.origin("ls-tree", "--name-only", "main")).not.toContain("Индекс.md");
   expect(r.commit("Заметка.md", "Индекс.md")).toMatchObject({ code: 0, out: "nothing to commit" });
   expect(r.commit("Нет такой.md").err).toContain("did not match any files");
+
+  r.here("rm", "-q", "Соседняя.md");
+  expect(r.commit("Соседняя.md").out).toContain("pushed to origin/main");
+  expect(r.origin("ls-tree", "--name-only", "main")).not.toContain("Соседняя.md");
+  expect(r.here("status", "--porcelain")).toBe("");
+});
+
+test("vault-note commit refuses a note whose staged version is neither the file nor the last commit, before it stages anything", () => {
+  const r = replicas();
+  const tip = r.origin("rev-parse", "main");
+  r.edit("Заметка.md", `${LINES}только в индексе\n`);
+  r.here("add", "Заметка.md");
+  r.edit("Заметка.md", `${LINES}на диске\n`);
+  r.edit("Соседняя.md", `${LINES}своя правка\n`);
+  const index = r.here("ls-files", "-s");
+
+  const done = r.commit("Соседняя.md", "Заметка.md");
+  expect(done).toEqual({
+    code: 2,
+    out: "",
+    err: "vault-note: Заметка.md has a staged version that differs from the file, and a commit would drop it; nothing committed",
+  });
+  expect(r.here("ls-files", "-s")).toBe(index);
+  expect(r.here("show", ":Заметка.md")).toBe(`${LINES}только в индексе`);
+  expect(r.here("status", "--porcelain")).toBe("MM Заметка.md\n M Соседняя.md");
+  expect(r.here("rev-parse", "HEAD")).toBe(tip);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+
+  r.here("add", "Заметка.md");
+  expect(r.commit("Соседняя.md", "Заметка.md").out).toContain("pushed to origin/main");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}на диске`);
+  expect(r.here("status", "--porcelain")).toBe("");
+});
+
+function sprout(r: ReturnType<typeof replicas>) {
+  const mgr = (...args: string[]) => r.w.mgr(args, { env: env(r.w) });
+  const ok = (...args: string[]) => {
+    const done = mgr(...args);
+    if (done.code !== 0) throw new Error(`mgr ${args.join(" ")}: ${done.err}`);
+    return done.out;
+  };
+  ok("init", "--project", "proj_test");
+  const key = ok(
+    "sprout",
+    "--key",
+    "root",
+    "--title",
+    TITLE,
+    "--what",
+    "быт",
+    "--why",
+    "забота",
+  ).split(":")[0];
+  const thread = ok("thread", key);
+  r.here("add", "Ответственности", "Жизнь целиком");
+  r.here("commit", "-q", "-m", "tree");
+  r.here("push", "-q", "origin", "main");
+  return { mgr, ok, key, thread };
+}
+
+test("sprout rm pushes the removal of the sprout's note to origin and commits nothing else", () => {
+  const r = replicas();
+  const s = sprout(r);
+  const staged = r.noise();
+
+  expect(s.mgr("sprout", "rm", s.key)).toEqual({ code: 0, out: `${s.key}: росток убран`, err: "" });
+  expect(r.origin("show", "--format=%s", "--name-status", "main")).toBe(
+    `bb(${s.key}): убран росток «${TITLE}»\n\nD\t${SPROUT}`,
+  );
+  expect(r.here("rev-parse", "HEAD")).toBe(r.origin("rev-parse", "main"));
+  expect(r.here("diff", "--cached")).toBe(staged);
+  expect(r.here("status", "--porcelain")).toBe(
+    NOISE.replace(" M Соседняя.md", ` M ${PARENT}\n M Соседняя.md`),
+  );
+});
+
+test("sprout rm with origin out of reach still removes the sprout here, says the commit of its note did not go through and names the command that later pushes it", () => {
+  const r = replicas();
+  const s = sprout(r);
+  const head = r.here("rev-parse", "HEAD");
+  r.here("remote", "set-url", "origin", join(r.w.root, "missing.git"));
+
+  const done = s.mgr("sprout", "rm", s.key);
+  expect(done).toMatchObject({ code: 1, out: `${s.key}: росток убран` });
+  expect(done.err).toStartWith(
+    `mgr: ${s.key}: росток убран здесь, но фиксация заметки ${SPROUT} не прошла:\n`,
+  );
+  expect(done.err).toContain("vault-note: fetch of origin/main failed; nothing committed");
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
+  expect(r.here("status", "--porcelain")).toBe(`D "${SPROUT}"\n M ${PARENT}`);
+  expect(s.ok("list")).not.toContain(s.key);
+  expect(r.w.json(join(r.w.home, "state/wiring.json"))).not.toHaveProperty(s.key);
+  expect(r.w.calls()).toContainEqual(["thread", "archive", s.thread, "--json"]);
+  expect(r.w.read(join(r.w.notes, PARENT))).toContain(`Росток «${TITLE}» убран.`);
+
+  r.here("remote", "set-url", "origin", join(r.w.root, "origin.git"));
+  r.w.put(join(r.w.home, "bin/vault-note"), `#!/bin/sh\nexec "${VAULT_NOTE}" "$@"\n`);
+  chmodSync(join(r.w.home, "bin/vault-note"), 0o755);
+  const again = done.err.split("\nПовтори, когда причина устранена: ")[1];
+  const sent = Bun.spawnSync(["/bin/sh", "-c", again], { env: env(r.w) });
+  expect(sent.stdout.toString()).toContain("pushed to origin/main");
+  expect(r.origin("show", "--format=%s", "--name-status", "main")).toBe(
+    `bb(${s.key}): убран росток «${TITLE}»\n\nD\t${SPROUT}`,
+  );
+  expect(r.here("status", "--porcelain")).toBe(`M ${PARENT}`);
+});
+
+test("journal undo of a sprout whose note origin changed too marks it undone and says the removal was refused", () => {
+  const r = replicas();
+  const s = sprout(r);
+  r.elsewhere((folder) => appendFileSync(join(folder, SPROUT), "там дописано\n"));
+  const tip = r.origin("rev-parse", "main");
+  const head = r.here("rev-parse", "HEAD");
+  const entry = JSON.parse(s.ok("journal", "--json")).find(
+    (candidate: { kind: string }) => candidate.kind === "sprout",
+  );
+
+  const done = s.mgr("journal", "undo", entry.id);
+  expect(done.code).toBe(1);
+  expect(done.out).toContain(`${s.key}: росток убран`);
+  expect(done.out).toContain(`${entry.id}: отменено`);
+  expect(done.err).toContain(
+    `vault-note: merge with origin/main failed: both sides changed ${SPROUT}; nothing committed`,
+  );
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
+  expect(s.ok("list")).not.toContain(s.key);
+  expect(
+    JSON.parse(s.ok("journal", "--json")).find(
+      (candidate: { id: string }) => candidate.id === entry.id,
+    ).undone,
+  ).toBeTruthy();
+});
+
+test("sprout rm commits a tracked note locally without an origin and commits nothing for an untracked one", () => {
+  const r = replicas();
+  const s = sprout(r);
+  r.here("remote", "remove", "origin");
+  const other = s
+    .ok("sprout", "--key", "root", "--title", "Сад", "--what", "грядки", "--why", "забота")
+    .split(":")[0];
+
+  expect(s.mgr("sprout", "rm", s.key)).toEqual({ code: 0, out: `${s.key}: росток убран`, err: "" });
+  expect(r.here("show", "--format=%s", "--name-status", "HEAD")).toBe(
+    `bb(${s.key}): убран росток «${TITLE}»\n\nD\t${SPROUT}`,
+  );
+  const head = r.here("rev-parse", "HEAD");
+  expect(s.mgr("sprout", "rm", other)).toEqual({ code: 0, out: `${other}: росток убран`, err: "" });
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
+  expect(existsSync(join(r.w.notes, "Ответственности/Сад.md"))).toBe(false);
 });
 
 test("vault-note commit merges again when its push loses a race", () => {
