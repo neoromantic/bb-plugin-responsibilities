@@ -17,7 +17,7 @@ import {
   WIRING,
   writeIndex,
 } from "../lib/cards";
-import { OWNER_NAME, readJson, today, VAULT, VAULT_NOTE, write, writeJson } from "../lib/home";
+import { at, OWNER_NAME, readJson, today, VAULT, VAULT_NOTE, write, writeJson } from "../lib/home";
 import { record } from "../lib/journal";
 import { caller, ownerOf } from "../lib/node";
 import { parseNote, setFront } from "../lib/vault";
@@ -43,18 +43,16 @@ async function within(cards: Card[], key: string) {
 function commit(path: string, message: string, key: string) {
   if (Bun.spawnSync(["git", "-C", VAULT, "ls-files", "--error-unmatch", "--", path]).exitCode !== 0)
     return;
-  const done = Bun.spawnSync([
-    VAULT_NOTE,
-    "commit",
-    "-m",
-    message,
-    "--key",
-    key,
-    "--zone-ok",
-    "--no-push",
-    path,
-  ]);
-  if (done.exitCode !== 0) throw new Error(`vault-note: ${done.stderr.toString().trim()}`);
+  const args = ["commit", "-m", message, "--key", key, "--zone-ok", path];
+  const done = Bun.spawnSync([VAULT_NOTE, ...args]);
+  if (done.exitCode === 0) return;
+  const again = [at("bin/vault-note"), ...args]
+    .map((word) => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`))
+    .join(" ");
+  console.error(
+    `mgr: ${key}: росток убран здесь, но фиксация заметки ${path} не прошла:\n${done.stderr.toString().trim()}\nПовтори, когда причина устранена: ${again}`,
+  );
+  process.exitCode = 1;
 }
 
 const unknown = (key: string): never => {
@@ -168,7 +166,6 @@ export async function run(argv: string[]) {
   const rest = note.lines.join("\n").replace(/^---\n---(\n|$)/, "");
   if (rest.trim()) write(file, rest);
   else rmSync(file);
-  commit(card.note, `убран росток «${card.title}»`, key);
   const wiring = readJson<Record<string, unknown>>(WIRING, {});
   delete wiring[key];
   writeJson(WIRING, wiring);
@@ -177,4 +174,5 @@ export async function run(argv: string[]) {
   if (parent) addDecision(parent, `- ${today()} — Росток «${card.title}» убран.`);
   writeIndex();
   console.log(`${key}: росток убран`);
+  commit(card.note, `убран росток «${card.title}»`, key);
 }
