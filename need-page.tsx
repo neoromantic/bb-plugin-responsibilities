@@ -60,7 +60,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
   };
   useEffect(() => {
     if (!loading) setSelected(current ?? null);
-  }, [key, loading]);
+  }, [current, loading]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 4800);
