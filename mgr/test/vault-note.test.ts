@@ -19,10 +19,13 @@ const TITLE = "Дом О'Нила";
 const SPROUT = `Ответственности/${TITLE}.md`;
 const PARENT = "Ответственности/Ответственности.md";
 
+function tool(w: ReturnType<typeof world>, name: string, script: string) {
+  w.put(join(w.root, "bin", name), `#!/bin/sh\n${script}\n`);
+  chmodSync(join(w.root, "bin", name), 0o755);
+}
+
 function tools(w: ReturnType<typeof world>) {
-  if (Bun.which("lockf")) return process.env.PATH!;
-  w.put(join(w.root, "bin/lockf"), '#!/bin/sh\nshift 4\nexec "$@"\n');
-  chmodSync(join(w.root, "bin/lockf"), 0o755);
+  if (!Bun.which("lockf")) tool(w, "lockf", 'shift 4\nexec "$@"');
   return `${join(w.root, "bin")}:${process.env.PATH}`;
 }
 
@@ -277,7 +280,7 @@ test("vault-note commit refused while origin is out of reach commits nothing, an
   const r = replicas();
   const head = r.here("rev-parse", "HEAD");
   r.edit("Заметка.md", `${LINES}своя правка\n`);
-  r.here("rm", "-q", "Индекс.md");
+  rmSync(join(r.w.notes, "Индекс.md"));
   r.here("remote", "set-url", "origin", join(r.w.root, "missing.git"));
   const offline = r.commit("Заметка.md", "Индекс.md");
   expect(offline).toMatchObject({ code: 2, out: "" });
@@ -324,6 +327,130 @@ test("vault-note commit refuses a note whose staged version is neither the file 
   r.here("add", "Заметка.md");
   expect(r.commit("Соседняя.md", "Заметка.md").out).toContain("pushed to origin/main");
   expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}на диске`);
+  expect(r.here("status", "--porcelain")).toBe("");
+});
+
+test("vault-note commit refuses a note staged for deletion whose file is here, before it stages anything", () => {
+  const r = replicas();
+  const tip = r.origin("rev-parse", "main");
+  r.here("rm", "-q", "--cached", "Заметка.md");
+  r.edit("Соседняя.md", `${LINES}своя правка\n`);
+  const index = r.here("ls-files", "-s");
+
+  const done = r.commit("Соседняя.md", "Заметка.md");
+  expect(done).toEqual({
+    code: 2,
+    out: "",
+    err: "vault-note: Заметка.md is staged for deletion, but its file is here, and a commit would drop the staged deletion; nothing committed",
+  });
+  expect(r.here("ls-files", "-s")).toBe(index);
+  expect(r.here("status", "--porcelain")).toBe("D  Заметка.md\n M Соседняя.md\n?? Заметка.md");
+  expect(r.here("rev-parse", "HEAD")).toBe(tip);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+
+  rmSync(join(r.w.notes, "Заметка.md"));
+  expect(r.commit("Соседняя.md", "Заметка.md").out).toContain("pushed to origin/main");
+  expect(r.origin("ls-tree", "--name-only", "main")).not.toContain("Заметка.md");
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}своя правка`);
+  expect(r.here("status", "--porcelain")).toBe("");
+});
+
+test("vault-note commit that origin does not take leaves the index as it was, whatever of the notes was staged, and the same command later pushes all of it", () => {
+  const r = replicas();
+  const head = r.here("rev-parse", "HEAD");
+  r.edit("Заметка.md", `${LINES}подготовленная правка\n`);
+  r.edit("Новая.md", "подготовленная новая\n");
+  r.here("add", "Заметка.md", "Новая.md");
+  r.here("rm", "-q", "Индекс.md");
+  r.edit("Намерение.md", "только помечена\n");
+  r.edit("Пропавшая.md", "помечена и стёрта\n");
+  r.here("add", "-N", "Намерение.md", "Пропавшая.md");
+  rmSync(join(r.w.notes, "Пропавшая.md"));
+  r.edit("Соседняя.md", LINES.replace("вторая", "вторая здесь"));
+  r.edit("Черновик.md", "черновик\n");
+  r.edit("Частично.md", `${LINES}в индексе\n`);
+  r.here("add", "Частично.md");
+  r.edit("Частично.md", `${LINES}в индексе\nи после него\n`);
+  const names = [
+    "Заметка.md",
+    "Новая.md",
+    "Индекс.md",
+    "Намерение.md",
+    "Пропавшая.md",
+    "Соседняя.md",
+    "Черновик.md",
+  ];
+  const index = r.here("ls-files", "-s");
+  const status =
+    "M  Заметка.md\nD  Индекс.md\n A Намерение.md\nA  Новая.md\n D Пропавшая.md\n M Соседняя.md\nMM Частично.md\n?? Черновик.md";
+  expect(r.here("status", "--porcelain")).toBe(status);
+
+  r.here("remote", "set-url", "origin", join(r.w.root, "missing.git"));
+  expect(r.commit(...names).err).toContain("fetch of origin/main failed; nothing committed");
+  expect(r.here("ls-files", "-s")).toBe(index);
+  expect(r.here("status", "--porcelain")).toBe(status);
+
+  r.here("remote", "set-url", "origin", join(r.w.root, "origin.git"));
+  r.elsewhere((folder) =>
+    writeFileSync(join(folder, "Соседняя.md"), LINES.replace("вторая", "вторая там")),
+  );
+  expect(r.commit(...names)).toMatchObject({
+    code: 2,
+    err: "vault-note: merge with origin/main failed: both sides changed Соседняя.md; nothing committed",
+  });
+  expect(r.here("ls-files", "-s")).toBe(index);
+  expect(r.here("status", "--porcelain")).toBe(status);
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
+
+  r.edit("Соседняя.md", `${LINES.replace("вторая", "вторая там")}своя правка\n`);
+  expect(r.commit(...names).out).toContain("pushed to origin/main");
+  expect(r.origin("ls-tree", "--name-only", "main")).toBe(
+    "data\nЗаметка.md\nНамерение.md\nНовая.md\nСоседняя.md\nЧастично.md\nЧерновик.md",
+  );
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}подготовленная правка`);
+  expect(r.origin("show", "main:Новая.md")).toBe("подготовленная новая");
+  expect(r.origin("show", "main:Намерение.md")).toBe("только помечена");
+  expect(r.origin("show", "main:Соседняя.md")).toBe(
+    `${LINES.replace("вторая", "вторая там")}своя правка`,
+  );
+  expect(r.origin("show", "main:Черновик.md")).toBe("черновик");
+  expect(r.origin("show", "main:Частично.md")).toBe(LINES.trim());
+  expect(r.here("show", ":Частично.md")).toBe(`${LINES}в индексе`);
+  expect(r.here("status", "--porcelain")).toBe("D Пропавшая.md\nMM Частично.md");
+});
+
+test("vault-note commit that origin does not take says which note stays staged: one staged again meanwhile, or one whose index entry it cannot put back", () => {
+  const r = replicas();
+  const git = Bun.which("git")!;
+  const failing = (when: string) =>
+    tool(r.w, "git", `case " $* " in ${when} exit 1;; esac\nexec "${git}" "$@"`);
+  r.edit("Заметка.md", `${LINES}своя правка\n`);
+  r.edit("Соседняя.md", `${LINES}своя правка\n`);
+  r.w.put(join(r.w.root, "meanwhile"), `${LINES}подготовлено тем временем\n`);
+  const meanwhile = r.here("hash-object", "-w", join(r.w.root, "meanwhile"));
+
+  failing(`*" fetch "*) "${git}" update-index --cacheinfo 100644,${meanwhile},Заметка.md;`);
+  expect(r.commit("Заметка.md", "Соседняя.md")).toEqual({
+    code: 2,
+    out: "",
+    err: "vault-note: Заметка.md was staged again during the run and stays as staged\nvault-note: fetch of origin/main failed; nothing committed",
+  });
+  expect(r.here("show", ":Заметка.md")).toBe(`${LINES}подготовлено тем временем`);
+  expect(r.here("status", "--porcelain")).toBe("MM Заметка.md\n M Соседняя.md");
+
+  r.here("add", "Заметка.md");
+  failing('*" fetch "*|*" update-index "*)');
+  expect(r.commit("Заметка.md", "Соседняя.md")).toEqual({
+    code: 2,
+    out: "",
+    err: "vault-note: Соседняя.md stays staged: its index entry could not be put back\nvault-note: fetch of origin/main failed; nothing committed",
+  });
+  expect(r.here("status", "--porcelain")).toBe("M  Заметка.md\nM  Соседняя.md");
+
+  rmSync(join(r.w.root, "bin/git"));
+  expect(r.commit("Заметка.md", "Соседняя.md").out).toContain("pushed to origin/main");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}своя правка`);
   expect(r.here("status", "--porcelain")).toBe("");
 });
 
