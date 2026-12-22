@@ -136,6 +136,7 @@ export function ReviewFields({
           <input
             className="search"
             style={{ flex: "0 1 220px", height: 26 }}
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- the user has just opened this field with the button it replaces
             autoFocus
             value={other}
             onChange={(event) => setOther(event.target.value)}
@@ -429,6 +430,7 @@ function Scheme({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- a new selection, also one made by navigation, ends the try-out
   useEffect(() => setTried(null), [selected]);
   const page = sheet(ix, new Map([...Object.entries(ix.board.layout), ...moved]));
   const fit = width ? Math.min(1, (width - 22) / page.width) : 1;
@@ -495,6 +497,7 @@ function Scheme({
       <div className="dgbox">
         <div className="dgw" ref={wrap} onPointerDown={(event) => down(event, null)}>
           <div className="dgs" style={{ width: page.width * scale, height: page.height * scale }}>
+            {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a click on the empty canvas clears the selection; the blocks on it are buttons */}
             <div
               className="dg"
               style={{ width: page.width, height: page.height, transform: `scale(${scale})` }}

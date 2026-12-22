@@ -14,23 +14,22 @@ export function VoiceIntro({
   start(): void;
   close(): void;
 }) {
+  const unsupported =
+    !window.isSecureContext ||
+    !navigator.mediaDevices?.getUserMedia ||
+    !window.AudioContext ||
+    !window.AudioWorkletNode;
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(
+    unsupported ? "Открой BB по HTTPS в браузере с поддержкой микрофона и Web Audio." : "",
+  );
   useEffect(() => {
-    if (
-      !window.isSecureContext ||
-      !navigator.mediaDevices?.getUserMedia ||
-      !window.AudioContext ||
-      !window.AudioWorkletNode
-    ) {
-      setError("Открой BB по HTTPS в браузере с поддержкой микрофона и Web Audio.");
-      return;
-    }
+    if (unsupported) return;
     actions
       .voiceReady()
       .then(() => setReady(true))
       .catch((cause) => setError(message(cause)));
-  }, [actions]);
+  }, [actions, unsupported]);
   return (
     <Sheet
       title="Голосовой режим"
@@ -102,9 +101,11 @@ export function InstructionBox({
   const uncertain = item.receipt?.status === "uncertain";
   const sensitive = secretInput.test(text.trim());
 
+  const voicing = !!voice;
   useEffect(() => {
-    if (!open || voice || obsolete) return;
+    if (!open || voicing || obsolete) return;
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the old address must go before the new lookup, or a send could reach the old thread
     setAddress(undefined);
     setPicked("");
     actions
@@ -118,7 +119,8 @@ export function InstructionBox({
     return () => {
       active = false;
     };
-  }, [open, !!voice, obsolete, retry]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a queue refresh makes a new item for the same card: asking again would drop the picked recipient
+  }, [open, voicing, obsolete, retry]);
 
   useEffect(() => {
     const field = box.current;

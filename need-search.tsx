@@ -116,6 +116,7 @@ export function NeedSearch({
   const [selected, setSelected] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const pasted = useRef(false);
+  // eslint-disable-next-line react-hooks/purity -- only drops posts that have expired by the time the search is drawn
   const hits = open ? searchNeeds(queue, query, Date.now()) : [];
   const hit = hits.length === 1 ? hits[0] : hits.find((h) => token(h.item) === selected);
   useEffect(() => {
@@ -124,6 +125,7 @@ export function NeedSearch({
   useEffect(() => {
     if (pasted.current && hits.length === 1) input.current?.blur();
     pasted.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new query counts: a queue refresh must not take the focus from the field
   }, [query]);
   if (!open) return null;
   const groups = Map.groupBy(hits, (h) => h.item.section + ":" + (h.link?.label ?? h.item.source));

@@ -220,18 +220,15 @@ export async function run(argv: string[]) {
 
   let executors: Executor[] | Error = [];
   if (card.thread) {
-    const threads = await bb([
-      "thread",
-      "list",
-      "--parent-thread",
-      card.thread,
-      "--include-hidden",
-    ]).catch((error: Error) => error);
+    const threads: (Executor & { archivedAt?: number | null; visibility?: string })[] | Error =
+      await bb(["thread", "list", "--parent-thread", card.thread, "--include-hidden"]).catch(
+        (error: Error) => error,
+      );
     const nodeThreads = new Set(cards.map((other) => other.thread));
     const owned = dispatched();
     if (!(threads instanceof Error)) {
       const activeIds = new Set(
-        threads.filter((thread: any) => !thread.archivedAt).map((thread: any) => thread.id),
+        threads.filter((thread) => !thread.archivedAt).map((thread) => thread.id),
       );
       if (threads.length < 50) {
         const stale = Object.entries(owned)
@@ -244,7 +241,7 @@ export async function run(argv: string[]) {
       threads instanceof Error
         ? threads
         : threads.filter(
-            (thread: any) =>
+            (thread) =>
               !thread.archivedAt &&
               !nodeThreads.has(thread.id) &&
               (thread.visibility !== "hidden" || owned[thread.id]?.key === card.key),

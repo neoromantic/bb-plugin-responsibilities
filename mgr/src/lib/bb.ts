@@ -14,6 +14,5 @@ export async function bb(args: string[], options: { stdin?: string; timeout?: nu
     throw new Error(
       `bb ${args.slice(0, 2).join(" ")}: ${proc.signalCode ? "timed out" : err.trim() || out.trim() || `exit ${code}`}`,
     );
-  const parsed: any = JSON.parse(out);
-  return parsed;
+  return JSON.parse(out);
 }

@@ -33,11 +33,14 @@ function History({
 }) {
   const [rows, setRows] = useState<SubscriptionRevision[]>();
   const [error, setError] = useState("");
+  const { subscriptionHistory } = actions;
   useEffect(() => {
     let current = true;
-    actions.subscriptionHistory(sub.thread, sub.name).then(
+    subscriptionHistory(sub.thread, sub.name).then(
       (result) => {
-        if (current) setRows(result);
+        if (!current) return;
+        setRows(result);
+        setError("");
       },
       (cause) => {
         if (current) setError(message(cause));
@@ -46,7 +49,7 @@ function History({
     return () => {
       current = false;
     };
-  }, [actions.subscriptionHistory, sub.thread, sub.name, sub.revision]);
+  }, [subscriptionHistory, sub.thread, sub.name, sub.revision]);
   if (error) return <p role="alert">История недоступна · {error}</p>;
   if (!rows) return <p role="status">Загрузка истории…</p>;
   if (!rows.length) return <p>История пуста.</p>;

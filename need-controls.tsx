@@ -175,6 +175,7 @@ export function Sheet({
     return () => dialog.close();
   }, []);
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog has to handle Escape and a click on its backdrop; Close does the same
     <dialog
       ref={ref}
       aria-label={title}

@@ -314,6 +314,7 @@ export function SourceDirectory({
         break;
       default: {
         if (event.key.length !== 1 || event.key === "/") return;
+        // eslint-disable-next-line react-hooks/purity -- runs on a key press, not during render
         const now = Date.now();
         const text =
           (now - typeahead.current.at < 650 ? typeahead.current.text : "") +
@@ -330,6 +331,7 @@ export function SourceDirectory({
     event.stopPropagation();
   }
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- / and Escape bubble here from the search field, the tree and the buttons
     <div
       className="monitor-workspace source-workspace"
       onKeyDown={(e) => {
@@ -389,6 +391,7 @@ export function SourceDirectory({
               }}
             />
           </div>
+          {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- focus is on the treeitems, one of which is always the tab stop */}
           <div
             className="source-tree"
             role="tree"
@@ -418,6 +421,7 @@ export function SourceDirectory({
                   data-source-key={key}
                   data-title={group}
                 >
+                  {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- the treeitem around it has the focus, and the tree handles Enter, Space and arrows */}
                   <div
                     className={`source-group${current ? " contains-current" : ""}`}
                     onClick={() => {

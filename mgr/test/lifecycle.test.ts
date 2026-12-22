@@ -10,7 +10,7 @@ function dispatchedChild(flags: string[] = [], threads: Thread[] = []) {
   const id: string = JSON.parse(done.out).threadId;
   w.setState((state) =>
     Object.assign(
-      state.threads.find((one: Thread) => one.id === id),
+      state.threads.find((one: Thread) => one.id === id)!,
       { status: "idle", output: "Готово: отчёт в report.md" },
     ),
   );
@@ -46,7 +46,7 @@ function worktree(w: World, id: string) {
   git(repo, "worktree", "add", "-q", "-b", "task", path);
   w.setState(
     (state) =>
-      (state.threads.find((one: Thread) => one.id === id).environment = {
+      (state.threads.find((one: Thread) => one.id === id)!.environment = {
         id: "env_child",
         path,
         isWorktree: true,
@@ -130,7 +130,7 @@ test("dispatch checks quota, ignores stale parent history unless --quote-msg is 
   expect(w.prompt(quoted.threadId)).toContain("Точная цитата для задачи");
   expect(w.prompt(quoted.threadId)).toContain("Цитата из другого треда");
 
-  w.setState((state) => (state.threads[0].canSpawnChild = false));
+  w.setState((state) => (state.threads[0]!.canSpawnChild = false));
   expect(run().reason).toContain("hierarchy limit");
   expect(w.calls().filter((c) => c[1] === "spawn")).toHaveLength(2);
 });
@@ -343,7 +343,7 @@ test("ctx prunes archived dispatched children and dispatch appends dispatch-log.
   const first = JSON.parse(w.mgr(["dispatch", "--prompt", "Раз"], { thread: node }).out).threadId;
   const second = JSON.parse(w.mgr(["dispatch", "--prompt", "Два"], { thread: node }).out).threadId;
   w.setState((state) => {
-    state.threads.find((t: Thread) => t.id === first).archivedAt = Date.now();
+    state.threads.find((t: Thread) => t.id === first)!.archivedAt = Date.now();
   });
   const ctx = w.mgr(["ctx", "root"]).out;
   expect(ctx).toContain(second);
@@ -406,10 +406,10 @@ test("E3: a child that finished while its owner was busy is closed later; one ar
   const late = JSON.parse(second.out).threadId;
   w.setState((state) => {
     Object.assign(
-      state.threads.find((one: Thread) => one.id === late),
+      state.threads.find((one: Thread) => one.id === late)!,
       { status: "idle" },
     );
-    state.threads.find((one: Thread) => one.id === id).archivedAt = 1;
+    state.threads.find((one: Thread) => one.id === id)!.archivedAt = 1;
   });
   expect(w.mgr(["close", id], { thread: "thr_owner" }).out).toBe(`${id} is archived already`);
   expect(w.mgr(["close", late], { thread: "thr_owner" }).out).toBe(`${late} archived`);
@@ -434,14 +434,16 @@ const refusals: [string, (w: World, id: string) => string | void, string, string
   [
     "E6: a child still working",
     (w, id) =>
-      w.setState((state) => (state.threads.find((one: Thread) => one.id === id).status = "active")),
+      w.setState(
+        (state) => (state.threads.find((one: Thread) => one.id === id)!.status = "active"),
+      ),
     "идёт работа (active)",
   ],
   [
     "E6: a child with queued messages",
     (w, id) =>
       w.setState(
-        (state) => (state.threads.find((one: Thread) => one.id === id).queuedMessageCount = 2),
+        (state) => (state.threads.find((one: Thread) => one.id === id)!.queuedMessageCount = 2),
       ),
     "в его очереди",
   ],
@@ -486,12 +488,12 @@ const refusals: [string, (w: World, id: string) => string | void, string, string
   [
     "E8: an open executor below it",
     (w, id) => {
-      w.setState((state) => (state.threads.find((one: Thread) => one.id === id).status = "idle"));
+      w.setState((state) => (state.threads.find((one: Thread) => one.id === id)!.status = "idle"));
       const grand = JSON.parse(
         w.mgr(["dispatch", "--prompt", "Подзадача"], { thread: id }).out,
       ).threadId;
       w.setState(
-        (state) => (state.threads.find((one: Thread) => one.id === grand).status = "idle"),
+        (state) => (state.threads.find((one: Thread) => one.id === grand)!.status = "idle"),
       );
     },
     "открыт исполнитель",
@@ -541,7 +543,7 @@ test.each([
   ["keep", "Нужно от тебя решение по карте."],
 ])("E7: %s the child after this report: %s", (action, output) => {
   const { w, id } = dispatchedChild();
-  w.setState((state) => (state.threads.find((one: Thread) => one.id === id).output = output));
+  w.setState((state) => (state.threads.find((one: Thread) => one.id === id)!.output = output));
   const done = w.mgr(["close", id], { thread: "thr_owner" });
   expect(done.code).toBe(action === "close" ? 0 : 1);
   expect(archived(w, id)).toBe(action === "close");

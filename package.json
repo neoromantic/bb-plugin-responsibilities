@@ -88,11 +88,11 @@
   "type": "module",
   "scripts": {
     "build": "BB_CLI= bb plugin build",
-    "check": "bun fmt --check && bun run lint && tsc --noEmit && tsc --noEmit -p mgr && bun run check:knip",
-    "lint": "oxlint --deny-warnings",
+    "check": "bun fmt --no-script --check && bun run lint && tsc --noEmit && tsc --noEmit -p mgr && bun run check:knip",
+    "lint": "bun lint --no-script --threads=4 --deny-warnings",
     "test": "bun test",
     "test:e2e": "python3 -B -m unittest discover -s signals && python3 -B -m unittest discover -s signals/project_sources -t signals/project_sources",
-    "check:knip": "knip"
+    "check:knip": "bun --bun knip"
   },
   "dependencies": {
     "@get-bb/plugin-sdk": "0.6.157",
@@ -102,13 +102,12 @@
     "@interfere/landmines": "0.1.0",
     "@tailwindcss/node": "4.3.0",
     "@tailwindcss/oxide": "4.3.0",
-    "@types/bun": "1.3.13",
+    "@types/bun": "1.5.0",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "bb-app": "0.50.1",
     "esbuild": "0.28.1",
     "knip": "6.45.1",
-    "oxlint": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.0",
@@ -136,5 +135,14 @@
       "./assets/nodes-rhythms.png"
     ]
   },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.5.0",
+  "packageExtensions": {
+    "@interfere/landmines": {
+      "peerDependenciesMeta": {
+        "oxlint": {
+          "optional": true
+        }
+      }
+    }
+  }
 }
