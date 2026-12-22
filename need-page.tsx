@@ -59,6 +59,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
     setNotice(null);
   };
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pins the latest copy of the card, so it stays open after a queue refresh drops it
     if (!loading) setSelected(current ?? null);
   }, [current, loading]);
   useEffect(() => {
@@ -119,11 +120,13 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
   useEffect(() => {
     if (obsolete && audio.current && !session?.sending)
       stop("Карточка изменилась. Проверь черновик перед отправкой.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the change of the card counts: the end of a send is handled by the voice session
   }, [obsolete]);
   useEffect(() => {
     const mic = audio.current;
     if (!mic) return;
     if (!current || obsolete || (draft && draft.version !== current.version)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- stop() closes the microphone, which cannot be done during render
       stop("Карточка изменилась. Проверь черновик перед отправкой.");
       return;
     }
@@ -151,6 +154,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
       .catch((cause) => {
         if (!mic.signal.aborted) stop("Голосовой режим выключен. " + message(cause));
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one voice run per card: a rerun on a queue refresh would read the card again and lose the dictation
   }, [session, key]);
   const restore = async (item: NeedItem) => {
     setBusy(true);
@@ -180,6 +184,7 @@ export function NeedPage({ ix, queue, actions }: { ix: Index; queue: Queue; acti
             : "Разобрано";
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- arrow keys bubble here from the buttons of the pane, which itself takes no focus
     <div
       className="nd-pane"
       onKeyDown={(e) => {

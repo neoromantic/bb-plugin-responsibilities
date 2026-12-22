@@ -428,6 +428,7 @@ export function Twist({
   setUi(next: Ui): void;
 }) {
   return hasKids ? (
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- sits in the row button, which cannot hold a second focusable control
     <span
       className="tw"
       role="button"
@@ -470,6 +471,7 @@ export function Sidebar({
         : null;
   useEffect(() => {
     if (lens && lens !== ui.lens) setUi({ ...ui, lens });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the lens follows navigation only, or it would undo the owner's own switch
   }, [subPath]);
   const twist = (id: string, hasKids: boolean, open: boolean) => (
     <Twist id={id} hasKids={hasKids} open={open} ui={ui} setUi={setUi} />
@@ -770,11 +772,13 @@ export function Page({
   const ix = new Index(board, now);
   const at = route(subPath);
   const [card, setCard] = useState(false);
-  const [picked, setPicked] = useState<string | null>(at.page === "life" ? at.selected : null);
+  const linked = at.page === "life" ? at.selected : null;
+  const [picked, setPicked] = useState<string | null>(linked);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- navigation closes the card; a key would remount the whole page and lose its state
     setCard(false);
-    setPicked(at.page === "life" ? at.selected : null);
-  }, [subPath]);
+    setPicked(linked);
+  }, [subPath, linked]);
   const toggle = () => setCard(!card);
   let centre: ReactNode;
   let side: ReactNode = null;
@@ -1346,6 +1350,7 @@ export function LevelSection({
 }) {
   const [chosen, setChosen] = useState<Level | null>(null);
   const { error, run } = useRun();
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved level has arrived, so the optimistic choice ends
   useEffect(() => setChosen(null), [node.level]);
   const level = chosen ?? node.level ?? "спит";
   return (
@@ -1385,6 +1390,7 @@ export function LevelSection({
 export function RhythmSection({ ix, node, actions }: { ix: Index; node: Node; actions: Actions }) {
   const [chosen, setChosen] = useState<Node["rhythm"]>(undefined);
   const { error, run } = useRun();
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved rhythm has arrived, so the optimistic choice ends
   useEffect(() => setChosen(undefined), [node.rhythm]);
   const rhythm = chosen === undefined ? (node.rhythm ?? null) : chosen;
   const own = rhythm !== null && !(RHYTHMS as readonly unknown[]).includes(rhythm);

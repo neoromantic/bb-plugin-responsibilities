@@ -110,6 +110,17 @@ export const thread = (id: string, parentThreadId: string | null, extra: Partial
     ...extra,
   }) satisfies Thread;
 
+type State = {
+  threads: Thread[];
+  history: Record<string, unknown[]>;
+  interactions: Record<string, unknown[]>;
+  messages?: Record<string, unknown[]>;
+  automations?: unknown[];
+  pool?: unknown;
+  looks?: unknown;
+  neverIdle?: boolean;
+};
+
 export function world(threads: Thread[] = []) {
   const root = mkdtempSync(join(tmpdir(), "mgr-"));
   folders.push(root);
@@ -136,8 +147,8 @@ export function world(threads: Thread[] = []) {
     read: (path: string) => readFileSync(path, "utf8"),
     json: (path: string) => JSON.parse(readFileSync(path, "utf8")),
     state,
-    setState: (change: (value: any) => void) => {
-      const value = state();
+    setState: (change: (value: State) => void) => {
+      const value: State = state();
       change(value);
       writeFileSync(join(fixture, "state.json"), JSON.stringify(value));
     },

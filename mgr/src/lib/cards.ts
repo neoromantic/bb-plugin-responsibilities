@@ -105,11 +105,11 @@ export const sectionOrder = (card: Card) => {
 
 let models: { node?: string; asleep?: string; value?: string } | undefined;
 export function nodeModel(card: Card) {
-  models ??= {
-    node: readFront(RULES).front.model,
-    asleep: readFront(RULES).front.asleep,
-    value: readFront(roleFile("value")!).front.model,
-  };
+  if (!models) {
+    const rules = readFront(RULES).front as { model?: string; asleep?: string };
+    const value = readFront(roleFile("value")!).front as { model?: string };
+    models = { node: rules.model, asleep: rules.asleep, value: value.model };
+  }
   if (card.model) return card.model;
   if (card.kind !== "responsibility") return models.value;
   return (card.level === "спит" && models.asleep) || models.node;
@@ -167,7 +167,7 @@ function toCard(path: string, text: string, wiring: Wiring) {
       .filter((field) => note.front[field] != null)
       .map((field) => [field, note.front[field]]),
   );
-  const inside =
+  const inside: unknown[] =
     front.parent == null
       ? []
       : note.front.kind !== "responsibility" && Array.isArray(front.parent)

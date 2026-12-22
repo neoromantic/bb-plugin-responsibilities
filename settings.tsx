@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   experimental_useRpcQuery as useRpcQuery,
   useBbNavigate,
@@ -30,7 +30,9 @@ const INPUT =
 
 function useEvery(ms: number, act: () => unknown) {
   const latest = useRef(act);
-  latest.current = act;
+  useLayoutEffect(() => {
+    latest.current = act;
+  });
   useEffect(() => {
     const timer = setInterval(() => latest.current(), ms);
     return () => clearInterval(timer);
@@ -323,6 +325,7 @@ function Files() {
               >
                 <span className="flex items-baseline gap-2">
                   <span>{folder.name}</span>
+                  {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- a mouse shortcut inside the row button, which cannot hold a second control */}
                   <span
                     className="font-mono text-xs text-muted-foreground"
                     title="Copy"

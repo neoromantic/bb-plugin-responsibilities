@@ -461,7 +461,9 @@ function ReviewSettings({
   const scheduleRun = useRun();
   const modeRun = useRun();
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved schedule has arrived, so the optimistic choice ends
   useEffect(() => setChosenSchedule(null), [review.schedule]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved mode has arrived, so the optimistic choice ends
   useEffect(() => setChosenMode(null), [review.mode]);
 
   const schedule = chosenSchedule ?? review.schedule;
@@ -569,25 +571,27 @@ export function ReviewTab({
   const headingRefs = useRef(new Map<string, HTMLHeadingElement>());
   const runButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusAfter = useRef<string | null>(null);
+  const listed = roles.data?.proposals;
+  const count = listed?.length;
 
   useEffect(() => {
-    if (!selectedId || !roles.data) return;
+    if (!selectedId || count === undefined) return;
     const target = headingRefs.current.get(selectedId);
     if (!target) return;
     const card = target.closest("article");
     card?.scrollIntoView?.({ block: "nearest" });
     target.focus();
-  }, [selectedId, roles.data?.proposals.length]);
+  }, [selectedId, count]);
 
   useEffect(() => {
     const resolvedId = pendingFocusAfter.current;
-    if (!resolvedId || !roles.data) return;
-    if (roles.data.proposals.some((item) => item.id === resolvedId)) return;
+    if (!resolvedId || !listed) return;
+    if (listed.some((item) => item.id === resolvedId)) return;
     pendingFocusAfter.current = null;
-    const first = roles.data.proposals[0];
+    const first = listed[0];
     if (first) headingRefs.current.get(first.id)?.focus();
     else runButtonRef.current?.focus();
-  }, [roles.data?.proposals]);
+  }, [listed]);
 
   if (!roles.data && roles.error) {
     return (
@@ -937,6 +941,7 @@ function HistoryRow({
             </>
           )}
           {!entry.undone && entry.later > 0 && confirmRestore && (
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape bubbles here from the buttons of the question, and Cancel does the same
             <div
               className="rl-confirm"
               role="group"
@@ -1038,6 +1043,7 @@ export function HistoryTab({
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new request starts, so the error of the last one goes
     setError(null);
     actions.roleHistory(slugFilter ? { slug: slugFilter } : {}).then(
       (res) => {

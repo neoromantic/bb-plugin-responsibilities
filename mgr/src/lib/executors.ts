@@ -113,10 +113,14 @@ export function ownership(
   return null;
 }
 
+type Interaction = {
+  status: string;
+  payload?: { title?: string | null; questions?: { prompt: string }[] };
+};
+
 async function pendingIn(threadId: string) {
-  const found = (await bb(["thread", "interactions", "list", threadId])).find(
-    (item: any) => item.status === "pending" || item.status === "resolving",
-  );
+  const items: Interaction[] = await bb(["thread", "interactions", "list", threadId]);
+  const found = items.find((item) => item.status === "pending" || item.status === "resolving");
   return found
     ? clip(found.payload?.title ?? found.payload?.questions?.[0]?.prompt ?? "без заголовка", 80)
     : null;

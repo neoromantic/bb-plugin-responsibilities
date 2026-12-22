@@ -312,7 +312,7 @@ With Nodes on, the plugin runs the bundled `mgr` (Bun) and the signals runtime (
 
 ## Develop
 
-Use Bun 1.4.5 and Node 24, and Python 3.11 or later for the signals tests (the runtime itself runs on 3.9). The lockfile pins BB 0.50.1, SDK 0.6.157 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
+Use Bun 1.5, Node 24 for the `bb` CLI, and Python 3.11 or later for the signals tests (the runtime itself runs on 3.9). The lockfile pins BB 0.50.1, SDK 0.6.157 and the build tools. BB must be available for `bb plugin build`; `bun run build` uses the pinned local CLI.
 
 ```sh
 bun install --frozen-lockfile
@@ -324,7 +324,7 @@ bun run build
 
 `bun test` covers the plugin and `mgr`; `bun run test:e2e` runs the signals runtime's `unittest` suites, including real FSEvents recordings on macOS.
 
-`bun run check` runs the format check (`bun fmt`), the linter (oxlint with the [landmines](https://github.com/interfere-inc/landmines) rules), the type checks of the plugin and `mgr`, and [Knip](https://knip.dev) for unused files and dependencies. `bun fmt` formats the repo. The landmines rules need Node 22.18 or later on `PATH`. `.oxlintrc.devkit.jsonc` is the shared [devkit](https://github.com/neoromantic/devkit) lint config; this repo's lint exceptions go in `.oxlintrc.json`. CI runs the same check, build and tests on every pull request. See [AGENTS.md](AGENTS.md) for project notes and the release steps, and [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests.
+`bun run check` runs the format check (`bun fmt`), the linter (`bun lint` with the [landmines](https://github.com/interfere-inc/landmines) rules), the type checks of the plugin and `mgr`, and [Knip](https://knip.dev) for unused files and dependencies. `bun fmt` formats the repo. The lint settings are in `bunfig.toml`: the block between the `devkit:lint` marks is the shared [devkit](https://github.com/neoromantic/devkit) config, so don't edit it here; this repo's exceptions go in `[[lint.overrides]]` below it. CI runs the same check, build and tests on every pull request. See [AGENTS.md](AGENTS.md) for project notes and the release steps, and [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests.
 
 Build output is generated in `dist/`; the npm allowlist includes runtime sources, the bundled `mgr/` and `signals/` runtimes and prebuilt bundles, without source maps. A Git install ships the whole repository tree. The same build on a clean frozen-lock install must produce identical bundle bytes.
 

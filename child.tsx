@@ -44,6 +44,7 @@ export function ChildComposer() {
   const [focus, setFocus] = useState(0);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- another parent opens a new composer, so the error of the last one goes
     setError(null);
     if (!parent) return;
     const timer = setTimeout(() => setFocus((n) => n + 1), 50);
@@ -66,6 +67,7 @@ export function ChildComposer() {
   };
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- a scrim, not a control: the Close button does the same from the keyboard
     <div
       data-resp-child=""
       onMouseDown={(event) => event.target === event.currentTarget && openChildComposer(null)}

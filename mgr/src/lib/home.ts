@@ -31,8 +31,8 @@ export const roleFile = (role: string) =>
 
 export function splitFront(text: string) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  const found: { front: Record<string, any>; body: string } = match
-    ? { front: Bun.YAML.parse(match[1]) ?? {}, body: match[2] }
+  const found: { front: Record<string, unknown>; body: string } = match
+    ? { front: (Bun.YAML.parse(match[1]) ?? {}) as Record<string, unknown>, body: match[2] }
     : { front: {}, body: text };
   return found;
 }

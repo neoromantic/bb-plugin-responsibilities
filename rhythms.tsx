@@ -184,18 +184,16 @@ const LABELS: [RhythmRow["by"], string, string][] = [
   ["owner", "подтверждён тобой", "твой"],
   ["delegated", "выбран по поручению", "по поручению"],
 ];
+const DUE = <path className="tk" d="M6 2V10" />;
+const GAP = <rect className="gap" y="1" width="12" height="10" rx="2" />;
 const SIGNS: [ReactNode, string, string][] = [
   [shape("now", 6, 6), "взгляд: обновил «Сейчас»", "взгляд"],
   [shape("same", 6, 6), "взгляд: карточка не менялась", "карточка та же"],
   [shape("asked", 6, 6), "взгляд: спросил тебя", "вопрос тебе"],
   [shape("unfinished", 6, 6), "взгляд не завершён", "не завершён"],
   [shape("run", 6, 6), "другой ход — причина плагину не видна", "другой ход"],
-  [<path className="tk" d="M6 2V10" />, "срок по ритму", "срок"],
-  [
-    <rect className="gap" y="1" width="12" height="10" rx="2" />,
-    "нет наблюдений",
-    "нет наблюдений",
-  ],
+  [DUE, "срок по ритму", "срок"],
+  [GAP, "нет наблюдений", "нет наблюдений"],
 ];
 
 /** «Ритмы»: the whole tree of responsibilities with each rhythm, the looks that took place and the next due. */

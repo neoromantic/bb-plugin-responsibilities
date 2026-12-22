@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import {
   definePluginApp,
   experimental_THREAD_ACTION_GROUPS,
@@ -111,7 +111,9 @@ function Responsibilities() {
     minimum: Number(values?.recentMinimum ?? RECENT_DEFAULTS.minimum),
   };
   const latest = useRef({ threads, attention, managers, current, openThreadId, recent });
-  latest.current = { threads, attention, managers, current, openThreadId, recent };
+  useLayoutEffect(() => {
+    latest.current = { threads, attention, managers, current, openThreadId, recent };
+  });
   const schedule = useRef(() => {});
   useSeenWhileShown(openThreadId, attention);
   const { plugins } = useSdk();

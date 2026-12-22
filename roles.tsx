@@ -130,6 +130,7 @@ function Confirm({
   }, [cancelRef]);
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape bubbles here from the buttons of the question, and Cancel does the same
     <div
       className="rl-confirm"
       role="group"
@@ -967,6 +968,7 @@ function RoleForm({
         ))}
       </datalist>
 
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the save shortcut bubbles here from the fields; the submit button does the same */}
       <form
         ref={formRef}
         className="rl-form"
@@ -1257,6 +1259,7 @@ function Catalog({
 
   useEffect(() => {
     if (!focusFirstRow || !roles.data || at.view !== "catalog" || at.selected !== null) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a one-time request to move the focus, spent once the list is on screen
     setFocusFirstRow(false);
     requestAnimationFrame(() => {
       if (isNarrow()) {
@@ -1586,6 +1589,7 @@ function Catalog({
   }
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- shortcuts bubble here from the search field, the list and the buttons
     <div className="monitor-workspace" onKeyDown={handleWorkspaceKey}>
       <div className={`monitor-grid rl-grid${hasSelection ? " has-selection" : ""}`}>
         <aside className="monitor-directory">
@@ -1751,6 +1755,7 @@ export function RolesPage({
             notify={notify}
           />
         )}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- hover and focus only pause the timer, so the message can be read */}
         <div
           className="rl-toast"
           role="status"

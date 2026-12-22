@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { VAULT } from "./home";
 
 const BLOCK = { responsibility: "Ответственность", value: "Ценность", limit: "Ограничение" };
-export const blockOf = (kind: string) =>
+export const blockOf = (kind: unknown) =>
   kind === "value" || kind === "goal"
     ? BLOCK.value
     : kind === "limit"
@@ -36,7 +36,7 @@ export const nodeNotes = () =>
 
 type Note = {
   lines: string[];
-  front: Record<string, any>;
+  front: Record<string, unknown>;
   close: number;
   block: number;
   now: number;
@@ -46,7 +46,9 @@ type Note = {
 export function parseNote(text: string) {
   const lines = text.split("\n");
   const close = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
-  const front = close > 0 ? (Bun.YAML.parse(lines.slice(1, close).join("\n")) ?? {}) : {};
+  const front = (
+    close > 0 ? (Bun.YAML.parse(lines.slice(1, close).join("\n")) ?? {}) : {}
+  ) as Record<string, unknown>;
   const after = (pattern: RegExp, from: number) =>
     lines.findIndex((line, index) => index > from && pattern.test(line));
   const block = after(/^## (Ответственность|Ценность|Ограничение)\s*$/, close);

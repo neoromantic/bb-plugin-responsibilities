@@ -121,6 +121,7 @@ export function DutyList({
   });
 
   const reorder = (order: Ui["order"]) => {
+    // eslint-disable-next-line react-hooks/immutability -- runs when the order is switched, not during render, and keeps the scroll between mounts
     if (list.current) scrolls[ui.order] = scroller(list.current).scrollTop;
     setUi({ ...ui, order });
   };
@@ -212,6 +213,7 @@ export function DutyList({
         <span className="dl-main">
           <span className="dl-ti">{row.title}</span>
           {row.hasKids && (
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- sits in the row button, which cannot hold a second focusable control
             <span
               className="dl-tw"
               role="button"
