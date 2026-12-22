@@ -232,75 +232,171 @@ test("vault-note commit moves the local branch to origin only when the folder al
   expect(newer.here("show", "--name-only", "--format=", "HEAD")).toBe("Заметка.md");
 });
 
-test("vault-note commit keeps a note that conflicts with origin local and says so on every retry", () => {
+test("vault-note commit refused by a conflict with origin commits nothing, and no later run pushes the refused change", () => {
   const r = replicas();
   r.elsewhere((folder) => {
     generate(folder);
     writeFileSync(join(folder, "Заметка.md"), LINES.replace("вторая", "вторая там"));
   });
   const tip = r.origin("rev-parse", "main");
-  const staged = r.noise();
+  const head = r.here("rev-parse", "HEAD");
+  r.noise();
   r.edit("Заметка.md", LINES.replace("вторая", "вторая здесь"));
 
-  for (const said of ["committed", "nothing to commit"]) {
+  for (const _ of [1, 2]) {
     const done = r.commit("Заметка.md");
-    expect(done.code).toBe(2);
-    expect(done.out).toContain(said);
-    expect(done.out).not.toContain("pushed");
+    expect(done).toMatchObject({ code: 2, out: "" });
     expect(done.err).toContain(
-      "vault-note: merge with origin/main failed: both sides changed Заметка.md; commit kept locally, not pushed",
+      "vault-note: merge with origin/main failed: both sides changed Заметка.md; nothing committed",
     );
   }
   expect(r.origin("rev-parse", "main")).toBe(tip);
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
   expect(existsSync(join(r.w.notes, ".git/MERGE_HEAD"))).toBe(false);
-  expect(r.here("show", "--name-only", "--format=", "HEAD")).toBe("Заметка.md");
-  expect(r.here("diff", "--cached")).toBe(staged);
+  expect(r.here("status", "--porcelain")).toBe(`M  Заметка.md\n${NOISE}`);
+
+  r.edit("Другая.md", "новая\n");
+  expect(r.commit("Другая.md").out).toContain("pushed to origin/main");
+  expect(r.origin("show", "--name-only", "--format=", "main^1")).toBe("Другая.md");
+  expect(r.origin("show", "main:Заметка.md")).toBe(LINES.replace("вторая", "вторая там").trim());
+  expect(r.here("status", "--porcelain")).toBe(`M  Заметка.md\n${NOISE}`);
+
+  r.edit("Заметка.md", `${LINES.replace("вторая", "вторая там")}своя правка\n`);
+  expect(r.commit("Заметка.md").code).toBe(0);
+  expect(r.origin("show", "main:Заметка.md")).toBe(
+    `${LINES.replace("вторая", "вторая там")}своя правка`,
+  );
   expect(r.here("status", "--porcelain")).toBe(NOISE);
 });
 
-test("vault-note commit pushes a commit an earlier run kept locally, and a push that lost a race is merged again", () => {
+test("vault-note commit refused while origin is out of reach commits nothing, and the same command later pushes the edit and the deletion", () => {
   const r = replicas();
+  const head = r.here("rev-parse", "HEAD");
   r.edit("Заметка.md", `${LINES}своя правка\n`);
+  rmSync(join(r.w.notes, "Индекс.md"));
   r.here("remote", "set-url", "origin", join(r.w.root, "missing.git"));
-  const offline = r.commit("Заметка.md");
-  expect(offline.code).toBe(2);
-  expect(offline.err).toContain(
-    "vault-note: fetch of origin/main failed; commit kept locally, not pushed",
-  );
-  r.here("remote", "set-url", "origin", join(r.w.root, "origin.git"));
-  expect(r.commit("Заметка.md")).toMatchObject({
-    code: 0,
-    out: "nothing to commit\npushed to origin/main",
-  });
-  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка`);
-  expect(r.commit("Заметка.md")).toMatchObject({ code: 0, out: "nothing to commit" });
+  const offline = r.commit("Заметка.md", "Индекс.md");
+  expect(offline).toMatchObject({ code: 2, out: "" });
+  expect(offline.err).toContain("vault-note: fetch of origin/main failed; nothing committed");
+  expect(r.here("rev-parse", "HEAD")).toBe(head);
+  expect(r.here("status", "--porcelain")).toBe("M  Заметка.md\nD  Индекс.md");
 
+  r.here("remote", "set-url", "origin", join(r.w.root, "origin.git"));
+  const online = r.commit("Заметка.md", "Индекс.md");
+  expect(online.code).toBe(0);
+  expect(online.out).toContain("pushed to origin/main");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка`);
+  expect(r.origin("ls-tree", "--name-only", "main")).not.toContain("Индекс.md");
+  expect(r.commit("Заметка.md", "Индекс.md")).toMatchObject({ code: 0, out: "nothing to commit" });
+  expect(r.commit("Нет такой.md").err).toContain("did not match any files");
+});
+
+test("vault-note commit merges again when its push loses a race", () => {
+  const r = replicas();
   r.elsewhere(generate, false);
   r.w.put(
     join(r.w.notes, ".git/hooks/pre-push"),
     `#!/bin/sh\n[ -e "$HOME/raced" ] && exit 0\n: >"$HOME/raced"\nunset $(git rev-parse --local-env-vars)\ngit -C "$HOME/there" push -q origin main\n`,
   );
   chmodSync(join(r.w.notes, ".git/hooks/pre-push"), 0o755);
-  r.edit("Заметка.md", `${LINES}своя правка\nещё одна\n`);
+  r.edit("Заметка.md", `${LINES}своя правка\n`);
   const raced = r.commit("Заметка.md");
   expect(raced.code).toBe(0);
   expect(raced.out).toContain("pushed to origin/main");
-  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка\nещё одна`);
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка`);
   expect(r.origin("show", "main:data/changed.json")).toBe('{"v":2}');
 });
 
-test("vault-note commit of a stale copy merges it with origin's version and does not bring back a note origin deleted", () => {
+test("vault-note commit pushes its own commit only: earlier local commits stay local, also when there is nothing to commit", () => {
+  const r = replicas();
+  r.edit("Соседняя.md", `${LINES}вручную\n`);
+  r.here("commit", "-q", "-m", "by hand", "Соседняя.md");
+  const first = r.here("rev-parse", "--short", "HEAD");
+  r.edit("Индекс.md", `${LINES}без отправки\n`);
+  expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+  const tip = r.origin("rev-parse", "main");
+  expect(r.commit("Заметка.md")).toMatchObject({ code: 0, out: "nothing to commit" });
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+
+  r.elsewhere(generate);
+  for (const added of ["своя правка\n", "своя правка\nещё одна\n"]) {
+    r.edit("Заметка.md", LINES + added);
+    const done = r.commit("Заметка.md");
+    expect(done.code).toBe(0);
+    expect(done.out).toContain("pushed to origin/main");
+    expect(done.out).toContain(
+      `apart from origin/main since commit ${first}, which was not pushed`,
+    );
+    expect(r.origin("show", "main:Заметка.md")).toBe((LINES + added).trim());
+    expect(r.origin("show", "--name-only", "--format=%s", "main")).toBe(
+      "bb(fixture): update\n\nЗаметка.md",
+    );
+  }
+  for (const name of ["Соседняя.md", "Индекс.md"])
+    expect(r.origin("show", `main:${name}`)).toBe(LINES.trim());
+  expect(r.origin("show", "main:data/changed.json")).toBe('{"v":2}');
+  expect(r.here("log", "--format=%s", "origin/main..HEAD")).toBe(
+    "bb(fixture): update\nbb(fixture): update\nbb(fixture): update\nby hand",
+  );
+});
+
+test("vault-note commit with the local branch locked says what was pushed and what stays, and leaves the index as it was", () => {
+  const lock = (r: ReturnType<typeof replicas>, then: string) => {
+    r.w.put(
+      join(r.w.notes, ".git/hooks/pre-push"),
+      `#!/bin/sh\n: >.git/refs/heads/main.lock\n${then}\n`,
+    );
+    chmodSync(join(r.w.notes, ".git/hooks/pre-push"), 0o755);
+    r.edit("Заметка.md", `${LINES}своя правка\n`);
+    const done = r.commit("Заметка.md");
+    rmSync(join(r.w.notes, ".git/refs/heads/main.lock"));
+    rmSync(join(r.w.notes, ".git/hooks/pre-push"));
+    return done;
+  };
+
+  const pushed = replicas();
+  pushed.elsewhere(generate);
+  generate(pushed.w.notes);
+  const staged = pushed.noise();
+  const followed = lock(pushed, "exit 0");
+  expect(followed.code).toBe(0);
+  expect(followed.out).toContain("pushed to origin/main");
+  expect(followed.out).toContain("behind origin/main: the branch could not be moved");
+  expect(pushed.origin("show", "main:Заметка.md")).toBe(`${LINES}своя правка`);
+  expect(pushed.here("show", "--name-only", "--format=", "HEAD")).toBe("Заметка.md");
+  expect(pushed.here("diff", "--cached")).toBe(staged);
+
+  const refused = replicas();
+  const tip = refused.origin("rev-parse", "main");
+  const kept = lock(refused, "exit 1");
+  expect(kept).toMatchObject({ code: 2, out: "" });
+  expect(kept.err).toContain("could not be taken back and stays local, not pushed");
+  expect(refused.here("show", "--name-only", "--format=", "HEAD")).toBe("Заметка.md");
+  expect(refused.commit("Заметка.md")).toMatchObject({ code: 0, out: "nothing to commit" });
+  expect(refused.origin("rev-parse", "main")).toBe(tip);
+});
+
+test("vault-note commit of a stale copy merges it with origin's version, names the note that differs there and does not bring back a note origin deleted", () => {
   const r = replicas();
   r.elsewhere((folder) => {
     writeFileSync(join(folder, "Соседняя.md"), LINES.replace("первая", "первая там"));
     rmSync(join(folder, "Индекс.md"));
+    writeFileSync(join(folder, "Поздняя.md"), "там\n");
   });
+  r.edit("Поздняя.md", "там\n");
+  r.elsewhere((folder) => rmSync(join(folder, "Поздняя.md")));
   r.edit("Заметка.md", `${LINES}своя правка\n`);
-  expect(r.commit("Заметка.md").out).toContain("behind origin/main: 2 of its files differ");
+  const plain = r.commit("Заметка.md");
+  expect(plain.out).toContain("behind origin/main: 2 of its files differ");
+  expect(plain.out).not.toContain("merged with its own changes");
 
   expect(r.commit("Соседняя.md")).toMatchObject({ code: 0, out: "nothing to commit" });
   r.edit("Соседняя.md", `${LINES}своя правка\n`);
-  expect(r.commit("Соседняя.md").out).toContain("pushed to origin/main");
+  const merged = r.commit("Соседняя.md");
+  expect(merged.out).toContain("pushed to origin/main");
+  expect(merged.out).toContain(
+    "origin/main holds Соседняя.md merged with its own changes, not as in this folder",
+  );
   expect(r.origin("show", "main:Соседняя.md")).toBe(
     `${LINES.replace("первая", "первая там")}своя правка`,
   );
@@ -308,8 +404,19 @@ test("vault-note commit of a stale copy merges it with origin's version and does
   r.edit("Индекс.md", `${LINES}своя правка\n`);
   const gone = r.commit("Индекс.md");
   expect(gone.code).toBe(2);
-  expect(gone.err).toContain("both sides changed Индекс.md; commit kept locally, not pushed");
-  expect(r.origin("ls-tree", "-r", "--name-only", "main")).not.toContain("Индекс.md");
+  expect(gone.err).toContain("both sides changed Индекс.md; nothing committed");
+
+  for (const text of ["там\n", "там\nсвоя правка\n"]) {
+    r.edit("Поздняя.md", text);
+    const late = r.commit("Поздняя.md");
+    expect(late.code).toBe(2);
+    expect(late.err).toContain(
+      "vault-note: Поздняя.md is new here, but origin/main had it and deleted it; nothing committed",
+    );
+  }
+  expect(r.origin("ls-tree", "-r", "--name-only", "main")).toBe(
+    "data/changed.json\ndata/removed.json\nЗаметка.md\nСоседняя.md\nЧастично.md",
+  );
 });
 
 test("vault-note commit takes a note name literally, not as a pattern that matches a neighbour", () => {

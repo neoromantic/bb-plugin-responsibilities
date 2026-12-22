@@ -26,7 +26,7 @@ vault-note — edit a note in the notes folder in one command, then commit only 
   vault-note done NOTE PATTERN [--cancel]        close the first open task containing PATTERN (✅ date, or [-] ❌ date)
   vault-note commit [-m MSG] [--key KEY] [--no-push] NOTE…
                                                  commit only these notes as "bb(KEY): MSG"; with an origin remote,
-                                                 push them merged with its copy of the current branch
+                                                 push that commit merged with its copy of the current branch
   vault-note path NOTE                           print the absolute path
 
 -h or --help after any command prints this help and changes nothing; put -- before a NOTE or TEXT that starts with a dash.
@@ -35,11 +35,16 @@ batch several edits, then run one commit for the finished change.
 Refused, with the reason: text with commit hashes, thread/run/automation ids (thr_, arun_, auto_) or glued
 words, and a node's «Сейчас» longer than eight lines. Notes keep knowledge in words; the traces of work stay out.
 Folders listed in $MGR_HOME/guarded-folders.txt (one per line, relative to the notes folder) need --zone-ok.
-commit changes no file of the notes folder, only its .git: it merges origin outside the folder and pushes the
-result. "pushed to origin/BRANCH" is printed only after the push went through; "commit kept locally, not pushed"
-(exit 2) names what stopped it, and the same commit command retries. The local branch moves to origin's commit
-only when the folder already holds origin's files, brought by a file sync or by your own git pull; until then
-commit says the branch stays behind. Needs git 2.38 or later.
+commit changes no file of the notes folder, only its .git: it merges its commit with origin outside the folder
+and pushes the result. "pushed to origin/BRANCH" is printed only after the push went through. A commit that
+origin does not take is refused with the reason (exit 2) and taken back, "nothing committed": the notes stay
+changed and staged, and the same command tries again. If it cannot be taken back, the message says that it
+stays local. Nothing else is ever pushed: with nothing to commit origin is not contacted, and earlier local
+commits (made by hand or with --no-push) stay local; the branch then stays apart from origin, as commit says.
+A note that origin changed too is merged there, and commit names it, because origin's copy then differs from
+the folder's. The local branch moves to origin's commit only when the folder already holds origin's files,
+brought by a file sync or by your own git pull; until then commit says the branch stays behind.
+Needs git 2.38 or later.
 USAGE
 }
 
@@ -196,47 +201,78 @@ case "$cmd" in
       set -euo pipefail
       cd "$1"; msg="$2"; push="$3"; shift 3
       export GIT_LITERAL_PATHSPECS=1
-      git add -- "$@"
-      if git diff --cached --quiet -- "$@"; then echo "nothing to commit"; made=0
-      else
-        git commit -q --only -m "$msg" -- "$@"; made=1
-        echo "committed $(git rev-parse --short HEAD): $msg"
-      fi
-      [ "$push" = 1 ] && git remote get-url origin >/dev/null 2>&1 || exit 0
-      branch=$(git symbolic-ref --short HEAD); head=$(git rev-parse HEAD)
-      # With nothing new, only a commit that an earlier run kept locally is still to be pushed.
-      [ "$made" = 1 ] || ! git merge-base --is-ancestor "$head" "origin/$branch" 2>/dev/null || exit 0
       net() { git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 "$@"; }
       names() { git -c core.quotePath=false "$@"; }
-      kept() { echo "vault-note: $1; commit kept locally, not pushed" >&2; exit 2; }
-      # Origin is merged outside the notes folder and the result is pushed: whether that works or not,
+      list() { paste -sd, - | sed "s/,/, /g"; }
+      # A note deleted here may have its deletion staged already; one that HEAD no longer has is done.
+      notes=()
+      for f in "$@"; do
+        if [ -e "$f" ] || [ -L "$f" ] || [ -n "$(git ls-files -- "$f")" ]; then git add -- "$f"; notes+=("$f")
+        elif git cat-file -e "HEAD:$f" 2>/dev/null; then notes+=("$f")
+        elif [ -z "$(git rev-list -1 HEAD -- "$f" 2>/dev/null)" ]; then git add -- "$f"
+        fi
+      done
+      [ ${#notes[@]} != 0 ] && ! git diff --cached --quiet -- "${notes[@]}" || { echo "nothing to commit"; exit 0; }
+      if [ "$push" = 0 ] || ! git remote get-url origin >/dev/null 2>&1; then
+        git commit -q --only -m "$msg" -- "${notes[@]}"
+        echo "committed $(git rev-parse --short HEAD): $msg"; exit 0
+      fi
+      branch=$(git symbolic-ref --short HEAD); prev=$(git rev-parse HEAD)
+      git commit -q --only -m "$msg" -- "${notes[@]}"; head=$(git rev-parse HEAD)
+      # A commit that origin does not take is taken back: no later run finds it and pushes it unasked.
+      refused() {
+        if git update-ref -m "vault-note: not pushed" HEAD "$prev" "$head"; then echo "vault-note: $1; nothing committed" >&2
+        else echo "vault-note: $1; commit $(git rev-parse --short "$head") could not be taken back and stays local, not pushed" >&2
+        fi
+        exit 2
+      }
+      # Only this commit is pushed, merged with origin outside the notes folder: whether that works or not,
       # it writes no file in the folder, which a file sync may be carrying at the same moment.
       for try in 1 2; do
-        net fetch -q origin "$branch" || kept "fetch of origin/$branch failed"
-        theirs=$(git rev-parse "origin/$branch")
-        git merge-base --is-ancestor "$head" "$theirs" && break
-        if git merge-base --is-ancestor "$theirs" "$head"; then new=$head
-        elif merged=$(names merge-tree --write-tree --name-only --no-messages "$head" "$theirs"); then
-          new=$(git commit-tree "$merged" -p "$head" -p "$theirs" -m "Merge remote-tracking branch '\''origin/$branch'\''")
-        else
-          both=$(echo "$merged" | sed 1d | paste -sd, - | sed "s/,/, /g")
-          kept "merge with origin/$branch failed${both:+: both sides changed $both}"
+        net fetch -q origin "$branch" || refused "fetch of origin/$branch failed"
+        theirs=$(git rev-parse "origin/$branch"); new=$theirs; sent="pushed to"
+        apart=$(git rev-list "$prev" --not "$theirs" | tail -n 1)
+        ! git merge-base --is-ancestor "$head" "$theirs" || break
+        for f in "${notes[@]}"; do
+          git cat-file -e "$prev:$f" 2>/dev/null || git cat-file -e "$theirs:$f" 2>/dev/null ||
+            ! git cat-file -e "$head:$f" 2>/dev/null ||
+            [ -z "$(git rev-list -1 --full-history "$theirs" --not "$prev" -- "$f")" ] ||
+            refused "$f is new here, but origin/$branch had it and deleted it"
+        done
+        # The commit is merged as a change to the commit before it, also when origin lacks earlier local commits.
+        onto=$(git commit-tree "$theirs^{tree}" -p "$prev" -m "origin/$branch")
+        merged=$(names merge-tree --write-tree --name-only --no-messages "$head" "$onto") || {
+          both=$(echo "$merged" | sed 1d | list)
+          refused "merge with origin/$branch failed${both:+: both sides changed $both}"
+        }
+        if [ -n "$apart" ]; then
+          if [ "$merged" = "$(git rev-parse "$theirs^{tree}")" ]; then sent="already in"; break; fi
+          new=$(git commit-tree "$merged" -p "$theirs" -m "$msg")
+        elif [ "$theirs" = "$prev" ]; then new=$head
+        else new=$(git commit-tree "$merged" -p "$head" -p "$theirs" -m "Merge remote-tracking branch '\''origin/$branch'\''")
         fi
-        if net push -q origin "$new:refs/heads/$branch"; then theirs=$new; echo "pushed to origin/$branch"; break; fi
-        [ "$try" = 1 ] || kept "push to origin/$branch failed"
+        ! net push -q origin "$new:refs/heads/$branch" || break
+        [ "$try" = 1 ] || refused "push to origin/$branch failed"
       done
-      [ "$head" != "$theirs" ] || exit 0
+      echo "committed $(git rev-parse --short "$head"): $msg"
+      echo "$sent origin/$branch"
+      differ=$(names diff --no-renames --name-only "$head" "$new" -- "${notes[@]}" | list)
+      [ -z "$differ" ] || echo "origin/$branch holds $differ merged with its own changes, not as in this folder"
+      [ "$head" != "$new" ] || exit 0
+      stays() { echo "local branch stays at $(git rev-parse --short "$head"), $1"; exit 0; }
+      [ -z "$apart" ] || stays "apart from origin/$branch since commit $(git rev-parse --short "$apart"), which was not pushed"
       # The local branch follows origin only when the folder already holds every file that differs there.
-      behind() { echo "local branch stays at $(git rev-parse --short "$head"), behind origin/$branch: $1"; exit 0; }
+      behind() { stays "behind origin/$branch: $1"; }
       scratch=$(mktemp -d); trap "rm -rf \"$scratch\"" EXIT
       held=$(export GIT_INDEX_FILE="$scratch/index"; git read-tree "$head" &&
-        git diff --no-renames --name-only -z "$head" "$theirs" | git update-index --add --remove -z --stdin &&
+        git diff --no-renames --name-only -z "$head" "$new" | git update-index --add --remove -z --stdin &&
         git write-tree) || behind "the folder could not be compared with it"
-      differ=$(names diff --no-renames --name-only "$held" "$theirs")
+      differ=$(names diff --no-renames --name-only "$held" "$new")
       [ -z "$differ" ] ||
         behind "$(echo "$differ" | wc -l | tr -d " ") of its files differ in the folder, first $(echo "$differ" | head -n 1)"
-      git read-tree -m -i "$head" "$theirs" || behind "its files have staged changes here"
-      git update-ref -m "vault-note: follow origin/$branch" HEAD "$theirs" "$head"
+      git read-tree -n -m -i "$head" "$new" || behind "its files have staged changes here"
+      git update-ref -m "vault-note: follow origin/$branch" HEAD "$new" "$head" || behind "the branch could not be moved"
+      git read-tree -m -i "$head" "$new" || { git update-ref HEAD "$head" "$new"; behind "the index could not be updated"; }
       echo "local branch now at origin/$branch"' _ "$V" "bb($key): $msg" "$push" "${rels[@]}";;
   *) die "unknown command: $cmd (vault-note help)";;
 esac
