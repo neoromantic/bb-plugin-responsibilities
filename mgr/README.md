@@ -18,7 +18,7 @@ database: everything about threads goes through the `bb` CLI.
 | `NODES_OWNER_NAME` | The owner's display name in prompts and messages. Default «владелец».                           |
 
 Errors go to stderr as `mgr: …` with exit 1. Long text goes on stdin. Prerequisites: Bun and git; `python3` for
-`mgr watch`; macOS `lockf` for `vault-note commit`.
+`mgr watch`; git 2.38 or later and macOS `lockf` for `vault-note commit`.
 
 ## Data folder
 
