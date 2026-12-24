@@ -753,6 +753,33 @@ test("vault-note commit never pushes a --no-push commit made after copies, names
   expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
 });
 
+test("vault-note commit names the commit that has no unpushed commit before it, also when one made on top of it is older by its date, and the way of commit --help then pushes that one alone", () => {
+  const r = replicas();
+  tool(r.w, "git", `GIT_COMMITTER_DATE=2099-01-01T00:00:00Z exec "${Bun.which("git")!}" "$@"`);
+  r.edit("Индекс.md", `${LINES}без отправки\n`);
+  expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+  rmSync(join(r.w.root, "bin/git"));
+  const kept = r.here("rev-parse", "--short", "HEAD");
+  r.here("switch", "-q", "-c", "side");
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.here("switch", "-q", "main");
+  r.here("merge", "-q", "--no-ff", "-m", "joined", "side");
+  const joined = r.here("rev-parse", "HEAD");
+  const note = appending(r);
+  note.next();
+  const held = note.next();
+  expect(held.out).toContain(`apart from origin/main since commit ${kept}, which was not pushed`);
+  expect(held.err).toContain(
+    `since commit ${kept}, which is still not pushed: "bb(fixture): update" by Fixture, `,
+  );
+  expect(held.err).toContain(lacks(5, 3));
+
+  r.send(kept);
+  expect(r.origin("show", "main:Индекс.md")).toBe(`${LINES}без отправки`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+  for (const commit of [hand, joined]) expect(() => r.origin("cat-file", "-e", commit)).toThrow();
+});
+
 test("vault-note commit that joins origin leaves the local branch behind it until the folder holds what origin merged into the note", () => {
   const r = replicas();
   const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);

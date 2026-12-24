@@ -315,9 +315,10 @@ case "$cmd" in
         theirs=$(git rev-parse "origin/$branch"); base=$(git rev-parse "$theirs^{tree}"); new=$theirs; sent="pushed to"
         # Of the local commits that origin lacks, those it holds as copies are published: with no others, the
         # merge below carries them to origin and the branch joins it again. Any other, made by hand or with
-        # --no-push, is never pushed, and the oldest of them is where the branch stays apart. The lists go
+        # --no-push, is never pushed. The list names every commit before its parents, whatever their dates, so
+        # the last of those is where the branch stays apart: none of them comes before it. The lists go
         # through a pipe, however long, and a command that fails here ends the run before anything is merged.
-        lacks=$(git rev-list "$prev" --not "$theirs")
+        lacks=$(git rev-list --topo-order "$prev" --not "$theirs")
         copied=$(git for-each-ref --merged "$theirs" --format="%(refname:lstrip=3)" "$copies")
         unsent=$(printf "%s\n\n%s\n" "$copied" "$lacks" |
           awk "NF == 0 { ours = 1; next } !ours { held[\$0]; next } !(\$0 in held)")
