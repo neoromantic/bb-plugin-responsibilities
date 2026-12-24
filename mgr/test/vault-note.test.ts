@@ -112,10 +112,11 @@ function replicas() {
       git(w.notes, "commit", "-q", "-m", "by hand", name);
       return git(w.notes, "rev-parse", "--short", "HEAD");
     },
-    send(commit: string) {
-      const steps = /^ {2}git fetch origin BRANCH\n[\s\S]*?git push origin .*$/m.exec(
-        note(w, "commit", "--help").out,
-      )![0];
+    send(commit: string, between = "", sent = true) {
+      const help = note(w, "commit", "--help").out;
+      const [first, second] = help
+        .slice(help.indexOf("Whether a commit"), help.indexOf("A note that origin changed"))
+        .match(/(?:^ {2}.*\n)+/gm)!;
       const state = () => [
         seen(w.notes),
         git(w.notes, "ls-files", "-s"),
@@ -123,12 +124,25 @@ function replicas() {
       ];
       const before = state();
       const done = Bun.spawnSync(
-        ["bash", "-c", steps.replaceAll("BRANCH", "main").replaceAll("COMMIT", commit)],
-        { cwd: w.notes, env: { PATH: process.env.PATH!, HOME: w.root, GIT_CONFIG_NOSYSTEM: "1" } },
+        [
+          "bash",
+          "-c",
+          [first, between, second]
+            .join("\n")
+            .replaceAll("BRANCH", "main")
+            .replaceAll("COMMIT", commit),
+        ],
+        {
+          cwd: w.notes,
+          env: { PATH: process.env.PATH!, HOME: w.root, TMPDIR: w.root, GIT_CONFIG_NOSYSTEM: "1" },
+        },
       );
-      expect(done.exitCode).toBe(0);
       expect(state()).toEqual(before);
-      git(origin, "merge-base", "--is-ancestor", commit, "main");
+      expect(done.exitCode === 0).toBe(sent);
+      expect(
+        Bun.spawnSync(["git", "merge-base", "--is-ancestor", commit, "main"], { cwd: origin })
+          .exitCode === 0,
+      ).toBe(sent);
     },
     apart: () => git(w.notes, "rev-list", "--left-right", "--count", "HEAD...origin/main"),
     noise() {
@@ -830,7 +844,7 @@ test.each([
     r.edit("Заметка.md", `${LINES}правка А\n`);
     const done = r.commit("Заметка.md");
     if (after.startsWith("kill")) expect(done.code).not.toBe(0);
-    else expect(done.out).toContain("already in origin/main\nlocal branch stays at");
+    else expect(done.out).toContain("pushed to origin/main\nlocal branch stays at");
     expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
     rmSync(join(r.w.root, "bin/git"));
     r.send(hand);
@@ -844,6 +858,123 @@ test.each([
     expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
   },
 );
+
+test("vault-note commit whose push went through while its answer was lost does not merge the change again into what origin has made of it since", () => {
+  const r = replicas();
+  r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const git = `"${Bun.which("git")!}"`;
+  pushing(
+    r,
+    `[ -e "$HOME/lost" ] || { : >"$HOME/lost"; ${git} "$@" && ${git} -C "$HOME/there" pull -q origin main && ${git} -C "$HOME/there" revert --no-edit HEAD >/dev/null && ${git} -C "$HOME/there" push -q origin main; exit 1; }`,
+  );
+  r.edit("Заметка.md", `${LINES}правка А\n`);
+  const lost = r.commit("Заметка.md");
+  expect(lost.code).toBe(0);
+  expect(lost.out).toContain(
+    "pushed to origin/main\norigin/main holds Заметка.md merged with its own changes, not as in this folder\nlocal branch stays at",
+  );
+  expect(r.origin("log", "--format=%s", "-2", "main")).toBe(
+    'Revert "bb(fixture): update"\nbb(fixture): update',
+  );
+  expect(r.origin("show", "main:Заметка.md")).toBe(LINES.trim());
+  expect(
+    r.here("for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/vault-note"),
+  ).toBe(`${r.here("rev-parse", "HEAD")} ${r.origin("rev-parse", "main~1")}`);
+});
+
+test.each([
+  ["grep", 0],
+  ["awk", 2],
+])(
+  "vault-note commit pushes no commit that was never pushed when %s fails while it tells which commits origin holds as copies",
+  (name, code) => {
+    const r = replicas();
+    const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+    const note = appending(r);
+    note.next();
+    r.edit("Индекс.md", `${LINES}без отправки\n`);
+    expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+    const kept = r.here("rev-parse", "HEAD");
+    tool(r.w, name, "exit 2");
+    expect(note.next().code).toBe(code);
+    for (const held of ["Соседняя.md", "Индекс.md"])
+      expect(r.origin("show", `main:${held}`)).toBe(LINES.trim());
+    for (const commit of [hand, kept]) expect(() => r.origin("cat-file", "-e", commit)).toThrow();
+    if (code) expect(r.here("rev-parse", "HEAD")).toBe(kept);
+  },
+);
+
+test.each(["rev-list", "for-each-ref", "merge-base", "ls-tree", "commit-tree"])(
+  "vault-note commit takes its commit back when git %s fails before origin has it, and the same command later pushes the edit",
+  (command) => {
+    const r = replicas();
+    r.hand("Соседняя.md", `${LINES}вручную\n`);
+    const staged = r.noise();
+    const head = r.here("rev-parse", "HEAD");
+    const tip = r.origin("rev-parse", "main");
+    tool(
+      r.w,
+      "git",
+      `case " $* " in *" ${command} "*) exit 128;; esac\nexec "${Bun.which("git")!}" "$@"`,
+    );
+    r.edit("Заметка.md", `${LINES}правка А\n`);
+    const failed = r.commit("Заметка.md");
+    expect(failed).toMatchObject({ code: 2, out: "" });
+    expect(failed.err).toContain(
+      "vault-note: the run failed before origin/main took the commit; nothing committed",
+    );
+    expect(r.here("rev-parse", "HEAD")).toBe(head);
+    expect(r.here("diff", "--cached")).toBe(staged);
+    expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
+    expect(r.origin("rev-parse", "main")).toBe(tip);
+
+    rmSync(join(r.w.root, "bin/git"));
+    expect(r.commit("Заметка.md").out).toContain("pushed to origin/main");
+    expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
+    expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+    expect(r.here("diff", "--cached")).toBe(staged);
+  },
+);
+
+test("the way of commit --help to push one commit builds the merge on the commit its copy of origin was made from: when origin moves before the push nothing is sent, and nothing there is lost", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.elsewhere(generate, false);
+  r.send(hand, 'git -C "$HOME/there" push -q origin main && git fetch -q origin main', false);
+  const moved = () => [
+    r.origin("show", "main:data/changed.json"),
+    r.origin("ls-tree", "--name-only", "main", "data/"),
+  ];
+  expect(moved()).toEqual(['{"v":2}', "data/changed.json\ndata/created.json"]);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+
+  r.send(hand);
+  expect(moved()).toEqual(['{"v":2}', "data/changed.json\ndata/created.json"]);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
+});
+
+test("the way of commit --help to push one commit sends nothing while a conflict with origin is not settled, and then the commit as settled", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.elsewhere((folder) => writeFileSync(join(folder, "Соседняя.md"), `${LINES}там\n`));
+  const tip = r.origin("rev-parse", "main");
+  r.send(hand, "", false);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+
+  r.send(hand, `printf 'улажено\\n' >"$dir/Соседняя.md" && git -C "$dir" add Соседняя.md`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe("улажено");
+  expect(r.origin("rev-parse", "main~1")).toBe(tip);
+});
+
+test("the way of commit --help to push one commit sends nothing when a step of it fails", () => {
+  const r = replicas();
+  r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const merge = r.here("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", "HEAD~1", "-m", "by hand");
+  const tip = r.origin("rev-parse", "main");
+  r.send(merge, "", false);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+  expect(r.here("worktree", "list").split("\n")).toHaveLength(1);
+});
 
 test("vault-note commit with the local branch locked says what was pushed and what stays, and leaves the index as it was", () => {
   const lock = (r: ReturnType<typeof replicas>, then: string) => {
