@@ -43,7 +43,11 @@ taken back, the message says that it stays local. A note with a staged version t
 last commit, or with a staged deletion while its file is here, is refused before anything is staged, because
 the commit would drop what is staged: stage the file or unstage the note first.
 Nothing else is ever pushed: with nothing to commit origin is not contacted, and earlier local
-commits (made by hand or with --no-push) stay local; the branch then stays apart from origin, as commit says.
+commits (made by hand or with --no-push) stay local. While the branch has such a commit, origin gets a copy of
+each new commit and the branch stays apart from origin, as commit says; from the second run on, a WARNING on
+stderr names that commit and its time, counts the commits origin lacks and says what to do (exit stays 0).
+Once origin has that commit, pushed by you, the next commit joins the branch with origin: it pushes a merge
+that brings the commits origin held as copies. Which ones those are is kept in refs/vault-note/copies.
 A note that origin changed too is merged there, and commit names it, because origin's copy then differs from
 the folder's. The local branch moves to origin's commit only when the folder already holds origin's files,
 brought by a file sync or by your own git pull; until then commit says the branch stays behind.
@@ -255,19 +259,31 @@ case "$cmd" in
       fi
       branch=$(git symbolic-ref --short HEAD); prev=$(git rev-parse HEAD)
       git commit -q --only -m "$msg" -- "${notes[@]}"; head=$(git rev-parse HEAD)
+      # While the branch holds a commit that was never pushed, origin gets a copy of this commit, and
+      # copies/COMMIT names what origin got for COMMIT. It is written before the push and counts only when
+      # origin holds what it names: a refused push or a run that died makes no commit published.
+      copies=refs/vault-note/copies
       # A commit that origin does not take is taken back: no later run finds it and pushes it unasked.
       refused() {
+        git update-ref -d "$copies/$head" || :
         if git update-ref -m "vault-note: not pushed" HEAD "$prev" "$head"; then unstage; echo "vault-note: $1; nothing committed" >&2
         else echo "vault-note: $1; commit $(git rev-parse --short "$head") could not be taken back and stays local, not pushed" >&2
         fi
         exit 2
       }
-      # Only this commit is pushed, merged with origin outside the notes folder: whether that works or not,
-      # it writes no file in the folder, which a file sync may be carrying at the same moment.
+      # Only this commit is pushed, and with it earlier ones that origin holds as copies, merged with origin
+      # outside the notes folder: whether that works or not, it writes no file in the folder, which a file
+      # sync may be carrying at the same moment.
       for try in 1 2; do
         net fetch -q origin "$branch" || refused "fetch of origin/$branch failed"
         theirs=$(git rev-parse "origin/$branch"); new=$theirs; sent="pushed to"
-        apart=$(git rev-list "$prev" --not "$theirs" | tail -n 1)
+        # Of the local commits that origin lacks, those it holds as copies are published: with no others, the
+        # merge below carries them to origin and the branch joins it again. Any other, made by hand or with
+        # --no-push, is never pushed, and the oldest of them is where the branch stays apart.
+        lacks=$(git rev-list "$prev" --not "$theirs")
+        copied=$(git for-each-ref --merged "$theirs" --format="%(refname:lstrip=3)" "$copies")
+        unsent=$(echo "$lacks" | grep -vxF -e "$copied" || :)
+        apart=$(echo "$unsent" | tail -n 1)
         ! git merge-base --is-ancestor "$head" "$theirs" || break
         for f in "${notes[@]}"; do
           git cat-file -e "$prev:$f" 2>/dev/null || git cat-file -e "$theirs:$f" 2>/dev/null ||
@@ -282,23 +298,41 @@ case "$cmd" in
           refused "merge with origin/$branch failed${both:+: both sides changed $both}"
         }
         if [ -n "$apart" ]; then
-          if [ "$merged" = "$(git rev-parse "$theirs^{tree}")" ]; then sent="already in"; break; fi
-          new=$(git commit-tree "$merged" -p "$theirs" -m "$msg")
+          if [ "$merged" = "$(git rev-parse "$theirs^{tree}")" ]; then sent="already in"
+          else new=$(git commit-tree "$merged" -p "$theirs" -m "$msg")
+          fi
+          git update-ref "$copies/$head" "$new" || refused "the copy for origin/$branch could not be recorded"
+          [ "$new" != "$theirs" ] || break
         elif [ "$theirs" = "$prev" ]; then new=$head
         else new=$(git commit-tree "$merged" -p "$head" -p "$theirs" -m "Merge remote-tracking branch '\''origin/$branch'\''")
         fi
         ! net push -q origin "$new:refs/heads/$branch" || break
         [ "$try" = 1 ] || refused "push to origin/$branch failed"
       done
+      # With no commit apart origin holds the whole branch, and the records of its copies are done.
+      [ -n "$apart" ] || printf "delete $copies/%s\n" $copied "$head" | sort -u | git update-ref --stdin || :
       echo "committed $(git rev-parse --short "$head"): $msg"
       echo "$sent origin/$branch"
       differ=$(names diff --no-renames --name-only "$head" "$new" -- "${notes[@]}" | list)
       [ -z "$differ" ] || echo "origin/$branch holds $differ merged with its own changes, not as in this folder"
       [ "$head" != "$new" ] || exit 0
-      stays() { echo "local branch stays at $(git rev-parse --short "$head"), $1"; exit 0; }
-      [ -z "$apart" ] || stays "apart from origin/$branch since commit $(git rev-parse --short "$apart"), which was not pushed"
+      stays() { echo "local branch stays at $(git rev-parse --short "$head"), $1"; }
+      if [ -n "$apart" ]; then
+        stays "apart from origin/$branch since commit $(git rev-parse --short "$apart"), which was not pushed"
+        # Copies among the commits that origin lacks: the branch was apart before this run too.
+        all=$(echo "$lacks" | wc -l); own=$(echo "$unsent" | wc -l)
+        [ "$all" -eq "$own" ] || {
+          echo "vault-note: WARNING: the local branch has stayed apart from origin/$branch since commit $(git log -1 \
+            --format="%h of %cd" --date=format-local:"%Y-%m-%d %H:%M" "$apart"), which is still not pushed:" \
+            "origin/$branch lacks $((all + 1)) commits of the branch, $((own)) never pushed and" \
+            "$((all - own + 1)) that it holds as copies."
+          echo "vault-note: Push what was never pushed (git pull, then git push): once origin/$branch has it," \
+            "the next commit here joins the branch with origin/$branch."
+        } >&2
+        exit 0
+      fi
       # The local branch follows origin only when the folder already holds every file that differs there.
-      behind() { stays "behind origin/$branch: $1"; }
+      behind() { stays "behind origin/$branch: $1"; exit 0; }
       scratch=$(mktemp -d); trap "rm -rf \"$scratch\"" EXIT
       held=$(export GIT_INDEX_FILE="$scratch/index"; git read-tree "$head" &&
         git diff --no-renames --name-only -z "$head" "$new" | git update-index --add --remove -z --stdin &&
