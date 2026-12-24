@@ -45,12 +45,29 @@ the commit would drop what is staged: stage the file or unstage the note first.
 Nothing else is ever pushed: with nothing to commit origin is not contacted, and earlier local
 commits (made by hand or with --no-push) stay local. While the branch has such a commit, origin gets a copy of
 each new commit and the branch stays apart from origin, as commit says; from the second run on, a WARNING on
-stderr names that commit and its time, counts the commits origin lacks and says what to do (exit stays 0).
-Once origin has that commit, pushed by you, the next commit joins the branch with origin: it pushes a merge
-that brings the commits origin held as copies. Which ones those are is kept in refs/vault-note/copies.
+stderr names that commit, its subject, author and time, and counts the commits origin lacks (exit stays 0).
+Once origin has that commit, the next commit joins the branch with origin: it pushes a merge that brings the
+commits origin held as copies. Which ones those are is kept in refs/vault-note/copies.
+Whether a commit that stays local is pushed is for whoever made it to decide. Where a file sync carries the
+folder, do not run git pull or git merge in it, which rewrite its files under the sync, nor a plain git push,
+which sends every local commit, also those kept with --no-push. Push that one commit merged with origin
+outside the folder instead, which changes no file, index or branch here (needs git 2.40). COMMIT is the one
+that commit names, the oldest never pushed: what came before it is in origin already, a later one goes after it.
+  git fetch origin BRANCH
+  tree=$(git merge-tree --write-tree --merge-base=COMMIT~1 origin/BRANCH COMMIT) &&
+    merge=$(git commit-tree "$tree" -p origin/BRANCH -p COMMIT -m "Merge commit COMMIT") &&
+    git push origin "${merge}:refs/heads/BRANCH"
+A refused push means that origin moved: run the three again. When merge-tree fails, origin changed the same
+lines as COMMIT and nothing is pushed: settle them in a temporary worktree outside the folder, then push.
+  dir=$(mktemp -d) && git worktree add --detach "$dir" origin/BRANCH
+  git -C "$dir" cherry-pick --no-commit COMMIT    # stops at the conflict: edit those files in $dir
+  git -C "$dir" add -A && tree=$(git -C "$dir" write-tree) && git worktree remove --force "$dir" &&
+    merge=$(git commit-tree "$tree" -p origin/BRANCH -p COMMIT -m "Merge commit COMMIT") &&
+    git push origin "${merge}:refs/heads/BRANCH"
 A note that origin changed too is merged there, and commit names it, because origin's copy then differs from
 the folder's. The local branch moves to origin's commit only when the folder already holds origin's files,
-brought by a file sync or by your own git pull; until then commit says the branch stays behind.
+brought by a file sync or, where no file sync carries the folder, by your own git pull; until then commit
+says the branch stays behind.
 Needs git 2.38 or later.
 USAGE
 }
@@ -323,11 +340,12 @@ case "$cmd" in
         all=$(echo "$lacks" | wc -l); own=$(echo "$unsent" | wc -l)
         [ "$all" -eq "$own" ] || {
           echo "vault-note: WARNING: the local branch has stayed apart from origin/$branch since commit $(git log -1 \
-            --format="%h of %cd" --date=format-local:"%Y-%m-%d %H:%M" "$apart"), which is still not pushed:" \
+            --format="%h, which is still not pushed: \"%s\" by %an, %cd." --date=format-local:"%Y-%m-%d %H:%M" "$apart")" \
             "origin/$branch lacks $((all + 1)) commits of the branch, $((own)) never pushed and" \
             "$((all - own + 1)) that it holds as copies."
-          echo "vault-note: Push what was never pushed (git pull, then git push): once origin/$branch has it," \
-            "the next commit here joins the branch with origin/$branch."
+          echo "vault-note: Whether to push $(git rev-parse --short "$apart") is for whoever made it to decide. Do not run" \
+            "git pull or git push in this folder for it: vault-note commit --help shows how to push that one commit" \
+            "without changing a file here. Once origin/$branch has it, the next commit joins the branch with origin/$branch."
         } >&2
         exit 0
       fi

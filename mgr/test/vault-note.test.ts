@@ -113,10 +113,22 @@ function replicas() {
       return git(w.notes, "rev-parse", "--short", "HEAD");
     },
     send(commit: string) {
-      git(w.notes, "push", "-q", "origin", `+${commit}:refs/heads/by-hand`);
-      git(there, "pull", "-q", "origin", "main");
-      git(there, "pull", "-q", "--no-rebase", "--no-edit", "-X", "ours", "origin", "by-hand");
-      git(there, "push", "-q", "origin", "main");
+      const steps = /^ {2}git fetch origin BRANCH\n[\s\S]*?git push origin .*$/m.exec(
+        note(w, "commit", "--help").out,
+      )![0];
+      const state = () => [
+        seen(w.notes),
+        git(w.notes, "ls-files", "-s"),
+        git(w.notes, "rev-parse", "HEAD"),
+      ];
+      const before = state();
+      const done = Bun.spawnSync(
+        ["bash", "-c", steps.replaceAll("BRANCH", "main").replaceAll("COMMIT", commit)],
+        { cwd: w.notes, env: { PATH: process.env.PATH!, HOME: w.root, GIT_CONFIG_NOSYSTEM: "1" } },
+      );
+      expect(done.exitCode).toBe(0);
+      expect(state()).toEqual(before);
+      git(origin, "merge-base", "--is-ancestor", commit, "main");
     },
     apart: () => git(w.notes, "rev-list", "--left-right", "--count", "HEAD...origin/main"),
     noise() {
@@ -638,6 +650,7 @@ test("vault-note commit joins the local branch with origin once origin has the h
   const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
   r.edit("Заметка.md", `${LINES}правка А\n`);
   expect(r.commit("Заметка.md").out).toContain(`apart from origin/main since commit ${hand}`);
+  const staged = r.noise();
   r.send(hand);
 
   r.edit("Заметка.md", `${LINES}правка А\nправка Б\n`);
@@ -649,7 +662,8 @@ test("vault-note commit joins the local branch with origin once origin has the h
   expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б`);
   expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
   expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
-  expect(r.here("status", "--porcelain")).toBe("");
+  expect(r.here("status", "--porcelain")).toBe(NOISE);
+  expect(r.here("diff", "--cached")).toBe(staged);
 
   r.edit("Заметка.md", `${LINES}правка А\nправка Б\nправка В\n`);
   expect(r.commit("Заметка.md")).toMatchObject({ code: 0, err: "" });
@@ -657,56 +671,69 @@ test("vault-note commit joins the local branch with origin once origin has the h
   expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б\nправка В`);
 });
 
-test("vault-note commit never pushes a hand-made or --no-push commit, warns from the second run that the branch stays apart, and joins origin in one run once they are there", () => {
+function appending(r: ReturnType<typeof replicas>) {
+  let text = LINES;
+  return {
+    text: () => text.trim(),
+    next() {
+      text += `правка ${text.split("\n").length}\n`;
+      r.edit("Заметка.md", text);
+      return r.commit("Заметка.md");
+    },
+  };
+}
+
+const lacks = (all: number, never: number) =>
+  `origin/main lacks ${all} commits of the branch, ${never} never pushed and ${all - never} that it holds as copies.`;
+
+test("vault-note commit never pushes a hand-made commit and warns from the second run that the branch stays apart: whose commit, and how to push it", () => {
   const r = replicas();
   const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
-  let text = LINES;
-  const next = () => {
-    text += `правка ${text.split("\n").length}\n`;
-    r.edit("Заметка.md", text);
-    return r.commit("Заметка.md");
-  };
-  const lacks = (all: number, never: number) =>
-    `origin/main lacks ${all} commits of the branch, ${never} never pushed and ${all - never} that it holds as copies.`;
+  const note = appending(r);
 
-  const calm = next();
+  const calm = note.next();
   expect(calm).toMatchObject({ code: 0, err: "" });
   expect(calm.out).toContain(`apart from origin/main since commit ${hand}, which was not pushed`);
-  const warned = next();
+  const warned = note.next();
   expect(warned.code).toBe(0);
   expect(warned.out).toContain(`apart from origin/main since commit ${hand}, which was not pushed`);
   expect(warned.err).toMatch(
     new RegExp(
-      `^vault-note: WARNING: the local branch has stayed apart from origin/main since commit ${hand} of \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, which is still not pushed: `,
+      `^vault-note: WARNING: the local branch has stayed apart from origin/main since commit ${hand}, which is still not pushed: "by hand" by Fixture, \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\. origin/main lacks 3 commits of the branch, 1 never pushed and 2 that it holds as copies\\.\n`,
     ),
   );
-  expect(warned.err).toContain(lacks(3, 1));
-  expect(warned.err).toContain(
-    "\nvault-note: Push what was never pushed (git pull, then git push): once origin/main has it, the next commit here joins the branch with origin/main.",
+  expect(warned.err).toEndWith(
+    `\nvault-note: Whether to push ${hand} is for whoever made it to decide. Do not run git pull or git push in this folder for it: vault-note commit --help shows how to push that one commit without changing a file here. Once origin/main has it, the next commit joins the branch with origin/main.`,
   );
+  expect(r.origin("show", "main:Заметка.md")).toBe(note.text());
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+  expect(() => r.origin("cat-file", "-e", hand)).toThrow();
+});
 
+test("vault-note commit never pushes a --no-push commit made after copies, names it once the earlier one is in origin, and joins origin once it is there too", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const note = appending(r);
+  note.next();
   r.edit("Индекс.md", `${LINES}без отправки\n`);
   expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
   const kept = r.here("rev-parse", "--short", "HEAD");
-  expect(next().err).toContain(lacks(5, 2));
-  expect(r.origin("show", "main:Заметка.md")).toBe(text.trim());
-  for (const name of ["Соседняя.md", "Индекс.md"])
-    expect(r.origin("show", `main:${name}`)).toBe(LINES.trim());
-  expect(() => r.origin("cat-file", "-e", hand)).toThrow();
 
   r.send(hand);
-  const held = next();
+  const held = note.next();
   expect(held.out).toContain(`apart from origin/main since commit ${kept}, which was not pushed`);
-  expect(held.err).toContain(`since commit ${kept} of `);
-  expect(held.err).toContain(lacks(5, 1));
+  expect(held.err).toContain(
+    `since commit ${kept}, which is still not pushed: "bb(fixture): update" by Fixture, `,
+  );
+  expect(held.err).toContain(lacks(3, 1));
   expect(r.origin("show", "main:Индекс.md")).toBe(LINES.trim());
 
   r.send(kept);
-  const joined = next();
+  const joined = note.next();
   expect(joined).toMatchObject({ code: 0, err: "" });
   expect(joined.out).toContain("local branch now at origin/main");
   expect(r.apart()).toBe("0\t0");
-  expect(r.origin("show", "main:Заметка.md")).toBe(text.trim());
+  expect(r.origin("show", "main:Заметка.md")).toBe(note.text());
   expect(r.origin("show", "main:Индекс.md")).toBe(`${LINES}без отправки`);
   expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
   expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
@@ -746,7 +773,7 @@ function pushing(r: ReturnType<typeof replicas>, then: string) {
   return `"${git}" "$@"`;
 }
 
-test("vault-note commit does not count as published a commit whose copy origin never got: after a refused push or a run that died before its push", () => {
+test("vault-note commit does not count as published a commit whose push origin refused", () => {
   const refused = replicas();
   const hand = refused.hand("Соседняя.md", `${LINES}вручную\n`);
   const tip = refused.origin("rev-parse", "main");
@@ -768,7 +795,9 @@ test("vault-note commit does not count as published a commit whose copy origin n
   );
   expect(refused.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
   expect(refused.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+});
 
+test("vault-note commit does not count as published the commit of a run that died before its push", () => {
   const died = replicas();
   const first = died.hand("Соседняя.md", `${LINES}вручную\n`);
   pushing(died, "kill -KILL $PPID; exit 1");
@@ -787,11 +816,12 @@ test("vault-note commit does not count as published a commit whose copy origin n
   expect(died.origin("show", "main:Заметка.md")).toBe(LINES.trim());
 });
 
-test("vault-note commit counts as published a commit whose change origin holds: after a push whose answer was lost, and after a run that died right after its push", () => {
-  for (const after of [
-    '[ -e "$HOME/lost" ] || { : >"$HOME/lost"; exit 1; }; exit 0',
-    "kill -KILL $PPID; exit 1",
-  ]) {
+test.each([
+  ["a push whose answer was lost", '[ -e "$HOME/lost" ] || { : >"$HOME/lost"; exit 1; }; exit 0'],
+  ["a run that died right after its push", "kill -KILL $PPID; exit 1"],
+])(
+  "vault-note commit counts as published a commit whose change origin holds: after %s",
+  (_name, after) => {
     const r = replicas();
     const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
     tool(r.w, "git", "");
@@ -812,8 +842,8 @@ test("vault-note commit counts as published a commit whose change origin holds: 
     expect(r.apart()).toBe("0\t0");
     expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б`);
     expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
-  }
-});
+  },
+);
 
 test("vault-note commit with the local branch locked says what was pushed and what stays, and leaves the index as it was", () => {
   const lock = (r: ReturnType<typeof replicas>, then: string) => {
