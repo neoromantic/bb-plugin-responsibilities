@@ -107,6 +107,44 @@ function replicas() {
       git(there, "commit", "-q", "-m", "elsewhere");
       if (push) git(there, "push", "-q", "origin", "main");
     },
+    hand(name: string, text: string) {
+      w.put(join(w.notes, name), text);
+      git(w.notes, "commit", "-q", "-m", "by hand", name);
+      return git(w.notes, "rev-parse", "--short", "HEAD");
+    },
+    send(commit: string, between = "", sent = true) {
+      const help = note(w, "commit", "--help").out;
+      const [first, second] = help
+        .slice(help.indexOf("Whether a commit"), help.indexOf("A note that origin changed"))
+        .match(/(?:^ {2}.*\n)+/gm)!;
+      const state = () => [
+        seen(w.notes),
+        git(w.notes, "ls-files", "-s"),
+        git(w.notes, "rev-parse", "HEAD"),
+      ];
+      const before = state();
+      const done = Bun.spawnSync(
+        [
+          "bash",
+          "-c",
+          [first, between, second]
+            .join("\n")
+            .replaceAll("BRANCH", "main")
+            .replaceAll("COMMIT", commit),
+        ],
+        {
+          cwd: w.notes,
+          env: { PATH: process.env.PATH!, HOME: w.root, TMPDIR: w.root, GIT_CONFIG_NOSYSTEM: "1" },
+        },
+      );
+      expect(state()).toEqual(before);
+      expect(done.exitCode === 0).toBe(sent);
+      expect(
+        Bun.spawnSync(["git", "merge-base", "--is-ancestor", commit, "main"], { cwd: origin })
+          .exitCode === 0,
+      ).toBe(sent);
+    },
+    apart: () => git(w.notes, "rev-list", "--left-right", "--count", "HEAD...origin/main"),
     noise() {
       w.put(join(w.notes, "Соседняя.md"), `${LINES}чужая правка\n`);
       w.put(join(w.notes, "Черновик.md"), "черновик\n");
@@ -619,6 +657,350 @@ test("vault-note commit pushes its own commit only: earlier local commits stay l
   expect(r.here("log", "--format=%s", "origin/main..HEAD")).toBe(
     "bb(fixture): update\nbb(fixture): update\nbb(fixture): update\nby hand",
   );
+});
+
+test("vault-note commit joins the local branch with origin once origin has the hand-made commit, and every edit is there once", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.edit("Заметка.md", `${LINES}правка А\n`);
+  expect(r.commit("Заметка.md").out).toContain(`apart from origin/main since commit ${hand}`);
+  const staged = r.noise();
+  r.send(hand);
+
+  r.edit("Заметка.md", `${LINES}правка А\nправка Б\n`);
+  const joined = r.commit("Заметка.md");
+  expect(joined).toMatchObject({ code: 0, err: "" });
+  expect(joined.out).toContain("pushed to origin/main\nlocal branch now at origin/main");
+  expect(r.apart()).toBe("0\t0");
+  expect(r.here("rev-parse", "HEAD")).toBe(r.origin("rev-parse", "main"));
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
+  expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
+  expect(r.here("status", "--porcelain")).toBe(NOISE);
+  expect(r.here("diff", "--cached")).toBe(staged);
+
+  r.edit("Заметка.md", `${LINES}правка А\nправка Б\nправка В\n`);
+  expect(r.commit("Заметка.md")).toMatchObject({ code: 0, err: "" });
+  expect(r.apart()).toBe("0\t0");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б\nправка В`);
+});
+
+function appending(r: ReturnType<typeof replicas>) {
+  let text = LINES;
+  return {
+    text: () => text.trim(),
+    next() {
+      text += `правка ${text.split("\n").length}\n`;
+      r.edit("Заметка.md", text);
+      return r.commit("Заметка.md");
+    },
+  };
+}
+
+const lacks = (all: number, never: number) =>
+  `origin/main lacks ${all} commits of the branch, ${never} never pushed and ${all - never} that it holds as copies.`;
+
+test("vault-note commit never pushes a hand-made commit and warns from the second run that the branch stays apart: whose commit, and how to push it", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const note = appending(r);
+
+  const calm = note.next();
+  expect(calm).toMatchObject({ code: 0, err: "" });
+  expect(calm.out).toContain(`apart from origin/main since commit ${hand}, which was not pushed`);
+  const warned = note.next();
+  expect(warned.code).toBe(0);
+  expect(warned.out).toContain(`apart from origin/main since commit ${hand}, which was not pushed`);
+  expect(warned.err).toMatch(
+    new RegExp(
+      `^vault-note: WARNING: the local branch has stayed apart from origin/main since commit ${hand}, which is still not pushed: "by hand" by Fixture, \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\. origin/main lacks 3 commits of the branch, 1 never pushed and 2 that it holds as copies\\.\n`,
+    ),
+  );
+  expect(warned.err).toEndWith(
+    `\nvault-note: Whether to push ${hand} is for whoever made it to decide. Do not run git pull or git push in this folder for it: vault-note commit --help shows how to push that one commit without changing a file here. Once origin/main has it, the next commit joins the branch with origin/main.`,
+  );
+  expect(r.origin("show", "main:Заметка.md")).toBe(note.text());
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+  expect(() => r.origin("cat-file", "-e", hand)).toThrow();
+});
+
+test("vault-note commit never pushes a --no-push commit made after copies, names it once the earlier one is in origin, and joins origin once it is there too", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const note = appending(r);
+  note.next();
+  r.edit("Индекс.md", `${LINES}без отправки\n`);
+  expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+  const kept = r.here("rev-parse", "--short", "HEAD");
+
+  r.send(hand);
+  const held = note.next();
+  expect(held.out).toContain(`apart from origin/main since commit ${kept}, which was not pushed`);
+  expect(held.err).toContain(
+    `since commit ${kept}, which is still not pushed: "bb(fixture): update" by Fixture, `,
+  );
+  expect(held.err).toContain(lacks(3, 1));
+  expect(r.origin("show", "main:Индекс.md")).toBe(LINES.trim());
+
+  r.send(kept);
+  const joined = note.next();
+  expect(joined).toMatchObject({ code: 0, err: "" });
+  expect(joined.out).toContain("local branch now at origin/main");
+  expect(r.apart()).toBe("0\t0");
+  expect(r.origin("show", "main:Заметка.md")).toBe(note.text());
+  expect(r.origin("show", "main:Индекс.md")).toBe(`${LINES}без отправки`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
+  expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
+});
+
+test("vault-note commit names the commit that has no unpushed commit before it, also when one made on top of it is older by its date, and the way of commit --help then pushes that one alone", () => {
+  const r = replicas();
+  tool(r.w, "git", `GIT_COMMITTER_DATE=2099-01-01T00:00:00Z exec "${Bun.which("git")!}" "$@"`);
+  r.edit("Индекс.md", `${LINES}без отправки\n`);
+  expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+  rmSync(join(r.w.root, "bin/git"));
+  const kept = r.here("rev-parse", "--short", "HEAD");
+  r.here("switch", "-q", "-c", "side");
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.here("switch", "-q", "main");
+  r.here("merge", "-q", "--no-ff", "-m", "joined", "side");
+  const joined = r.here("rev-parse", "HEAD");
+  const note = appending(r);
+  note.next();
+  const held = note.next();
+  expect(held.out).toContain(`apart from origin/main since commit ${kept}, which was not pushed`);
+  expect(held.err).toContain(
+    `since commit ${kept}, which is still not pushed: "bb(fixture): update" by Fixture, `,
+  );
+  expect(held.err).toContain(lacks(5, 3));
+
+  r.send(kept);
+  expect(r.origin("show", "main:Индекс.md")).toBe(`${LINES}без отправки`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+  for (const commit of [hand, joined]) expect(() => r.origin("cat-file", "-e", commit)).toThrow();
+});
+
+test("vault-note commit that joins origin leaves the local branch behind it until the folder holds what origin merged into the note", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const there = LINES.replace("первая", "первая там");
+  r.elsewhere((folder) => writeFileSync(join(folder, "Заметка.md"), there));
+  r.edit("Заметка.md", `${LINES}правка А\n`);
+  expect(r.commit("Заметка.md").out).toContain(
+    "origin/main holds Заметка.md merged with its own changes, not as in this folder",
+  );
+  r.send(hand);
+
+  r.edit("Заметка.md", `${LINES}правка А\nправка Б\n`);
+  const behind = r.commit("Заметка.md");
+  expect(behind).toMatchObject({ code: 0, err: "" });
+  expect(behind.out).toContain(
+    "behind origin/main: 1 of its files differ in the folder, first Заметка.md",
+  );
+  expect(r.apart()).toBe("0\t4");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${there}правка А\nправка Б`);
+
+  r.edit("Заметка.md", `${there}правка А\nправка Б\n`);
+  r.edit("Другая.md", "новая\n");
+  expect(r.commit("Другая.md").out).toContain("local branch now at origin/main");
+  expect(r.apart()).toBe("0\t0");
+  expect(r.origin("show", "main:Заметка.md")).toBe(`${there}правка А\nправка Б`);
+  expect(r.here("status", "--porcelain")).toBe("");
+});
+
+function pushing(r: ReturnType<typeof replicas>, then: string) {
+  const git = Bun.which("git")!;
+  tool(r.w, "git", `case " $* " in *" push "*) ${then};; esac\nexec "${git}" "$@"`);
+  return `"${git}" "$@"`;
+}
+
+test("vault-note commit does not count as published a commit whose push origin refused", () => {
+  const refused = replicas();
+  const hand = refused.hand("Соседняя.md", `${LINES}вручную\n`);
+  const tip = refused.origin("rev-parse", "main");
+  const head = refused.here("rev-parse", "HEAD");
+  const index = refused.here("ls-files", "-s");
+  pushing(refused, "exit 1");
+  refused.edit("Заметка.md", `${LINES}правка А\n`);
+  const no = refused.commit("Заметка.md");
+  expect(no).toMatchObject({ code: 2, out: "" });
+  expect(no.err).toContain("vault-note: push to origin/main failed; nothing committed");
+  expect(refused.here("rev-parse", "HEAD")).toBe(head);
+  expect(refused.here("ls-files", "-s")).toBe(index);
+  expect(refused.here("for-each-ref", "refs/vault-note")).toBe("");
+  expect(refused.origin("rev-parse", "main")).toBe(tip);
+
+  rmSync(join(refused.w.root, "bin/git"));
+  expect(refused.commit("Заметка.md").out).toContain(
+    `pushed to origin/main\nlocal branch stays at ${refused.here("rev-parse", "--short", "HEAD")}, apart from origin/main since commit ${hand}`,
+  );
+  expect(refused.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
+  expect(refused.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+});
+
+test("vault-note commit does not count as published the commit of a run that died before its push", () => {
+  const died = replicas();
+  const first = died.hand("Соседняя.md", `${LINES}вручную\n`);
+  pushing(died, "kill -KILL $PPID; exit 1");
+  died.edit("Заметка.md", `${LINES}правка А\n`);
+  expect(died.commit("Заметка.md").code).not.toBe(0);
+  const local = died.here("rev-parse", "--short", "HEAD");
+  expect(died.here("show", "--name-only", "--format=", "HEAD")).toBe("Заметка.md");
+  rmSync(join(died.w.root, "bin/git"));
+  died.send(first);
+
+  died.edit("Другая.md", "новая\n");
+  const later = died.commit("Другая.md");
+  expect(later).toMatchObject({ code: 0, err: "" });
+  expect(later.out).toContain(`apart from origin/main since commit ${local}, which was not pushed`);
+  expect(died.origin("show", "main:Другая.md")).toBe("новая");
+  expect(died.origin("show", "main:Заметка.md")).toBe(LINES.trim());
+});
+
+test.each([
+  ["a push whose answer was lost", '[ -e "$HOME/lost" ] || { : >"$HOME/lost"; exit 1; }; exit 0'],
+  ["a run that died right after its push", "kill -KILL $PPID; exit 1"],
+])(
+  "vault-note commit counts as published a commit whose change origin holds: after %s",
+  (_name, after) => {
+    const r = replicas();
+    const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+    tool(r.w, "git", "");
+    const real = pushing(r, "");
+    pushing(r, `${real}; ${after}`);
+    r.edit("Заметка.md", `${LINES}правка А\n`);
+    const done = r.commit("Заметка.md");
+    if (after.startsWith("kill")) expect(done.code).not.toBe(0);
+    else expect(done.out).toContain("pushed to origin/main\nlocal branch stays at");
+    expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
+    rmSync(join(r.w.root, "bin/git"));
+    r.send(hand);
+
+    r.edit("Заметка.md", `${LINES}правка А\nправка Б\n`);
+    const joined = r.commit("Заметка.md");
+    expect(joined).toMatchObject({ code: 0, err: "" });
+    expect(joined.out).toContain("local branch now at origin/main");
+    expect(r.apart()).toBe("0\t0");
+    expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А\nправка Б`);
+    expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
+  },
+);
+
+test("vault-note commit whose push went through while its answer was lost does not merge the change again into what origin has made of it since", () => {
+  const r = replicas();
+  r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const git = `"${Bun.which("git")!}"`;
+  pushing(
+    r,
+    `[ -e "$HOME/lost" ] || { : >"$HOME/lost"; ${git} "$@" && ${git} -C "$HOME/there" pull -q origin main && ${git} -C "$HOME/there" revert --no-edit HEAD >/dev/null && ${git} -C "$HOME/there" push -q origin main; exit 1; }`,
+  );
+  r.edit("Заметка.md", `${LINES}правка А\n`);
+  const lost = r.commit("Заметка.md");
+  expect(lost.code).toBe(0);
+  expect(lost.out).toContain(
+    "pushed to origin/main\norigin/main holds Заметка.md merged with its own changes, not as in this folder\nlocal branch stays at",
+  );
+  expect(r.origin("log", "--format=%s", "-2", "main")).toBe(
+    'Revert "bb(fixture): update"\nbb(fixture): update',
+  );
+  expect(r.origin("show", "main:Заметка.md")).toBe(LINES.trim());
+  expect(
+    r.here("for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/vault-note"),
+  ).toBe(`${r.here("rev-parse", "HEAD")} ${r.origin("rev-parse", "main~1")}`);
+});
+
+test.each([
+  ["grep", 0],
+  ["awk", 2],
+])(
+  "vault-note commit pushes no commit that was never pushed when %s fails while it tells which commits origin holds as copies",
+  (name, code) => {
+    const r = replicas();
+    const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+    const note = appending(r);
+    note.next();
+    r.edit("Индекс.md", `${LINES}без отправки\n`);
+    expect(r.commit("--no-push", "Индекс.md").code).toBe(0);
+    const kept = r.here("rev-parse", "HEAD");
+    tool(r.w, name, "exit 2");
+    expect(note.next().code).toBe(code);
+    for (const held of ["Соседняя.md", "Индекс.md"])
+      expect(r.origin("show", `main:${held}`)).toBe(LINES.trim());
+    for (const commit of [hand, kept]) expect(() => r.origin("cat-file", "-e", commit)).toThrow();
+    if (code) expect(r.here("rev-parse", "HEAD")).toBe(kept);
+  },
+);
+
+test.each(["rev-list", "for-each-ref", "merge-base", "ls-tree", "commit-tree"])(
+  "vault-note commit takes its commit back when git %s fails before origin has it, and the same command later pushes the edit",
+  (command) => {
+    const r = replicas();
+    r.hand("Соседняя.md", `${LINES}вручную\n`);
+    const staged = r.noise();
+    const head = r.here("rev-parse", "HEAD");
+    const tip = r.origin("rev-parse", "main");
+    tool(
+      r.w,
+      "git",
+      `case " $* " in *" ${command} "*) exit 128;; esac\nexec "${Bun.which("git")!}" "$@"`,
+    );
+    r.edit("Заметка.md", `${LINES}правка А\n`);
+    const failed = r.commit("Заметка.md");
+    expect(failed).toMatchObject({ code: 2, out: "" });
+    expect(failed.err).toContain(
+      "vault-note: the run failed before origin/main took the commit; nothing committed",
+    );
+    expect(r.here("rev-parse", "HEAD")).toBe(head);
+    expect(r.here("diff", "--cached")).toBe(staged);
+    expect(r.here("for-each-ref", "refs/vault-note")).toBe("");
+    expect(r.origin("rev-parse", "main")).toBe(tip);
+
+    rmSync(join(r.w.root, "bin/git"));
+    expect(r.commit("Заметка.md").out).toContain("pushed to origin/main");
+    expect(r.origin("show", "main:Заметка.md")).toBe(`${LINES}правка А`);
+    expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+    expect(r.here("diff", "--cached")).toBe(staged);
+  },
+);
+
+test("the way of commit --help to push one commit builds the merge on the commit its copy of origin was made from: when origin moves before the push nothing is sent, and nothing there is lost", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.elsewhere(generate, false);
+  r.send(hand, 'git -C "$HOME/there" push -q origin main && git fetch -q origin main', false);
+  const moved = () => [
+    r.origin("show", "main:data/changed.json"),
+    r.origin("ls-tree", "--name-only", "main", "data/"),
+  ];
+  expect(moved()).toEqual(['{"v":2}', "data/changed.json\ndata/created.json"]);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(LINES.trim());
+
+  r.send(hand);
+  expect(moved()).toEqual(['{"v":2}', "data/changed.json\ndata/created.json"]);
+  expect(r.origin("show", "main:Соседняя.md")).toBe(`${LINES}вручную`);
+});
+
+test("the way of commit --help to push one commit sends nothing while a conflict with origin is not settled, and then the commit as settled", () => {
+  const r = replicas();
+  const hand = r.hand("Соседняя.md", `${LINES}вручную\n`);
+  r.elsewhere((folder) => writeFileSync(join(folder, "Соседняя.md"), `${LINES}там\n`));
+  const tip = r.origin("rev-parse", "main");
+  r.send(hand, "", false);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+
+  r.send(hand, `printf 'улажено\\n' >"$dir/Соседняя.md" && git -C "$dir" add Соседняя.md`);
+  expect(r.origin("show", "main:Соседняя.md")).toBe("улажено");
+  expect(r.origin("rev-parse", "main~1")).toBe(tip);
+});
+
+test("the way of commit --help to push one commit sends nothing when a step of it fails", () => {
+  const r = replicas();
+  r.hand("Соседняя.md", `${LINES}вручную\n`);
+  const merge = r.here("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", "HEAD~1", "-m", "by hand");
+  const tip = r.origin("rev-parse", "main");
+  r.send(merge, "", false);
+  expect(r.origin("rev-parse", "main")).toBe(tip);
+  expect(r.here("worktree", "list").split("\n")).toHaveLength(1);
 });
 
 test("vault-note commit with the local branch locked says what was pushed and what stays, and leaves the index as it was", () => {
