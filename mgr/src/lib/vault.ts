@@ -1,6 +1,6 @@
-import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { VAULT } from "./home";
+import { at, readJson, VAULT, writeJson } from "./home";
 
 const BLOCK = { responsibility: "Ответственность", value: "Ценность", limit: "Ограничение" };
 export const blockOf = (kind: unknown) =>
@@ -26,13 +26,26 @@ function head(path: string) {
   }
 }
 
-export const nodeNotes = () =>
-  markdownFiles().filter(
-    (path) =>
-      !path.split("/").includes("templates") &&
-      !path.includes(".sync-conflict-") &&
-      /^node: /m.test(head(join(VAULT, path))),
-  );
+const PLAIN_NOTES = at("state/plain-notes.json");
+let plain: Record<string, string> = {};
+
+export function nodeNotes() {
+  const known = readJson<Record<string, string>>(PLAIN_NOTES, {});
+  plain = {};
+  return markdownFiles().filter((path) => {
+    if (path.split("/").includes("templates") || path.includes(".sync-conflict-")) return false;
+    const file = join(VAULT, path);
+    const { ctimeMs, size } = statSync(file);
+    const version = `${ctimeMs} ${size}`;
+    if (known[path] !== version && /^node: /m.test(head(file))) return true;
+    plain[path] = version;
+    return false;
+  });
+}
+
+export function savePlainNotes() {
+  if (!Bun.deepEquals(plain, readJson(PLAIN_NOTES, {}))) writeJson(PLAIN_NOTES, plain);
+}
 
 type Note = {
   lines: string[];

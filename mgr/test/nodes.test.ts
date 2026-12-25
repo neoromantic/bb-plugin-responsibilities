@@ -249,3 +249,21 @@ test("a command file in the data folder extends mgr", () => {
   expect(w.mgr(["hello"]).out).toBe("hi");
   expect(w.mgr(["help"]).out).toContain("hello");
 });
+
+test("a note the last export read as plain becomes a node once it is edited, and stops being one the same way", () => {
+  const w = world();
+  tree(w);
+  const note = join(w.notes, "Сад.md");
+  const nodes = () =>
+    JSON.parse(w.mgr(["export", "--json"]).out).nodes as { key: string; note: string }[];
+  const keys = () => nodes().map((node) => node.key);
+  const text = w.read(join(w.notes, nodes().find((node) => node.key === "root-dom")!.note));
+  const plain = "Полить яблони.\n";
+  w.put(note, plain);
+  expect(keys()).not.toContain("sad");
+  w.put(note, text.replace(/^node: .*$/m, "node: sad"));
+  expect(w.mgr(["list"]).out).toContain("sad");
+  expect(keys()).toContain("sad");
+  w.put(note, plain);
+  expect(keys()).not.toContain("sad");
+});

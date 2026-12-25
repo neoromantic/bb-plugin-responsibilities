@@ -18,6 +18,7 @@ import { VAULT } from "../lib/home";
 import { entries } from "../lib/journal";
 import { dayCard, due, rhythms } from "../lib/reviews";
 import { signalBoard } from "../lib/subscriptions";
+import { savePlainNotes } from "../lib/vault";
 import { allDisputes, assessments, influences, REVIEW_DAYS, valueEvents } from "../lib/values";
 
 export const name = "export";
@@ -31,6 +32,7 @@ const HISTORY_DAYS = 30;
 export function run(argv: string[]) {
   if (argv[0] !== "--json") throw new Error(`usage: mgr export ${summary}`);
   const cards = loadCards();
+  savePlainNotes();
   const measures = readMeasures();
   const now = Date.now();
   const links = influences(cards);
