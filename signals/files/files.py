@@ -46,13 +46,15 @@ IDS_WRAPPED, HISTORY_DONE, ROOT_CHANGED = 0x08, 0x10, 0x20
 CREATED, REMOVED, RENAMED, IS_DIR = 0x100, 0x200, 0x800, 0x20000
 INCOMPLETE = "FSEvents reported incomplete history"
 REPLAYING = INCOMPLETE + " (replay in progress)"
+REFUSED = INCOMPLETE + " (replay refused, "
+SPENT = REFUSED + "automatic replay already used)"
 CHANGED = "folder identity or FSEvents journal changed"
 DONE = {"created": "создан", "modified": "изменён", "deleted": "удалён", "moved": "перемещён"}
 COUNTED = {"created": "создано", "modified": "изменено", "deleted": "удалено", "moved": "перемещено"}
 SCHEMA = """
     pragma journal_mode=wal;
     create table if not exists checkpoint(identity text primary key, native integer, gap text, seen real,
-        retried real, lost_from real, lost_to real, told real);
+        replayed real, lost_from real, lost_to real, untold integer, told real);
     create table if not exists pending(path text primary key, seen real);
     create table if not exists changes(path text primary key, seen real not null, flags integer not null,
         inode integer);
@@ -115,15 +117,21 @@ def prepare(db):
     db.executescript(SCHEMA)
     with db:
         known = {r["name"] for r in db.execute("pragma table_info(checkpoint)")}
-        for column in ("seen", "retried", "lost_from", "lost_to", "told"):
-            if column not in known:
-                db.execute(f"alter table checkpoint add column {column} real")
+        for column in ("seen real", "replayed real", "lost_from real", "lost_to real", "untold integer",
+                       "told real"):
+            if column.split()[0] not in known:
+                db.execute(f"alter table checkpoint add column {column}")
         if "items" not in {r["name"] for r in db.execute("pragma table_info(outbox)")}:
             db.execute("alter table outbox add column items text")
             db.execute("alter table outbox add column detail text")
         # Paths recorded before change flags existed settle by existence and content.
         db.execute("insert or ignore into changes select path,seen,0,null from pending")
         db.execute("delete from pending")
+
+
+def replayable(gap):
+    """History was lost and can be read again. A position that 0.17.5 refused as unusable stays stopped."""
+    return gap.startswith(INCOMPLETE) and (gap == SPENT or not gap.startswith(REFUSED))
 
 
 def orphaned():
@@ -161,14 +169,18 @@ class Stream:
 
     def position(self):
         identity = self.identity()
+        # Event IDs grow system-wide. Once this ID or a later one arrives, the record is complete up to the
+        # time read before it: a change between the two reads then falls after the boundary, never before.
+        at = time.time()
         current = self.native.files_current_id()
-        # Event IDs grow system-wide. Once this ID or a later one arrives, the record is complete up to now.
-        self.mark = (time.time(), current)
+        self.mark = (at, current)
         with self.db as db:
             db.execute("begin immediate")
             row = db.execute("select * from checkpoint").fetchone()
             if row and row["gap"] is None and row["identity"].rsplit(":", 2)[0] != str(self.folder.root):
-                # A folder pointed elsewhere starts from now; the outbox keeps its ID sequence.
+                # A folder pointed elsewhere starts from now. The outbox keeps its ID sequence, and a loss
+                # not yet reported goes into it first.
+                report_loss(db, 0)
                 for table in ("checkpoint", "changes", "versions", "staged"):
                     db.execute(f"delete from {table}")
                 row = None
@@ -179,7 +191,7 @@ class Stream:
                 return current
 
             since, gap = row["native"], row["gap"]
-            if gap is not None and not gap.startswith(INCOMPLETE):
+            if gap is not None and not replayable(gap):
                 return None
             if not identity:
                 reason = "cannot identify FSEvents journal"
@@ -191,23 +203,25 @@ class Stream:
                 return since
             elif gap == REPLAYING:
                 # The replay did not finish. Go on from now and report what may be missing.
-                self.lose(time.time())
-                db.execute("update checkpoint set native=?,gap=null", (current,))
+                ended = time.time()
+                self.lose(ended)
+                db.execute("update checkpoint set native=?,gap=null,replayed=?", (current, ended))
                 return current
             else:
                 # Every loss gets one replay. Spend it durably, before starting the stream.
-                db.execute("update checkpoint set gap=?,retried=?", (REPLAYING, time.time()))
+                db.execute("update checkpoint set gap=?", (REPLAYING,))
                 self.replaying = True
                 return since
             db.execute("update checkpoint set gap=?", (reason,))
             return None
 
     def lose(self, at):
-        # Changes after the record was last known complete may be missing. Unreported losses share one period.
+        # Changes after the record was last known complete may be missing. Until an event carries the period,
+        # a loss only widens it, whatever the clock did; an unknown start (null) stays unknown.
         self.db.execute(
-            """update checkpoint set lost_from=case when lost_to>coalesce(told,0) then lost_from else seen end,
-               lost_to=?""",
-            (at,),
+            """update checkpoint set lost_from=min(case when untold then lost_from else seen end,seen,:at),
+               lost_to=max(case when untold then lost_to else :at end,:at),untold=1""",
+            {"at": at},
         )
 
     def stop(self, reason):
@@ -232,13 +246,14 @@ class Stream:
         if lost & ROOT_CHANGED:
             self.stop("FSEvents reported a changed root")
         if lost:
-            retried = db.execute("select retried from checkpoint").fetchone()[0]
-            if retried is None or stamp - retried >= LOSS_PACE:
+            replayed = db.execute("select replayed from checkpoint").fetchone()[0]
+            if not self.replaying and (replayed is None or abs(stamp - replayed) >= LOSS_PACE):
                 # The next start replays from the saved position.
                 self.stop(INCOMPLETE)
-            # A replay is running or ran lately. Go on from here and report what may be missing.
-            self.lose(stamp)
-            raw = "[]"
+            # A replay is running or ended within the hour. Go on from the current position, so that no later
+            # start reads this loss again, and report what may be missing up to now.
+            cursor, raw = self.native.files_current_id(), "[]"
+            self.lose(time.time())
         if raw is None:
             self.stop("FSEvents callback could not be encoded")
         caught_up = signals & HISTORY_DONE
@@ -271,8 +286,8 @@ class Stream:
             identity = self.identity()
             if not identity:
                 self.stop("cannot identify FSEvents journal")
-            finished = db.execute("update checkpoint set gap=null where identity=? and gap=?",
-                                  (identity, REPLAYING))
+            finished = db.execute("update checkpoint set gap=null,replayed=? where identity=? and gap=?",
+                                  (stamp, identity, REPLAYING))
             if finished.rowcount != 1:
                 self.stop(CHANGED)
         db.commit()
@@ -592,12 +607,11 @@ def moment(at):
     return time.strftime("%d.%m %H:%M", time.localtime(at))
 
 
-def report_loss(db):
-    """Queue one event naming the period whose changes may be missing; the next waits LOSS_PACE."""
+def report_loss(db, pace=LOSS_PACE):
+    """Queue one event naming the period whose changes may be missing; the next waits `pace` seconds."""
     at = time.time()
     row = db.execute(
-        "select lost_from,lost_to from checkpoint where lost_to>coalesce(told,0) and coalesce(told,0)<=?",
-        (at - LOSS_PACE,),
+        "select lost_from,lost_to from checkpoint where untold and (told is null or abs(?-told)>=?)", (at, pace)
     ).fetchone()
     if not row:
         return
@@ -613,7 +627,7 @@ def report_loss(db):
         (int(end), f"История изменений папки неполна\n{gap} Запись продолжается.",
          json.dumps(detail, ensure_ascii=False)),
     )
-    db.execute("update checkpoint set told=?", (at,))
+    db.execute("update checkpoint set untold=0,told=?", (at,))
 
 
 def stage(folder, db, paths):
@@ -692,7 +706,7 @@ def status():
             state = "folder-not-found"
         elif STATE.resolve().is_relative_to(folder.root):
             state = "contains-data-folder"
-        elif gap and gap.startswith(INCOMPLETE):
+        elif gap and replayable(gap):
             state = "waiting"
         elif gap:
             state = "stopped"
