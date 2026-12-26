@@ -217,10 +217,15 @@ class Stream:
 
     def lose(self, at):
         # Changes after the record was last known complete may be missing. Until an event carries the period,
-        # a loss only widens it, whatever the clock did; an unknown start (null) stays unknown.
+        # a loss only widens it; an unknown start (null) stays unknown. A time before one this recorder wrote
+        # means the clock was set back: the start is then unknown. The end, which is the event time, is never
+        # earlier than any time written. The collector's `told` only bounds the end: its clock is read in
+        # another process and can be a moment ahead of this one.
+        own = "coalesce(seen,0),coalesce(replayed,0),coalesce(lost_to,0)"
         self.db.execute(
-            """update checkpoint set lost_from=min(case when untold then lost_from else seen end,seen,:at),
-               lost_to=max(case when untold then lost_to else :at end,:at),untold=1""",
+            f"""update checkpoint set lost_from=case when :at<max({own}) then null
+                  else min(case when untold then lost_from else seen end,seen) end,
+                lost_to=max(:at,{own},coalesce(told,0)),untold=1""",
             {"at": at},
         )
 

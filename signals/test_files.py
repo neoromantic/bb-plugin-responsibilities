@@ -873,26 +873,59 @@ class Replay(Home):
         self.assertGreater(events[0]["detail"]["lost"]["to"], between)
         self.assertEqual(self.gap(), events[0]["detail"]["lost"])
 
-    def test_a_clock_set_back_neither_narrows_a_period_nor_hides_a_loss(self):
+    def test_a_clock_set_back_leaves_the_start_unknown_and_the_end_in_place(self):
         started = self.later(0)
         stream = self.start()
         stream.receive(34, b"[]", HISTORY_DONE)
         first = self.later(1)
         stream.receive(0, None, DROPPED)
         self.assertEqual(self.gap(), {"from": started, "to": first})
-        back = self.later(-11)
+        self.later(-11)
         stream.receive(0, None, DROPPED)
-        self.assertEqual(self.gap(), {"from": back, "to": first})
+        self.assertEqual(self.gap(), {"from": None, "to": first})
         [event] = self.read()[1]
-        self.assertEqual(event["detail"]["lost"], {"from": back, "to": first})
+        self.assertEqual(event["detail"]["lost"], {"from": None, "to": first})
         # The next loss carries an earlier time than the published one and is still reported.
-        again = self.later(-5)
+        self.later(-5)
         stream.receive(0, None, DROPPED)
-        self.assertEqual(self.gap(), {"from": again, "to": again})
+        self.assertEqual(self.gap(), {"from": None, "to": first})
         self.assertEqual(self.read(), ([], []))
         self.later(3605)
         [event] = self.read()[1]
-        self.assertEqual(event["detail"]["lost"], {"from": again, "to": again})
+        self.assertEqual(event["detail"]["lost"], {"from": None, "to": first})
+
+    def test_a_loss_after_the_clock_is_set_back_reaches_an_interest_that_began_later_by_that_clock(self):
+        src = self.source("vault")
+        sub = self.sub("thr_case", "case", ["vault"], "Заметки\nPaths: [[saved.md]]", exact=1)
+        self.db.execute("update subs set since=? where id=?", (int(self.later(0)), sub))
+        self.db.commit()
+
+        def collect():
+            row = self.db.execute("select * from sources where name=?", (src["name"],)).fetchone()
+            with patch.object(watch, "call", lambda cmd, request: folders.page("vault", request)):
+                watch.snapshot(self.db, row, watch.now())
+
+        self.later(5)
+        stream = self.start()
+        stream.receive(34, b"[]", HISTORY_DONE)
+        first = self.later(1)
+        self.current = 110
+        stream.receive(0, None, DROPPED)
+        collect()
+        self.assertEqual(self.jobs(), [("thr_case", "vault", "ready")])
+        # The clock goes back to before the interest began; the recorder restarts after the next loss.
+        self.later(-11)
+        self.current = 120
+        stream.receive(0, None, DROPPED)
+        stream.close()
+        self.start(120).receive(0, b"[]", HISTORY_DONE)
+        self.later(3612)
+        collect()
+        collect()
+        self.assertEqual(self.jobs(), [("thr_case", "vault", "ready")] * 2)
+        self.assertEqual(self.gap(), {"from": None, "to": first})
+        notice = watch.read_signals(self.db, "thr_case", [])[-1]["brief"]
+        self.assertIn(f"Изменения до {folders.moment(first)} могли остаться незамеченными. Когда начался", notice)
 
     def test_a_loss_during_a_replay_is_accepted_in_place_however_long_it_runs(self):
         stream = self.start()

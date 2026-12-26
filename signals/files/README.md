@@ -125,10 +125,12 @@ recording went on. The start comes from system-wide event IDs, not from callback
 recorder that fell behind handles old changes late. A folder that has not recorded since the update
 to this version does not know the start, and the event says so.
 Every interest in the folder reads the event as is: `Paths:` and Jev do not filter it. A folder
-publishes at most one such event an hour. The checkpoint marks a loss as unreported in the
-transaction that records it and clears the mark in the transaction that queues the event, so a loss
-waits until an event carries its period. Losses not yet reported share one period, and it only
-grows, even when the clock is set back.
+publishes at most one such event an hour, except when its `root` changes: an event still waiting
+then goes out at once. The checkpoint marks a loss as unreported in the transaction that records it
+and clears the mark in the transaction that queues the event, so a loss waits until an event
+carries its period. Losses not yet reported share one period, and it only grows. After the clock is
+set back the start of the period is unknown, and its end, which is also the time of the event, is
+no earlier than the latest time the folder has recorded.
 
 Check `watch.py status` under `files.folders[]`. A folder waiting for its replay is `waiting` with
 its `reason`. `historyGap` holds the latest period as `from` and `to` in Unix time; `from` is null
