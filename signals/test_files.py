@@ -522,6 +522,43 @@ class Pages(Home):
         with self.assertRaisesRegex(watch.Failure, "upstream"):
             self.page()
 
+    def test_a_lost_period_reaches_every_interest_in_the_folder_once(self):
+        with closing(sqlite3.connect(self.state / "spool.sqlite")) as db, db:
+            db.execute("update checkpoint set lost_from=1000,lost_to=5000")
+        info = folders.status()["folders"][0]
+        self.assertEqual((info["state"], info["historyGap"]), ("watching", {"from": 1000, "to": 5000}))
+        request = {"cursor": None, "now": 0, "limit": 64, "paths": ["Склад.md"]}
+        page = folders.page("files:reports", request)
+        [notice] = page["events"]
+        self.assertEqual((notice["time"], notice["ref"], notice["items"]), (5000, "", []))
+        self.assertEqual(
+            notice["text"],
+            "История изменений папки неполна\nmacOS потеряла часть событий. Изменения "
+            f"с {folders.moment(1000)} по {folders.moment(5000)} могли остаться незамеченными. Запись продолжается.",
+        )
+        self.assertEqual(folders.page("files:reports", request), page)
+        src = self.source("files:reports")
+        self.sub("thr_case", "case", ["files:reports"], "Отчёт о поставке\nPaths: [[Склад.md]]")
+        self.sub("thr_all", "all", ["files:*"], "поставки")
+        self.sub("thr_notes", "notes", ["vault"])
+        expected = [("thr_all", "files:reports", "ready"), ("thr_case", "files:reports", "ready")]
+        with patch.object(watch, "call", return_value=page):
+            watch.snapshot(self.db, src, 6000)
+            watch.snapshot(self.db, src, 6001)
+        self.assertEqual(self.jobs(), expected)
+        with patch.object(watch, "ask_jev", side_effect=AssertionError):
+            self.assertFalse(watch.classify(self.db, 6002))
+        [row] = watch.read_signals(self.db, "thr_case", [])
+        self.assertEqual((row["brief"], row["tier"]), (notice["text"], "pull"))
+        args = type("Args", (), dict(action="update", thread="thr_case", name="case", source=None, all_sources=False,
+                                     scope="Счета\nPaths: [[Счёт.md]]", tier=None, exact=None, include_outgoing=None,
+                                     if_revision=None, object=None, all_objects=False))
+        with self.db:
+            watch.save_subscription(self.db, args)
+        self.assertEqual(self.jobs(), expected)
+        request["cursor"] = page["cursor"]
+        self.assertFalse(folders.page("files:reports", request)["events"])
+
 
 class Replay(Home):
     """Drive whole callbacks, including drops that would be unsafe to provoke on a Mac."""
@@ -547,9 +584,13 @@ class Replay(Home):
         self.req = {"cursor": 0, "limit": 64, "paths": ["before.md", "tail.md", "queued.md", "saved.md"]}
         self.batch = json.dumps([[str(self.notes.root / p), FILE | MODIFIED, None]
                                  for p in ("before.md", "tail.md", "queued.md", "outside.md")]).encode()
+        for name in self.req["paths"]:
+            (self.notes.root / name).write_text("revision")
+
+    current = 100
 
     def files_current_id(self):
-        return 100
+        return self.current
 
     def files_journal(self, root, journal):
         if self.journal is None:
@@ -565,6 +606,11 @@ class Replay(Home):
         self.assertEqual(stream.position(), since)
         return stream
 
+    def later(self, seconds):
+        at = time.time() + seconds
+        self.enterContext(patch.object(folders.time, "time", return_value=at))
+        return at
+
     def blocked(self):
         self.assertFalse(folders.recording(self.notes))
         with self.assertRaisesRegex(watch.Failure, "upstream"):
@@ -572,14 +618,22 @@ class Replay(Home):
         self.assertEqual(self.spool.execute("select id from outbox").fetchone()[0], 1)
         self.assertEqual([r[0] for r in self.spool.execute("select path from changes")], ["before.md"])
 
+    def read(self):
+        self.enterContext(patch.object(folders, "QUIET", 0))
+        page = folders.page("vault", self.req)
+        self.assertEqual(folders.page("vault", self.req), page)
+        self.req["cursor"] = page["cursor"]
+        return [(e["id"], e["ref"]) for e in page["events"]], [e for e in page["events"] if "lost" in e["detail"]]
+
+    def gap(self):
+        return folders.status()["folders"][0].get("historyGap")
+
     def test_saved_gap_commits_all_batches_before_ready_and_preserves_queued_work(self):
-        self.assertEqual(folders.status()["folders"][0]["state"], "stopped")
+        self.assertEqual(folders.status()["folders"][0]["state"], "waiting")
         stream = self.start()
         with self.assertRaisesRegex(SystemExit, "another recorder"):
             folders.Stream(self.notes, self)
-        self.assertEqual(self.checkpoint()["replay_from"], 30)
-        for name in self.req["paths"]:
-            (self.notes.root / name).write_text("revision")
+        self.assertTrue(stream.replaying)
         with self.spool as db:
             db.execute("insert into staged values('saved.md','file',?,8,1,1,0,null)", (FILE | CREATED,))
         stream.receive(36, self.batch, 0)
@@ -594,43 +648,104 @@ class Replay(Home):
         self.assertEqual(commits, [False])
         self.assertEqual(self.checkpoint()["native"], 37)
         self.assertIsNone(self.checkpoint()["gap"])
-        info = folders.status()["folders"][0]
-        self.assertEqual(info["state"], "watching")
-        self.assertEqual(info["historyGap"], {"native": 30, "reason": folders.INCOMPLETE, "verified": False})
+        self.assertEqual(folders.status()["folders"][0]["state"], "watching")
+        self.assertIsNone(self.gap())
         self.assertEqual(tuple(self.spool.execute("select flags,inode from changes where path='before.md'").fetchone()),
                          (FILE | CREATED | MODIFIED, 7))
-        self.enterContext(patch.object(folders, "QUIET", 0))
-        first = folders.page("vault", self.req)
-        self.assertEqual([(e["id"], e["ref"]) for e in first["events"]],
-                         [("1", "queued.md"), ("2", "saved.md"), ("3", "before.md"), ("4", "tail.md")])
-        self.assertEqual(folders.page("vault", self.req), first)
-        self.req["cursor"] = first["cursor"]
+        self.assertEqual(self.read(), ([("1", "queued.md"), ("2", "saved.md"), ("3", "before.md"), ("4", "tail.md")], []))
         stream.close()
         other = self.start(37)
         self.assertFalse(other.replaying)
         other.receive(38, self.batch, HISTORY_DONE)
         self.assertEqual(folders.page("vault", self.req), {"cursor": 4, "events": [], "more": False})
         self.assertEqual(self.spool.execute("select seq from sqlite_sequence where name='outbox'").fetchone()[0], 4)
-        self.assertEqual(self.checkpoint()["replay_from"], 30)
 
-    def test_loss_in_final_callback_or_interruption_does_not_publish_a_prefix_or_retry(self):
-        for loss in (True, False):
-            with self.subTest(loss=loss):
-                stream = self.start()
-                stream.receive(47, self.batch, 0)
-                if loss:
-                    with self.assertRaisesRegex(RuntimeError, "again during replay"):
-                        stream.receive(0, None, HISTORY_DONE | DROPPED)
-                stream.close()
-                for _ in range(2):
-                    self.start(None).close()
-                    self.blocked()
-                    self.assertEqual(self.checkpoint()["native"], 30)
-                    self.assertIn("again" if loss else "interrupted", self.checkpoint()["gap"])
+    def test_a_loss_after_a_recovered_one_gets_its_own_replay(self):
+        first = self.start()
+        first.receive(34, b"[]", HISTORY_DONE)
+        self.assertTrue(folders.recording(self.notes))
+        self.later(3600)
+        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
+            first.receive(0, None, DROPPED)
+        first.close()
+        second = self.start(34)
+        self.assertTrue(second.replaying)
+        self.blocked()
+        second.receive(41, self.batch, HISTORY_DONE)
+        self.assertEqual(tuple(self.checkpoint())[:3], (self.identity, 41, None))
+        self.assertTrue(folders.recording(self.notes))
+        self.assertEqual(folders.status()["folders"][0]["state"], "watching")
+        self.assertEqual(self.read()[0], [("1", "queued.md"), ("2", "before.md"), ("3", "tail.md")])
+
+    def test_a_folder_stopped_by_0_17_5_replays_on_its_own(self):
+        with self.spool as db:
+            db.execute("alter table checkpoint add column replay_from integer")
+        for reason in (" again after replay (flags 0x3)", " again during replay (flags 0x3)",
+                       " (replay interrupted before commit)", " (could not commit replay)",
+                       " (replay stream did not start)", " (replay refused, automatic replay already used)"):
+            with self.subTest(reason=reason):
                 with self.spool as db:
-                    db.execute("update checkpoint set gap=?,replay_from=null", (folders.INCOMPLETE,))
+                    db.execute("update checkpoint set gap=?,replay_from=12", (folders.INCOMPLETE + reason,))
+                self.assertEqual(folders.status()["folders"][0]["state"], "waiting")
+                stream = self.start()
+                self.assertTrue(stream.replaying)
+                self.blocked()
+                stream.close()
+        with self.spool as db:
+            db.execute("update checkpoint set gap=?,retried=null", (folders.INCOMPLETE + reason,))
+        stream = self.start()
+        stream.receive(40, self.batch, HISTORY_DONE)
+        self.assertTrue(folders.recording(self.notes))
+        self.assertEqual((self.checkpoint()["native"], self.checkpoint()["gap"], self.gap()), (40, None, None))
+        self.assertEqual(self.read(), ([("1", "queued.md"), ("2", "before.md"), ("3", "tail.md")], []))
 
-    def test_deferred_commit_failure_blocks_ready_and_rolls_back_the_entire_tail(self):
+    def resumed(self, stream, started=None):
+        """The start after a replay that did not finish: the current position and everything stored before."""
+        stream.close()
+        at = self.later(60)
+        resumed = self.start(100)
+        self.assertFalse(resumed.replaying)
+        self.assertEqual(tuple(self.checkpoint())[:3], (self.identity, 100, None))
+        self.blocked()
+        self.assertEqual([r[0] for r in self.spool.execute("select path from versions")], ["queued.md"])
+        resumed.receive(0, b"[]", HISTORY_DONE)
+        self.assertTrue(folders.recording(self.notes))
+        self.assertEqual(self.gap(), {"from": started, "to": at})
+        refs, [notice] = self.read()
+        self.assertEqual(refs, [("1", "queued.md"), ("2", ""), ("3", "before.md")])
+        self.assertEqual((notice["time"], notice["detail"]["lost"]), (int(at), {"from": started, "to": at}))
+        self.assertIn(f"Изменения с {folders.moment(started)} по {folders.moment(at)} могли" if started else
+                      f"Изменения до {folders.moment(at)} могли остаться незамеченными. Когда начался пропуск, "
+                      "неизвестно.", notice["text"])
+        resumed.close()
+        self.later(3600)
+        restarted = self.start(100)
+        restarted.receive(0, b"[]", HISTORY_DONE)
+        self.assertEqual(self.read(), ([], []))
+        self.assertEqual(self.spool.execute("select seq from sqlite_sequence where name='outbox'").fetchone()[0], 3)
+
+    def test_an_interrupted_replay_goes_on_from_now_with_stored_work(self):
+        stream = self.start()
+        stream.receive(47, self.batch, 0)
+        self.resumed(stream)
+
+    def test_a_timed_out_replay_names_the_period_since_the_last_complete_record(self):
+        seen = self.later(0)
+        live = self.start()
+        live.receive(0, b"[]", HISTORY_DONE)
+        self.later(3600)
+        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
+            live.receive(0, None, DROPPED)
+        live.close()
+        stream = self.start()
+        stream.receive(47, self.batch, 0)
+        with patch.object(folders.os, "_exit", side_effect=SystemExit) as leave, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit):
+                stream.expire()
+        leave.assert_called_once_with(1)
+        self.resumed(stream, seen)
+
+    def test_a_replay_that_cannot_commit_goes_on_from_now_with_stored_work(self):
         stream = self.start()
         stream.db.executescript("""
             pragma foreign_keys=on;
@@ -640,13 +755,80 @@ class Replay(Home):
             begin insert into faults values(1); end;
         """)
         stream.receive(52, self.batch, 0)
-        with self.assertRaisesRegex(RuntimeError, "could not commit replay"):
+        with self.assertRaises(sqlite3.IntegrityError):
             stream.receive(53, self.batch, HISTORY_DONE)
-        self.blocked()
-        self.assertEqual(self.checkpoint()["native"], 30)
+        self.assertFalse(folders.recording(self.notes))
         stream.close()
-        self.start(None)
-        self.assertIn("could not commit", self.checkpoint()["gap"])
+        self.spool.executescript("drop trigger fail_commit")
+        self.resumed(stream)
+
+    def test_a_loss_during_replay_keeps_what_came_before_and_after_it(self):
+        stream = self.start()
+        stream.receive(36, self.batch, 0)
+        stream.receive(0, None, DROPPED)
+        self.blocked()
+        self.assertIn("in progress", self.checkpoint()["gap"])
+        at = self.later(5)
+        stream.receive(0, None, HISTORY_DONE | DROPPED)
+        self.assertEqual(tuple(self.checkpoint())[:3], (self.identity, 36, None))
+        self.assertTrue(folders.recording(self.notes))
+        self.assertEqual(self.gap(), {"from": None, "to": at})
+        refs, [notice] = self.read()
+        self.assertEqual(refs, [("1", "queued.md"), ("2", ""), ("3", "before.md"), ("4", "tail.md")])
+        self.assertIn("Когда начался пропуск, неизвестно.", notice["text"])
+
+    def test_losses_in_a_row_go_on_in_place_and_share_one_notice(self):
+        replayed = self.later(0)
+        stream = self.start()
+        stream.receive(34, b"[]", HISTORY_DONE)
+        with patch.object(stream, "stop", side_effect=AssertionError):
+            for _ in range(20):
+                last = self.later(30)
+                stream.receive(0, None, DROPPED)
+                stream.receive(35, self.batch, 0)
+        self.assertTrue(folders.recording(self.notes))
+        self.assertEqual((self.checkpoint()["native"], self.checkpoint()["gap"]), (35, None))
+        self.assertEqual(self.gap(), {"from": replayed, "to": last})
+        refs, [notice] = self.read()
+        self.assertEqual(refs, [("1", "queued.md"), ("2", ""), ("3", "before.md"), ("4", "tail.md")])
+        self.assertIn(f"Изменения с {folders.moment(replayed)} по {folders.moment(last)} могли", notice["text"])
+        with patch.object(stream, "stop", side_effect=AssertionError):
+            for _ in range(20):
+                again = self.later(30)
+                stream.receive(0, None, DROPPED)
+        self.assertEqual(self.gap(), {"from": replayed, "to": again})
+        self.assertEqual(self.read(), ([], []))
+        self.later(3600)
+        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
+            stream.receive(0, None, DROPPED)
+        stream.close()
+        replay = self.start(35)
+        self.assertTrue(replay.replaying)
+        replay.receive(0, b"[]", HISTORY_DONE)
+        refs, [notice] = self.read()
+        self.assertEqual(refs, [("5", "")])
+        self.assertEqual(notice["detail"]["lost"], {"from": replayed, "to": again})
+        self.assertEqual(self.read(), ([], []))
+
+    def test_a_period_starts_when_the_record_was_last_known_complete(self):
+        started = self.later(0)
+        stream = self.start()
+        stream.receive(34, b"[]", HISTORY_DONE)
+        self.current = 200
+        marked = self.later(10)
+        stream.receive(100, self.batch, 0)
+        self.later(10)
+        # A recorder that fell behind handles old changes late: their callback time proves nothing.
+        stream.receive(150, self.batch, 0)
+        lost = self.later(10)
+        stream.receive(0, None, DROPPED)
+        self.assertEqual(self.gap(), {"from": started, "to": lost})
+        self.assertEqual(len(self.read()[1]), 1)
+        self.later(10)
+        stream.receive(200, self.batch, 0)
+        again = self.later(10)
+        stream.receive(0, None, DROPPED)
+        self.assertEqual(self.gap(), {"from": marked, "to": again})
 
     def test_only_the_same_folder_journal_and_usable_position_can_replay(self):
         for identity, since, gap, reason in [
@@ -654,16 +836,18 @@ class Replay(Home):
             (f"{self.notes.root}:0:{self.journal.hex()}", 30, folders.INCOMPLETE, "identity"),
             (self.identity[:-2] + "ff", 30, folders.INCOMPLETE, "journal"),
             (self.identity, 30, "other gap", "other gap"),
-            *((self.identity, n, folders.INCOMPLETE, "checkpoint") for n in (0, -1, 101, None, "invalid")),
+            *((self.identity, n, folders.REPLAYING, "checkpoint") for n in (0, -1, 101, None, "invalid")),
         ]:
             with self.subTest(since=since, reason=reason):
                 with self.spool as db:
                     db.execute("update checkpoint set identity=?,native=?,gap=?", (identity, since, gap))
                 self.start(None).close()
                 self.blocked()
-                self.assertIsNone(self.checkpoint()["replay_from"])
                 self.assertEqual(self.checkpoint()["native"], since)
-                self.assertIn(reason, folders.status()["folders"][0]["reason"])
+                info = folders.status()["folders"][0]
+                self.assertEqual(info["state"], "stopped")
+                self.assertIn(reason, info["reason"])
+                self.assertNotIn("historyGap", info)
         self.journal = None
         with self.spool as db:
             db.execute("update checkpoint set gap=?,native=30", (folders.INCOMPLETE,))
@@ -690,26 +874,6 @@ class Replay(Home):
             self.start(None).close()
             self.blocked()
             self.assertIn(reason, self.checkpoint()["gap"])
-
-    def test_another_loss_after_empty_history_done_stays_stopped_across_restarts(self):
-        with self.spool as db:
-            db.execute("update checkpoint set gap=null")
-        original = self.start()
-        original.receive(34, b"[]", HISTORY_DONE)
-        self.assertTrue(folders.recording(self.notes))
-        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
-            original.receive(0, None, DROPPED)
-        original.close()
-        replay = self.start(34)
-        replay.receive(0, b"[]", HISTORY_DONE)
-        self.assertEqual(self.checkpoint()["native"], 34)
-        self.assertTrue(folders.recording(self.notes))
-        with self.assertRaisesRegex(RuntimeError, "incomplete history"):
-            replay.receive(0, None, DROPPED)
-        replay.close()
-        self.start(None)
-        self.blocked()
-        self.assertIn("again", self.checkpoint()["gap"])
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS FSEvents")
@@ -791,7 +955,7 @@ for i in range(5):
         offline.write_text("запись, пока процесс остановлен")
         self.start()
         self.until(lambda: offline.name in self.recorded("vault"))
-        self.assertEqual(folders.status()["folders"][0]["historyGap"]["native"], since)
+        self.assertNotIn("historyGap", folders.status()["folders"][0])
         with closing(folders.database(folder)) as db:
             checkpoint = db.execute("select native,gap from checkpoint").fetchone()
             self.assertIsNone(checkpoint["gap"])
@@ -803,6 +967,32 @@ for i in range(5):
         self.assertEqual(folders.page("vault", req), result)
         req["cursor"] = result["cursor"]
         self.assertFalse(folders.page("vault", req)["events"])
+
+    def test_recording_goes_on_after_a_lost_period_and_names_it(self):
+        proc = self.start()
+        root = Path(self.notes["root"])
+        (root / "До.md").write_text("запись до потери")
+        req = {"cursor": None, "limit": 64, "paths": None}
+        first = self.settled("vault", req)
+        self.assertEqual([e["ref"] for e in first["events"]], ["До.md"])
+        req["cursor"] = first["cursor"]
+        proc.stdin.close()
+        self.assertEqual(proc.wait(5), 0)
+        folder = folders.load()[0]
+        with closing(folders.database(folder)) as db, db:
+            seen = db.execute("select seen from checkpoint").fetchone()[0]
+            # A replay that never finished stands in for history macOS could not give back.
+            db.execute("update checkpoint set gap=?", (folders.REPLAYING,))
+        (root / "Пропущено.md").write_text("запись, пока история потеряна")
+        stopped = time.time()
+        self.start()
+        info = folders.status()["folders"][0]
+        self.assertEqual((info["state"], info["historyGap"]["from"]), ("watching", seen))
+        self.assertGreaterEqual(info["historyGap"]["to"], stopped)
+        (root / "После.md").write_text("запись после потери")
+        notice, after = self.settled("vault", req)["events"]
+        self.assertEqual((notice["id"], notice["detail"]["lost"]), ("2", info["historyGap"]))
+        self.assertEqual((after["id"], after["ref"]), ("3", "После.md"))
 
     def test_middle_edit_and_byte_identical_atomic_save(self):
         self.start()

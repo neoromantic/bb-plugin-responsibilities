@@ -291,7 +291,7 @@ A folder reaches only the interests that name it, `--source files:NAME` (or `--s
 
 To watch specific files, put `Paths: [[folder/file.md]]` on a separate line in `--scope`. The `--object` filter applies only to non-file sources. When switching to files only, [clear saved object filters with `--all-objects`](signals/README.md#interests) in the same update.
 
-If macOS reports incomplete change history, Files can [retry once from its saved position](signals/files/README.md#incomplete-history). The status keeps the gap visible after recording resumes because intermediate edits may be missing.
+If macOS reports incomplete change history, Files [rereads it from its saved position](signals/files/README.md#incomplete-history). If that does not work, the folder goes on from the current position, and every interest in it gets one event with the period whose changes may be missing. The status shows the same period.
 
 ## Use with Subthread Columns
 
