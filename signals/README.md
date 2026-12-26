@@ -315,7 +315,8 @@ diagnostics.
   `delivery-deferred`, `failed`) and `inFlight`.
 - `jev`: `set` or `jev-not-set`.
 - `files`: the watcher build state and each folder's `state` (`off`, `folder-not-found`,
-  `contains-data-folder`, `stopped`, `watching`, `waiting`) with its `reason`.
+  `contains-data-folder`, `stopped`, `watching`, `waiting`) with its `reason` and, after
+  [lost history](files/README.md#incomplete-history), `historyGap` (`from`, `to`).
 - `retired`: folder source names that cannot be used again.
 
 ## Storage

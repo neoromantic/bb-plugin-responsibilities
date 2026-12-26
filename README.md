@@ -16,13 +16,13 @@ Nodes also needs, on the machine that runs the BB server: [Bun](https://bun.sh) 
 
 Open BB’s **Community Plugins → Responsibilities → Install**, or run `bb plugin install responsibilities`.
 
-For the published 0.17.5 release:
+For the published 0.17.6 release:
 
 ```sh
-bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.17.5 --yes
+bb plugin install git:https://github.com/neoromantic/bb-plugin-responsibilities.git@v0.17.6 --yes
 ```
 
-For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.17.5 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
+For a tracking source, use `bb plugin update responsibilities --yes`. On BB versions that support `--range`, use `bb plugin update responsibilities --range 0.17.6 --yes` to pin a version on a semver source and keep your settings. Save your settings before changing sources. Removing a plugin resets its settings.
 
 To disable or uninstall, use `bb plugin disable responsibilities` or `bb plugin remove responsibilities`.
 
@@ -291,7 +291,7 @@ A folder reaches only the interests that name it, `--source files:NAME` (or `--s
 
 To watch specific files, put `Paths: [[folder/file.md]]` on a separate line in `--scope`. The `--object` filter applies only to non-file sources. When switching to files only, [clear saved object filters with `--all-objects`](signals/README.md#interests) in the same update.
 
-If macOS reports incomplete change history, Files can [retry once from its saved position](signals/files/README.md#incomplete-history). The status keeps the gap visible after recording resumes because intermediate edits may be missing.
+If macOS reports incomplete change history, Files [rereads it from its saved position](signals/files/README.md#incomplete-history). If that does not work, the folder goes on from the current position, and every interest in it gets one event with the period whose changes may be missing. The status shows the same period.
 
 ## Use with Subthread Columns
 

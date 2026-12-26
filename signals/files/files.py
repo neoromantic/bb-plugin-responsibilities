@@ -31,6 +31,7 @@ CONTEXTS = ("none", "path", "excerpt")
 SOURCE = re.compile(r"vault|files:(?!vault$)[a-z][a-z0-9-]{0,31}")
 QUIET = 90
 REPLAY_TIMEOUT = 300
+LOSS_PACE = 3600
 SPAN = 600
 CHUNK = 200
 BUDGET = 20
@@ -45,12 +46,15 @@ IDS_WRAPPED, HISTORY_DONE, ROOT_CHANGED = 0x08, 0x10, 0x20
 CREATED, REMOVED, RENAMED, IS_DIR = 0x100, 0x200, 0x800, 0x20000
 INCOMPLETE = "FSEvents reported incomplete history"
 REPLAYING = INCOMPLETE + " (replay in progress)"
+REFUSED = INCOMPLETE + " (replay refused, "
+SPENT = REFUSED + "automatic replay already used)"
 CHANGED = "folder identity or FSEvents journal changed"
 DONE = {"created": "создан", "modified": "изменён", "deleted": "удалён", "moved": "перемещён"}
 COUNTED = {"created": "создано", "modified": "изменено", "deleted": "удалено", "moved": "перемещено"}
 SCHEMA = """
     pragma journal_mode=wal;
-    create table if not exists checkpoint(identity text primary key, native integer, gap text, replay_from integer);
+    create table if not exists checkpoint(identity text primary key, native integer, gap text, seen real,
+        replayed real, lost_from real, lost_to real, untold integer, told real);
     create table if not exists pending(path text primary key, seen real);
     create table if not exists changes(path text primary key, seen real not null, flags integer not null,
         inode integer);
@@ -112,14 +116,22 @@ def database(folder):
 def prepare(db):
     db.executescript(SCHEMA)
     with db:
-        if "replay_from" not in {r["name"] for r in db.execute("pragma table_info(checkpoint)")}:
-            db.execute("alter table checkpoint add column replay_from integer")
+        known = {r["name"] for r in db.execute("pragma table_info(checkpoint)")}
+        for column in ("seen real", "replayed real", "lost_from real", "lost_to real", "untold integer",
+                       "told real"):
+            if column.split()[0] not in known:
+                db.execute(f"alter table checkpoint add column {column}")
         if "items" not in {r["name"] for r in db.execute("pragma table_info(outbox)")}:
             db.execute("alter table outbox add column items text")
             db.execute("alter table outbox add column detail text")
         # Paths recorded before change flags existed settle by existence and content.
         db.execute("insert or ignore into changes select path,seen,0,null from pending")
         db.execute("delete from pending")
+
+
+def replayable(gap):
+    """History was lost and can be read again. A position that 0.17.5 refused as unusable stays stopped."""
+    return gap.startswith(INCOMPLETE) and (gap == SPENT or not gap.startswith(REFUSED))
 
 
 def orphaned():
@@ -157,13 +169,18 @@ class Stream:
 
     def position(self):
         identity = self.identity()
+        # Event IDs grow system-wide. Once this ID or a later one arrives, the record is complete up to the
+        # time read before it: a change between the two reads then falls after the boundary, never before.
+        at = time.time()
         current = self.native.files_current_id()
+        self.mark = (at, current)
         with self.db as db:
             db.execute("begin immediate")
             row = db.execute("select * from checkpoint").fetchone()
-            if (row and row["gap"] is None and row["replay_from"] is None
-                    and row["identity"].rsplit(":", 2)[0] != str(self.folder.root)):
-                # A folder pointed elsewhere starts from now; the outbox keeps its ID sequence.
+            if row and row["gap"] is None and row["identity"].rsplit(":", 2)[0] != str(self.folder.root):
+                # A folder pointed elsewhere starts from now. The outbox keeps its ID sequence, and a loss
+                # not yet reported goes into it first.
+                report_loss(db, 0)
                 for table in ("checkpoint", "changes", "versions", "staged"):
                     db.execute(f"delete from {table}")
                 row = None
@@ -174,11 +191,9 @@ class Stream:
                 return current
 
             since, gap = row["native"], row["gap"]
-            if gap == REPLAYING:
-                reason = INCOMPLETE + " (replay interrupted before commit)"
-            elif gap is not None and gap != INCOMPLETE:
+            if gap is not None and not replayable(gap):
                 return None
-            elif not identity:
+            if not identity:
                 reason = "cannot identify FSEvents journal"
             elif row["identity"] != identity:
                 reason = CHANGED
@@ -186,17 +201,33 @@ class Stream:
                 reason = "invalid or out-of-range FSEvents checkpoint"
             elif gap is None:
                 return since
-            elif row["replay_from"] is not None:
-                reason = "automatic replay already used"
+            elif gap == REPLAYING:
+                # The replay did not finish. Go on from now and report what may be missing.
+                ended = time.time()
+                self.lose(ended)
+                db.execute("update checkpoint set native=?,gap=null,replayed=?", (current, ended))
+                return current
             else:
-                # Spend the single attempt durably, before starting the stream.
-                db.execute("update checkpoint set gap=?,replay_from=native", (REPLAYING,))
+                # Every loss gets one replay. Spend it durably, before starting the stream.
+                db.execute("update checkpoint set gap=?", (REPLAYING,))
                 self.replaying = True
                 return since
-            if gap == INCOMPLETE:
-                reason = f"{INCOMPLETE} (replay refused, {reason})"
             db.execute("update checkpoint set gap=?", (reason,))
             return None
+
+    def lose(self, at):
+        # Changes after the record was last known complete may be missing. Until an event carries the period,
+        # a loss only widens it; an unknown start (null) stays unknown. A time before one this recorder wrote
+        # means the clock was set back: the start is then unknown. The end, which is the event time, is never
+        # earlier than any time written. The collector's `told` only bounds the end: its clock is read in
+        # another process and can be a moment ahead of this one.
+        own = "coalesce(seen,0),coalesce(replayed,0),coalesce(lost_to,0)"
+        self.db.execute(
+            f"""update checkpoint set lost_from=case when :at<max({own}) then null
+                  else min(case when untold then lost_from else seen end,seen) end,
+                lost_to=max(:at,{own},coalesce(told,0)),untold=1""",
+            {"at": at},
+        )
 
     def stop(self, reason):
         self.ready.close()
@@ -207,27 +238,35 @@ class Stream:
 
     def expire(self):
         if self.replaying:
-            # Leave rollback to SQLite. The next start sees the spent attempt.
+            # Leave rollback to SQLite. The next start goes on from the current position.
             print(f"{self.folder.source}: FSEvents replay timed out before commit", file=sys.stderr)
             os._exit(1)
 
     def receive(self, cursor, raw, signals):
         db = self.db
+        stamp = time.time()
         lost = signals & ~HISTORY_DONE
+        if lost & IDS_WRAPPED:
+            self.stop("FSEvents event IDs wrapped")
+        if lost & ROOT_CHANGED:
+            self.stop("FSEvents reported a changed root")
         if lost:
-            if lost & IDS_WRAPPED:
-                self.stop("FSEvents event IDs wrapped")
-            if lost & ROOT_CHANGED:
-                self.stop("FSEvents reported a changed root")
-            if self.replaying or db.execute("select replay_from from checkpoint").fetchone()[0] is not None:
-                when = "during" if self.replaying else "after"
-                self.stop(f"{INCOMPLETE} again {when} replay (flags {lost:#x})")
-            self.stop(INCOMPLETE)
+            replayed = db.execute("select replayed from checkpoint").fetchone()[0]
+            if not self.replaying and (replayed is None or abs(stamp - replayed) >= LOSS_PACE):
+                # The next start replays from the saved position.
+                self.stop(INCOMPLETE)
+            # A replay is running or ended within the hour. Go on from the current position, so that no later
+            # start reads this loss again, and report what may be missing up to now.
+            cursor, raw = self.native.files_current_id(), "[]"
+            self.lose(time.time())
         if raw is None:
             self.stop("FSEvents callback could not be encoded")
         caught_up = signals & HISTORY_DONE
+        complete = None
+        if caught_up or cursor >= self.mark[1]:
+            # A callback can come long after its changes, so its own time says nothing about them.
+            complete, self.mark = self.mark[0], (stamp, self.native.files_current_id())
         root = unicodedata.normalize("NFC", str(self.folder.root))
-        stamp = time.time()
         rows = []
         events = json.loads(raw)
         if events and not cursor:
@@ -239,30 +278,24 @@ class Stream:
             parts = PurePosixPath(path[len(root) + 1 :]).parts
             if self.folder.wanted(parts, flags & IS_DIR):
                 rows.append(("/".join(parts), stamp, flags, inode))
-        try:
-            db.executemany(
-                """insert into changes values(?,?,?,?) on conflict(path) do update set seen=excluded.seen,
-                   flags=changes.flags|excluded.flags,inode=coalesce(excluded.inode,changes.inode)""",
-                rows,
-            )
-            if cursor:
-                db.execute("update checkpoint set native=max(native,?)", (cursor,))
-            if self.replaying:
-                # HistoryDone can arrive alone. Keep every earlier batch in this transaction.
-                if not caught_up:
-                    return
-                identity = self.identity()
-                if not identity:
-                    self.stop("cannot identify FSEvents journal")
-                finished = db.execute("update checkpoint set gap=null where identity=? and gap=?",
-                                      (identity, REPLAYING))
-                if finished.rowcount != 1:
-                    self.stop(CHANGED)
-            db.commit()
-        except sqlite3.Error:
-            if self.replaying:
-                self.stop(INCOMPLETE + " (could not commit replay)")
-            raise
+        db.executemany(
+            """insert into changes values(?,?,?,?) on conflict(path) do update set seen=excluded.seen,
+               flags=changes.flags|excluded.flags,inode=coalesce(excluded.inode,changes.inode)""",
+            rows,
+        )
+        db.execute("update checkpoint set native=max(native,?),seen=coalesce(?,seen)", (cursor, complete))
+        if self.replaying:
+            # HistoryDone can arrive alone. Keep every earlier batch in this transaction.
+            if not caught_up:
+                return
+            identity = self.identity()
+            if not identity:
+                self.stop("cannot identify FSEvents journal")
+            finished = db.execute("update checkpoint set gap=null,replayed=? where identity=? and gap=?",
+                                  (stamp, identity, REPLAYING))
+            if finished.rowcount != 1:
+                self.stop(CHANGED)
+        db.commit()
         self.replaying = False
         if caught_up:
             fcntl.flock(self.ready, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -310,8 +343,6 @@ def watch():
             timer.daemon = True
             timer.start()
         if not native.files_watch(os.fsencode(folder.root), since, receive, len(watched) - 1):
-            if stream.replaying:
-                stream.stop(INCOMPLETE + " (replay stream did not start)")
             raise RuntimeError(f"{folder.source}: FSEvents stream did not start")
     native.files_run()
 
@@ -577,6 +608,33 @@ def publish(folder, db):
     )
 
 
+def moment(at):
+    return time.strftime("%d.%m %H:%M", time.localtime(at))
+
+
+def report_loss(db, pace=LOSS_PACE):
+    """Queue one event naming the period whose changes may be missing; the next waits `pace` seconds."""
+    at = time.time()
+    row = db.execute(
+        "select lost_from,lost_to from checkpoint where untold and (told is null or abs(?-told)>=?)", (at, pace)
+    ).fetchone()
+    if not row:
+        return
+    start, end = row
+    period = f"с {moment(start)} по {moment(end)}" if start else f"до {moment(end)}"
+    gap = f"macOS потеряла часть событий. Изменения {period} могли остаться незамеченными."
+    if not start:
+        gap += " Когда начался пропуск, неизвестно."
+    detail = {"folder": "", "changes": {}, "count": None, "gaps": [gap], "jev": "none",
+              "lost": {"from": start, "to": end}}
+    db.execute(
+        "insert into outbox(ts,path,brief,items,detail) values(?,'',?,'[]',?)",
+        (int(end), f"История изменений папки неполна\n{gap} Запись продолжается.",
+         json.dumps(detail, ensure_ascii=False)),
+    )
+    db.execute("update checkpoint set untold=0,told=?", (at,))
+
+
 def stage(folder, db, paths):
     """Settle one quiet burst into staged rows, then publish it as whole events. True: work remains."""
     cutoff = time.time() - QUIET
@@ -617,6 +675,7 @@ def page(source, req):
             if not db.execute("select 1 from checkpoint where gap is null").fetchone() or not recording(folder):
                 raise Failure("upstream")
             db.execute("delete from outbox where id<=?", (cursor,))
+            report_loss(db)
         more = stage(folder, db, req["paths"])
         rows = db.execute("select * from outbox order by id limit ?", (req["limit"],)).fetchall()
         if not recording(folder):
@@ -637,21 +696,22 @@ def status():
     for folder in load():
         spool = folder.state / "spool.sqlite"
         gap = None
-        replay_from = None
+        lost = None
         if spool.exists():
             with closing(sqlite3.connect(spool.as_uri() + "?mode=ro", uri=True)) as db:
                 db.row_factory = sqlite3.Row
                 row = db.execute("select * from checkpoint").fetchone()
                 gap = row and row["gap"]
-                if row and "replay_from" in row.keys():
-                    replay_from = row["replay_from"]
+                # A spool the recorder has not opened since the update has no loss columns yet.
+                if row and "lost_to" in row.keys() and row["lost_to"] is not None:
+                    lost = {"from": row["lost_from"], "to": row["lost_to"]}
         if not folder.enabled:
             state = "off"
         elif not folder.root.is_dir():
             state = "folder-not-found"
         elif STATE.resolve().is_relative_to(folder.root):
             state = "contains-data-folder"
-        elif gap == REPLAYING:
+        elif gap and replayable(gap):
             state = "waiting"
         elif gap:
             state = "stopped"
@@ -659,8 +719,8 @@ def status():
             state = "watching" if recording(folder) else "waiting"
         folders.append({"source": folder.source, "name": folder.name, "root": str(folder.root),
                         "enabled": folder.enabled, "state": state, "reason": gap})
-        if replay_from is not None:
-            folders[-1]["historyGap"] = {"native": replay_from, "reason": INCOMPLETE, "verified": False}
+        if lost:
+            folders[-1]["historyGap"] = lost
     return {"watcher": "built" if build.target(STATE / "files").exists() else "not-built", "folders": folders}
 
 

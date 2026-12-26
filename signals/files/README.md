@@ -35,7 +35,8 @@ The plugin is the only writer of `MGR_HOME/state/signals/files.json`:
 On every tick the collector registers each configured folder as an explicit-only source with the
 built-in adapter and keeps an existing row's cursor, due time and history. A disabled folder is not
 polled and not watched; its checkpoint and spool stay, so turning it on resumes from where it
-stopped. A changed `root` starts that folder from now unless it has an unresolved gap.
+stopped. A changed `root` starts that folder from now unless it has an unresolved gap. A
+[lost period](#incomplete-history) not yet reported is published first.
 `watch.py files-remove files:NAME` archives the source and retires its name permanently.
 
 Optional local filters live in `MGR_HOME/rules/files/<name>.json` (`vault.json` for the notes
@@ -101,21 +102,41 @@ so the recorder exits with the BB server, even when the server is killed.
 
 ### Incomplete history
 
-On startup the recorder can retry `FSEvents reported incomplete history` once, including a gap
-saved by 0.16.3. That version did not record which flag caused the loss. The path, directory inode
-and journal UUID must still match, and the saved native ID must be positive and no later than the
-current ID. Neither a collector tick nor a restart grants another attempt.
+macOS can report that it dropped events (`FSEvents reported incomplete history`). The recorder then
+exits, the plugin starts it again, and the folder rereads history from its saved position. Every
+loss gets this replay. The path, directory inode and journal UUID must still match, and the saved
+native ID must be positive and no later than the current ID. A folder that 0.17.5 stopped because
+history was lost again or its single replay was spent replays the same way. A folder whose replay
+0.17.5 refused for an unusable position, journal or root stays stopped.
 
-The recorder saves the starting ID in `checkpoint.replay_from` before opening the stream. It commits
-all replay batches together, including the last callback, only after `HistoryDone` without a new
-loss. Until then the old checkpoint and queues stay visible and the page stays closed. A repeated
-loss, a failed commit, an interruption or a five-minute timeout stops recovery. A changed root,
-wrapped IDs, an invalid position or a different gap also keep the page closed.
+The replay commits all its batches together, including the last callback, only after `HistoryDone`.
+Until then the old checkpoint and queues stay visible and the page stays closed. A replay that
+finishes without another loss leaves nothing to report.
 
-Check `watch.py status` under `files.folders[]`. A replay in progress is `waiting`. A stopped folder
-has a specific `reason`. The collector reports `upstream` while the recorder is unavailable.
-After a successful commit the folder can be `watching` with `historyGap.verified` still false.
-`historyGap.native` preserves the starting ID. Even an empty replay can finish, and macOS can
-coalesce changes. [FSEvents history is advisory](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html).
-Keep the spool and check the affected files against independent, authorized records before
-deciding how to handle the gap. The recorder never scans the folder to fill it.
+A replay that does not finish (a five-minute timeout, an interruption or a failed commit) is not
+repeated: the next start goes on from the current position. A loss during a replay, however long
+it runs, or within an hour after one ended, is accepted in place, without another restart: the
+saved position moves to the current one, so a later start does not read the same loss again. In
+both cases the queue, the stored versions and the unread events stay, and event IDs continue.
+
+The folder then publishes one event, `История изменений папки неполна`, with the period whose
+changes may be missing: from the last moment the record was known to be complete to the moment
+recording went on. The start comes from system-wide event IDs, not from callback times, because a
+recorder that fell behind handles old changes late. A folder that has not recorded since the update
+to this version does not know the start, and the event says so.
+Every interest in the folder reads the event as is: `Paths:` and Jev do not filter it. A folder
+publishes at most one such event an hour, except when its `root` changes: an event still waiting
+then goes out at once. The checkpoint marks a loss as unreported in the transaction that records it
+and clears the mark in the transaction that queues the event, so a loss waits until an event
+carries its period. Losses not yet reported share one period, and it only grows. After the clock is
+set back the start of the period is unknown, and its end, which is also the time of the event, is
+no earlier than the latest time the folder has recorded.
+
+Check `watch.py status` under `files.folders[]`. A folder waiting for its replay is `waiting` with
+its `reason`. `historyGap` holds the latest period as `from` and `to` in Unix time; `from` is null
+when unknown. A changed root or journal, wrapped IDs and an invalid position still stop the folder:
+it is `stopped` with a specific `reason`. The collector reports `upstream` while the recorder is
+unavailable. Even an empty replay can finish, and macOS can coalesce changes.
+[FSEvents history is advisory](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html).
+The recorder never scans the folder to fill a gap. Check the affected files against independent,
+authorized records before deciding how to handle one.

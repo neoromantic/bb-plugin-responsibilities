@@ -242,6 +242,10 @@ def file_sql(column):
     return f"({column}='vault' or {column} glob 'files:*')"
 
 
+# A folder's notice that its change history has a gap: every interest in the folder reads it as is.
+LOSS = "(json_extract(detail,'$.lost') is not null)"
+
+
 def paths_mask(scope):
     """Optional exact file paths inside a folder, expressed in the scope the owner edits in BB."""
     for line in scope.splitlines():
@@ -371,6 +375,7 @@ def snapshot(db, src, at):
             if own and e.get("privateOutgoing") is not True:
                 continue
             touched = {e.get("ref")} | {i["path"] for i in items}
+            lost = files and "lost" in e["detail"]
             for sub in subs:
                 if own and (sub["outgoing_since"] is None or e["time"] <= sub["outgoing_since"]):
                     continue
@@ -378,12 +383,12 @@ def snapshot(db, src, at):
                     continue
                 if not files and not within(sub, obj):
                     continue
-                paths = paths_mask(sub["scope"]) if files else None
+                paths = paths_mask(sub["scope"]) if files and not lost else None
                 if paths is not None and not paths & touched:
                     continue
                 db.execute(
                     "insert into jobs(event,sub,state,changed) values(?,?,?,?)",
-                    (inserted.lastrowid, sub["id"], "ready" if sub["exact"] and not files else "new", at),
+                    (inserted.lastrowid, sub["id"], "ready" if lost or sub["exact"] and not files else "new", at),
                 )
         completed = now()
         due = completed + (1 if page.get("more") else src["interval"])
@@ -1278,7 +1283,7 @@ def save_subscription(db, args):
         if paths is not None and old["scope"] != scope:
             db.execute(
                 f"""update jobs set state='retired' where sub=:sub and state in ('new','ready')
-                       and event in (select e.id from events e where {file_sql('e.source')}
+                       and event in (select e.id from events e where {file_sql('e.source')} and not {LOSS}
                        and e.ref not in (select value from json_each(:paths)) and not exists(
                            select 1 from event_items i where i.event=e.id
                            and i.path in (select value from json_each(:paths))))""",
@@ -1287,7 +1292,8 @@ def save_subscription(db, args):
         if old["scope"] != scope or old["exact"] != exact:
             db.execute(
                 f"""update jobs set state=case when event in (select id from events where {file_sql('source')})
-                       then 'new' else ? end where sub=? and state in ('new','ready')""",
+                       then 'new' else ? end where sub=? and state in ('new','ready')
+                       and event not in (select id from events where {LOSS})""",
                 ("ready" if exact else "new", sub),
             )
     else:
